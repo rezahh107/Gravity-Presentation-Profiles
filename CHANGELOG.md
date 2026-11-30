@@ -13,6 +13,7 @@ The project follows Semantic Versioning for production releases.
 ### Fixed
 
 - Preserve the admitted Inbox 2 source page when rendering the native Entry Detail return control, with revalidation of the saved source and a native Inbox fallback if its navigation context is unavailable or invalid. Added synthetic-host browser observations of the actual return interaction.
+- Preserve previously qualified Inbox availability when Entry Detail setup advances the shared binding version, by revalidating unchanged sources against the host before activating the successor.
 
 ## [0.7.0] - 2026-11-28
 

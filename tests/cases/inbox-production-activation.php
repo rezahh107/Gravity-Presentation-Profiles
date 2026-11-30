@@ -17,10 +17,12 @@ use GravityPresentationProfiles\Core\Lifecycle\VisualPackageLifecycle;
 use GravityPresentationProfiles\GravityForms\BindingRepairService;
 use GravityPresentationProfiles\GravityForms\GravityFormsFieldInventory;
 use GravityPresentationProfiles\GravityForms\InboxSetupService;
+use GravityPresentationProfiles\GravityForms\EntryDetailSetupService;
 use GravityPresentationProfiles\GravityForms\OperationsSetupService;
 use GravityPresentationProfiles\SRWF\GravityFlow\InboxPresentationModel;
 use GravityPresentationProfiles\SRWF\GravityFlow\InboxRuntimeEvidence;
 use GravityPresentationProfiles\SRWF\GravityFlow\InboxRuntimeReadinessService;
+use GravityPresentationProfiles\SRWF\GravityFlow\EntryDetailRuntimeReadinessService;
 
 Autoloader::register();
 
@@ -72,6 +74,7 @@ final class GFAPI {
 final class Gravity_Flow_API {
     public function __construct( $form_id = 0 ) { unset( $form_id ); }
     public function get_current_step( $entry ) { unset( $entry ); return null; }
+    public function get_status( $entry ) { unset( $entry ); return 'pending'; }
 }
 
 function wp_strip_all_tags( $value ) { return strip_tags( (string) $value ); }
@@ -290,6 +293,58 @@ gpp_assert_same( 'qualified', $requalified['steps']['runtime_readiness']['outcom
 list( $requalified_activation, $requalified_artifact ) = pr4_active_binding( $binding_store, $context );
 $ready_model = new InboxPresentationModel( $profile, array( $requalified_artifact ), $successor['semantic_slots'] );
 gpp_assert_true( $ready_model->isPresentationReady( array( 'id' => 9001, 'form_id' => 77 ) ), 'Requalified exact source/version evidence restores configuration readiness.' );
+
+
+// GPP-22: a separate Entry Detail setup must not invalidate a working Inbox
+// merely because it introduces another stable source and binding version.
+$detail_setup = new EntryDetailSetupService(
+    $operations, $visual, new EntryDetailRuntimeReadinessService( $binding_store, $evidence_store )
+);
+$detail_result = $detail_setup->initialize( array( 'form_id' => 77 ) );
+gpp_assert_same( EntryDetailSetupService::STATUS_COMPLETED, $detail_result['status'], 'Entry Detail setup after Inbox must complete.' );
+list( $dual_activation, $dual_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_true( $dual_activation['binding_set_version'] !== $requalified_activation['binding_set_version'], 'Adding Entry Detail sources must really create a successor.' );
+gpp_assert_same( $inbox_activation, $visual->resolve( 'gravity_flow.inbox' ), 'Existing Inbox activation remains unchanged.' );
+gpp_assert_same( $print_before, $visual->resolve( 'print.dossier' ), 'Print activation remains unchanged.' );
+$dual_model = new InboxPresentationModel( $profile, array( $dual_artifact ), $successor['semantic_slots'] );
+gpp_assert_true( $dual_model->isPresentationReady( array( 'id' => 9001, 'form_id' => 77 ) ), 'Already qualified Inbox remains ready on the Entry Detail successor without a second setup action.' );
+$again = $inbox->initialize( array( 'form_id' => 77 ) );
+gpp_assert_same( 'already_qualified', $again['steps']['runtime_readiness']['outcome'], 'Fresh retained Inbox evidence must not require a redundant version on explicit rerun.' );
+list( $after_dual_activation, $after_dual_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( $dual_activation, $after_dual_activation, 'Idempotent Inbox rerun leaves the dual-surface binding version unchanged.' );
+gpp_assert_same( $dual_artifact, $after_dual_artifact, 'Idempotent Inbox rerun preserves the exact artifact.' );
+
+// Falsify unsafe proof copying: stale references must not be renewed, and
+// a removed host source cannot acquire fresh availability on a successor.
+$preserver = new InboxRuntimeReadinessService( $binding_store, $evidence_store, new GravityFormsFieldInventory() );
+$stale_previous = $dual_artifact;
+$stale_previous['binding_set_version'] = '998.0.0';
+$next_candidate = $stale_previous;
+$next_candidate['binding_set_version'] = '999.0.0';
+$refs = array();
+$stale_candidate = $preserver->requalifyRetainedAvailability( $stale_previous, $next_candidate, $refs );
+gpp_assert_same( $next_candidate, $stale_candidate, 'A copied, version-stale proof must not be renewed.' );
+gpp_assert_same( array(), $refs, 'Stale claims do not emit binding proof.' );
+$next_candidate = $dual_artifact;
+$next_candidate['binding_set_version'] = '999.0.0';
+$saved_form = GFAPI::$form;
+try {
+    GFAPI::$form['fields'] = array_values( array_filter( GFAPI::$form['fields'], static function ( $field ) { return 7 !== (int) $field->id; } ) );
+    $refs = array();
+    $missing_candidate = $preserver->requalifyRetainedAvailability( $dual_artifact, $next_candidate, $refs );
+    $missing_claim = null;
+    foreach ( $missing_candidate['runtime_claims'] as $claim ) {
+        if ( 'student.national_id' === $claim['semantic_slot_key'] && 'availability' === $claim['claim'] ) {
+            $missing_claim = $claim;
+        }
+    }
+    gpp_assert_same( 'NOT_PROVEN', $missing_claim['evidence_state'], 'Deleted host field must not receive renewed availability proof.' );
+    gpp_assert_same( array(), $missing_claim['evidence_refs'], 'Unavailable field must have no claimed availability reference.' );
+    $missing_model = new InboxPresentationModel( $profile, array( $missing_candidate ), $successor['semantic_slots'] );
+    gpp_assert_true( ! $missing_model->isPresentationReady( array( 'id' => 9001, 'form_id' => 77 ) ), 'Source loss still fails closed.' );
+} finally {
+    GFAPI::$form = $saved_form;
+}
 
 $conflict_visual_store = new Pr4MemoryStateStore();
 $conflict_binding_store = new Pr4MemoryStateStore();

@@ -387,10 +387,15 @@ try {
         cards:root.querySelectorAll('[data-ciq2-entry]').length})));
     journey.setup_transition.binding_version_advanced=beforeDetail.binding_version!==afterDetail.binding_version;
     journey.setup_transition.inbox_geometry_lost=!!beforeDetail.geometry && !afterDetail.geometry;
+    const readinessPreserved=JSON.stringify(afterDetail.geometry)===JSON.stringify(beforeDetail.geometry) &&
+      journey.setup_transition.intermediate_browser.length===2 &&
+      journey.setup_transition.intermediate_browser.every(root=>root.state==='current' &&
+        root.cards===(root.form===form?m.native_oracle.b.b.length:m.native_oracle.b.a.length));
+    journey.setup_transition.status=readinessPreserved?'PASS':'FAIL';
 
-    // Complete the existing explicit Inbox setup for the active binding.
-    // This is disposable fixture preparation through the real product API,
-    // not a fabricated proof or a relaxation of the Inbox admission gate.
+    // If preservation failed, record it as FAIL and recover only the disposable
+    // fixture so independent navigation checks can still run. The final gate
+    // remains failed regardless of successful fixture recovery.
     if (!afterDetail.geometry) {
       const inboxSetup=JSON.parse(wp(
         '$r=\\GravityPresentationProfiles\\GravityForms\\InboxSetupService::forWordPress()->initialize(array("form_id"=>'+form+'));' +
@@ -551,73 +556,147 @@ try {
       throw error;
     }
 
-    // Native action/result lifecycle: exercise actual confirmed Approval and
-    // Rejection on distinct synthetic B entries. The independent expected
-    // queue is derived from the original native oracle minus the completed
-    // entry, and authoritative state is read from Gravity Flow after the UI.
-    const expectedQueue=[...m.native_oracle.b.b];
+    // Use distinct newly seeded cases for native actions; do not consume the
+    // original B oracle used by the subsequent P1-C browser-lifecycle job.
+    const originalQueue=[...m.native_oracle.b.b];
+    const actionFixture=m.action_fixture;
+    assert.ok(actionFixture?.confirmation_prompt && Number.isSafeInteger(actionFixture.review_id)
+      && Number.isSafeInteger(actionFixture.correction_id),'Native action fixture lacks persisted settings');
+    const sorted=values=>[...values].sort((a,b)=>a-b);
+    async function openTask(root, entryId) {
+      await Promise.all([page.waitForNavigation({waitUntil:'networkidle',timeout:30000}),
+        root.locator('[data-ciq2-entry="'+entryId+'"] a[data-ciq2-detail]').click()]);
+      assert.equal(Number(new URL(page.url()).searchParams.get('lid')),entryId);
+      await page.locator('.gravityflow_workflow_detail').waitFor({state:'visible',timeout:15000});
+    }
+    async function returnAtomic(witness, expectedQueue) {
+      const back=returnControl(page);
+      await back.first().waitFor({state:'visible',timeout:15000});
+      assert.equal(await back.count(),1);
+      await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),back.click()]);
+      const destination=evidenceUrl(page.url());
+      witness.destination=destination;
+      assert.ok(canonical(destination)===canonical(journey.origin) ||
+        await page.locator('body').evaluate((body,id)=>body.classList.contains('page-id-'+id),m.post_id),
+        'Native action journey must return to originating Atomic page');
+      assert.equal(new URL(page.url()).searchParams.has('view'),false);
+      assert.equal(new URL(page.url()).searchParams.has('lid'),false);
+      await waitForCurrent(page);
+      assert.deepEqual(await ids(page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"]')),expectedQueue);
+      assert.deepEqual(await ids(page.locator('[data-ciq2-root][data-ciq2-form="'+m.forms.a+'"]')),m.native_oracle.b.a);
+    }
+    async function nativeAction(value, witness, dismiss=false) {
+      const button=page.locator('.gravityflow-status-box .gravityflow-action-buttons button[value="'+value+'"]:visible').first();
+      await button.waitFor({state:'visible',timeout:15000});
+      witness.control=await button.evaluate(node=>({value:node.value,enabled:!node.disabled,
+        native_handler:(node.getAttribute('onclick')||'').includes('handleApprovalStepButtonClick')}));
+      assert.equal(witness.control.value,value);
+      assert.equal(witness.control.enabled,true);
+      assert.equal(witness.control.native_handler,true,'Native approval handler missing');
+      const confirm=page.waitForEvent('dialog',{timeout:15000}).then(async dialog=>{
+        witness.dialog_type=dialog.type();
+        if(dismiss)await dialog.dismiss();else await dialog.accept();
+      });
+      if(dismiss)await Promise.all([button.click(),confirm]);
+      else await Promise.all([page.waitForNavigation({waitUntil:'networkidle',timeout:30000}),button.click(),confirm]);
+      assert.equal(witness.dialog_type,'confirm','Native confirmation was not observed');
+    }
     for (const action of ['approved','rejected']) {
       const witness={kind:'GPP22_ATOMIC_NATIVE_'+action.toUpperCase()+'_RETURN',status:'NOT_PROVEN',phase:'fixture'};
       journey.controls.push(witness);
+      let hostState=null;
       try {
+        const actionEntry=Number(wp(
+          'wp_set_current_user('+Number(m.users.b)+');$id=GFAPI::add_entry(array("form_id"=>'+form+',"created_by"=>'+Number(m.users.b)+',"1"=>"P1C ACTION","2"=>"'+action+'","4"=>"SYN-P1C-ACTION-'+action+'","5"=>"Synthetic grade","6"=>"Synthetic school"));' +
+          'if(is_wp_error($id)||!$id){throw new RuntimeException("GPP22_ACTION_ENTRY");}$api=new Gravity_Flow_API('+form+');$api->process_workflow((int)$id);' +
+          '$sent=$api->send_to_step(GFAPI::get_entry($id),'+actionFixture.review_id+');if(false===$sent||is_wp_error($sent)){throw new RuntimeException("GPP22_ACTION_REVIEW_SEED");}echo (int)$id;'
+        ));
+        assert.ok(Number.isSafeInteger(actionEntry)&&actionEntry>0&&!originalQueue.includes(actionEntry));
+        witness.entry_id=actionEntry;
+        const expectedPending=sorted([...originalQueue,actionEntry]);
+        hostState=()=>JSON.parse(wp(
+          'wp_set_current_user('+Number(m.users.b)+');$entry=GFAPI::get_entry('+actionEntry+');$api=new Gravity_Flow_API('+form+');$step=$api->get_current_step($entry);$meta=$step?$step->get_feed_meta():array();' +
+          'echo wp_json_encode(array("step"=>$step?(string)$step->get_type():null,"step_id"=>$step?(int)$step->get_id():null,"final"=>(string)gform_get_meta('+actionEntry+',"workflow_final_status"),"api"=>(string)$api->get_status($entry),"field_1"=>(string)rgar($entry,"1"),"confirmation_prompt"=>(string)($meta["confirmation_prompt"]??"")));'
+        ));
+        witness.before=hostState();
+        assert.equal(witness.before.step_id,actionFixture.review_id);
+        assert.equal(witness.before.step,'approval');
+        assert.equal(witness.before.confirmation_prompt,'1','Fixture must enable native confirmation');
         await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});
         await waitForCurrent(page);
         const root=page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"]');
-        assert.deepEqual(await ids(root),expectedQueue);
-        const task=root.locator('[data-ciq2-entry]:visible').first();
-        const actionEntry=Number(await task.getAttribute('data-ciq2-entry'));
-        assert.ok(expectedQueue.includes(actionEntry));
-        witness.entry_id=actionEntry;
-        function hostState() {
-          return JSON.parse(wp(
-            'wp_set_current_user('+Number(m.users.b)+');$entry=GFAPI::get_entry('+actionEntry+');$api=new Gravity_Flow_API('+form+');$step=$api->get_current_step($entry);' +
-            'echo wp_json_encode(array("step"=>$step?(string)$step->get_type():null,"final"=>(string)gform_get_meta('+actionEntry+',"workflow_final_status"),"api"=>(string)$api->get_status($entry)));'
-          ));
-        }
-        witness.before=hostState();
-        assert.equal(witness.before.step,'approval','Native action fixture requires a pending approval');
+        assert.deepEqual(await ids(root),expectedPending);
         witness.origin=evidenceUrl(page.url());
         witness.phase='open_detail';
-        await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),task.locator('a[data-ciq2-detail]').click()]);
+        await openTask(root,actionEntry);
         await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
-        const button=page.locator('.gravityflow-status-box .gravityflow-action-buttons button[value="'+action+'"]').first();
-        await button.waitFor({state:'visible',timeout:15000});
+        if(action==='approved') {
+          const cancel={kind:'GPP22_ATOMIC_NATIVE_CANCEL',status:'FAIL',phase:'native_action'};
+          journey.controls.push(cancel);
+          witness.phase='cancel';
+          cancel.before=hostState();
+          await nativeAction('approved',cancel,true);
+          cancel.after=hostState();
+          assert.deepEqual(cancel.after,cancel.before,'Native cancellation must not mutate workflow');
+          assert.equal(await page.locator('[data-gpp-entry-journey-result]:visible').count(),0);
+          cancel.status='PASS';
+          checks.push(cancel.kind);
+          const correction={kind:'GPP22_ATOMIC_CORRECTION_RETURN_AND_UPDATE',status:'FAIL',phase:'revert'};
+          journey.controls.push(correction);
+          witness.phase='correction';
+          await nativeAction('revert',correction);
+          correction.reverted=hostState();
+          assert.equal(correction.reverted.step,'user_input');
+          assert.equal(correction.reverted.step_id,actionFixture.correction_id);
+          await page.locator('[data-gpp-entry-journey="correction"]:visible').waitFor({state:'visible',timeout:15000});
+          correction.phase='correction_return';
+          await returnAtomic(correction,expectedPending);
+          correction.phase='reopen_and_update';
+          await openTask(root,actionEntry);
+          await page.locator('[data-gpp-entry-journey="correction"]:visible').waitFor({state:'visible',timeout:15000});
+          const input=page.locator('input[name="input_1"]:visible').first();
+          await input.fill('P1C CORRECTED');
+          const submit=page.locator('#gravityflow_update_button:visible');
+          await submit.waitFor({state:'visible',timeout:15000});
+          await Promise.all([page.waitForNavigation({waitUntil:'networkidle',timeout:30000}),submit.click()]);
+          correction.updated=hostState();
+          assert.equal(correction.updated.step_id,actionFixture.review_id);
+          assert.equal(correction.updated.step,'approval');
+          assert.equal(correction.updated.field_1,'P1C CORRECTED');
+          correction.phase='review_return';
+          await returnAtomic(correction,expectedPending);
+          correction.status='PASS';
+          checks.push(correction.kind);
+          await openTask(root,actionEntry);
+          await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
+        }
         witness.phase='native_action';
-        const confirm=page.waitForEvent('dialog',{timeout:15000}).then(async d=>{
-          witness.dialog_type=d.type();
-          await d.accept();
-        });
-        await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),button.click(),confirm]);
         witness.status='FAIL';
+        await nativeAction(action,witness);
         witness.after=hostState();
-        assert.equal(witness.dialog_type,'confirm');
-        assert.deepEqual(witness.after,{step:null,final:action,api:action},'Native workflow state did not reach the expected terminal outcome');
+        assert.equal(witness.after.step,null);
+        assert.equal(witness.after.final,action);
+        assert.equal(witness.after.api,action);
         witness.phase='result';
         await page.locator('[data-gpp-entry-journey-result="'+action+'"]:visible').first().waitFor({state:'visible',timeout:15000});
         witness.result=evidenceUrl(page.url());
-        const back=returnControl(page);
-        await back.first().waitFor({state:'visible',timeout:15000});
-        assert.equal(await back.count(),1);
         witness.phase='product_return';
-        await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),back.click()]);
-        witness.destination=evidenceUrl(page.url());
-        assert.ok(canonical(witness.destination)===canonical(witness.origin) ||
-          await page.locator('body').evaluate((body,id)=>body.classList.contains('page-id-'+id),m.post_id),
-          'Native action result must return to originating Atomic page');
-        assert.equal(new URL(page.url()).searchParams.has('view'),false);
-        assert.equal(new URL(page.url()).searchParams.has('lid'),false);
-        witness.phase='returned_membership';
-        await waitForCurrent(page);
-        expectedQueue.splice(expectedQueue.indexOf(actionEntry),1);
-        assert.deepEqual(await ids(root),expectedQueue,'Terminal entry must leave the correct authorized queue');
-        assert.deepEqual(await ids(page.locator('[data-ciq2-root][data-ciq2-form="'+m.forms.a+'"]')),m.native_oracle.b.a);
+        await returnAtomic(witness,originalQueue);
         witness.status='PASS';
         checks.push(witness.kind);
       } catch(error) {
         witness.error=redactProof(error?.message||error).slice(0,1000);
+        // Record actual post-click state even if a dialog/navigation assertion
+        // fails. No retry or simulated completion of a native action.
+        if(hostState) {
+          try { witness.failure_host_state=hostState(); }
+          catch(readbackError) { witness.failure_host_state_error=redactProof(readbackError?.message||readbackError).slice(0,500); }
+        }
         throw error;
       }
     }
+    assert.equal(readinessPreserved,true,'Entry Detail setup must preserve previously qualified Inbox readiness without fixture recovery');
+    checks.push('GPP22_ENTRY_DETAIL_SETUP_PRESERVES_INBOX_READINESS');
   } catch(error) {
     journey.error = redactProof(error?.message || error).slice(0, 1000);
     throw error;
