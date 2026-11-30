@@ -93,7 +93,37 @@ try {
     }
     const topics = guide.locator('details.gpp-help-topic');
     const count = await topics.count();
-    if (count !== 17) throw new Error('Missing shipped feature topics for ' + locale + ': ' + count);
+    const expectedTopicIds = [
+      'gpp-help-start', 'gpp-help-dependencies', 'gpp-help-form',
+      'gpp-help-generic', 'gpp-help-schema', 'gpp-help-authoring',
+      'gpp-help-import', 'gpp-help-shared', 'gpp-help-print',
+      'gpp-help-inbox', 'gpp-help-inbox-two', 'gpp-help-entry',
+      'gpp-help-mapping', 'gpp-help-health', 'gpp-help-rollback',
+      'gpp-help-diagnostics', 'gpp-help-security', 'gpp-help-recovery',
+    ];
+    if (count !== expectedTopicIds.length) throw new Error('Missing shipped feature topics for ' + locale + ': ' + count);
+    const topicIds = await topics.locator('summary').evaluateAll(elements => elements.map(el => el.id));
+    if (JSON.stringify(topicIds) !== JSON.stringify(expectedTopicIds)) {
+      throw new Error('Shipped Help topic inventory mismatch for ' + locale + ': ' + JSON.stringify(topicIds));
+    }
+    for (const id of expectedTopicIds) {
+      if (await guide.locator('nav a[href="#' + id + '"]').count() !== 1) {
+        throw new Error('Help navigation target is not reachable for ' + locale + ': ' + id);
+      }
+    }
+    const inboxTwo = topics.filter({ has: page.locator('summary#gpp-help-inbox-two') });
+    const inboxTwoText = await inboxTwo.textContent();
+    for (const identifier of [
+      '[gpp_inbox_2 form="11" native_page="42"]',
+      'GPP — Inbox 2',
+      'Gravity Forms form ID',
+      'Published Native Gravity Flow Inbox page ID',
+      'Inbox source',
+    ]) {
+      if (!inboxTwoText.includes(identifier)) {
+        throw new Error('Missing Inbox 2 Help setup identifier for ' + locale + ': ' + identifier);
+      }
+    }
     const summary = topics.first().locator('summary');
     const targetId = await summary.getAttribute('id');
     if (!targetId || await guide.locator('nav a[href="#' + targetId + '"]').count() !== 1) {
