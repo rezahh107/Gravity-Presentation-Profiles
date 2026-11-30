@@ -367,12 +367,97 @@ try {
     journey.setup_transition = {before_detail:beforeDetail};
     assert.ok(beforeDetail.binding_version && beforeDetail.geometry?.column_ids?.length===5,
       'Journey fixture: initial Inbox binding is not qualified');
-    const setup = JSON.parse(wp(
-      '$r=\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupService::forWordPress()->initialize(array("form_id"=>'+form+'));' +
-      'echo wp_json_encode(array("status"=>$r["status"],"completed"=>$r["status"]===\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupService::STATUS_COMPLETED));'
+    // Exercise the actual administrator entry point, not a direct setup
+    // invocation. The independent readback and fresh B browser remain the
+    // oracle for the exact binding and the operational effect.
+    const adminWitness={kind:'GPP22_ADMIN_ENTRY_DETAIL_SETUP_AND_DIAGNOSTICS',status:'NOT_PROVEN',phase:'login'};
+    journey.admin=adminWitness;
+    const settingsUrl=origin+'/wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles';
+    const admin=await browser.newContext({viewport:{width:1280,height:900},acceptDownloads:true});
+    const adminPage=await admin.newPage();
+    const diagState=()=>JSON.parse(wp(
+      'echo wp_json_encode(\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupDiagnosticStore::forWordPress()->snapshot());'
     ));
-    journey.setup = setup;
-    assert.equal(setup.completed, true, 'Journey fixture: Entry Detail setup did not complete');
+    let setup;
+    try {
+      await adminPage.goto(origin+'/wp-login.php',{waitUntil:'domcontentloaded',timeout:45000});
+      await adminPage.locator('#user_login').fill(env.P1C_ADMIN_USERNAME);
+      await adminPage.locator('#user_pass').fill(env.P1C_ADMIN_PASSWORD);
+      await Promise.all([adminPage.waitForURL(/\/wp-admin\//,{timeout:45000}),adminPage.locator('#wp-submit').click()]);
+      adminWitness.phase='settings';
+      const response=await adminPage.goto(settingsUrl,{waitUntil:'networkidle',timeout:45000});
+      assert.ok(response?.ok());
+      const selector=adminPage.getByLabel('Initialize / Adopt Entry Detail presentation',{exact:true});
+      await selector.waitFor({state:'visible',timeout:30000});
+      assert.equal(await selector.count(),1);
+      const formTitle=wp('echo (string)rgar(GFAPI::get_form('+form+'),"title");');
+      assert.ok(formTitle.startsWith('P1C Synthetic'));
+      const option=selector.locator('option[value="form:'+form+'"]');
+      assert.equal(await option.count(),1);
+      assert.ok((await option.innerText()).includes(formTitle),'Setup choice must identify selected form');
+      const previousDiag=diagState();
+      adminWitness.phase='save';
+      await selector.focus();
+      assert.equal(await selector.evaluate(node=>node===document.activeElement),true);
+      await selector.selectOption('form:'+form);
+      const settingsForm=selector.locator('xpath=ancestor::form');
+      assert.equal(await settingsForm.count(),1);
+      const submit=settingsForm.locator('button[type="submit"],input[type="submit"]').last();
+      await submit.waitFor({state:'visible',timeout:15000});
+      await Promise.all([adminPage.waitForNavigation({waitUntil:'networkidle',timeout:45000}),submit.click()]);
+      const afterDiag=diagState();
+      const record=afterDiag.latest_attempt;
+      assert.ok(afterDiag.revision>previousDiag.revision,'No fresh setup attempt recorded');
+      assert.equal(record.selected_form_id,form);
+      assert.equal(record.result,'COMPLETED');
+      assert.equal(record.reason_code,'entry_detail_setup_completed');
+      assert.equal(record.binding_set.binding_set_id,beforeDetail.binding_id);
+      assert.equal(record.binding_set.binding_set_version,bindingState().binding_version);
+      assert.equal(record.entry_detail_activation.profile_id,'srwf.operations.entry-detail.v1');
+      setup={status:record.result,completed:true};
+      journey.setup=setup;
+      adminWitness.setup={selected_form_id:record.selected_form_id,result:record.result,
+        binding_set:record.binding_set,reason_code:record.reason_code};
+      // A successful action must not remain selected and silently rerun on
+      // a later ordinary settings save.
+      await adminPage.goto(settingsUrl,{waitUntil:'networkidle',timeout:45000});
+      assert.equal(await selector.inputValue(),'','Setup action must be reset on fresh settings render');
+      adminWitness.phase='diagnostics_download';
+      const diagnostic=adminPage.locator('[data-gpp-diagnostics="local"]');
+      await diagnostic.waitFor({state:'visible',timeout:15000});
+      const support=diagnostic.locator('[data-gpp-support-bundle-download]');
+      await support.waitFor({state:'visible',timeout:15000});
+      assert.equal(await support.count(),1);
+      assert.ok((await support.innerText()).trim().length>0,'Support download must have a visible accessible label');
+      const [download]=await Promise.all([adminPage.waitForEvent('download',{timeout:30000}),support.click()]);
+      assert.equal(download.suggestedFilename(),'gpp-support-bundle.json');
+      const raw=fs.readFileSync(await download.path(),'utf8');
+      const bundle=JSON.parse(raw);
+      assert.equal(bundle.schema_version,'1.1.0');
+      assert.equal(bundle.bundle_type,'gpp.support_bundle');
+      assert.deepEqual(bundle.observed.entry_detail_setup,record);
+      for(const key of ['submitted_entry_values','uploaded_file_names_and_contents','cookies_tokens_credentials_headers',
+        'absolute_server_paths','exception_messages_and_stack_arguments']) {
+        assert.equal(bundle.privacy_boundary[key],'OMITTED');
+      }
+      const forbidden=['SYN-P1C-','SYN-B-',env.P1C_ADMIN_PASSWORD,
+        ...(await admin.cookies()).map(cookie=>cookie.value)].filter(Boolean);
+      assert.ok(forbidden.every(value=>!raw.includes(value)),'Support download contains prohibited fixture values');
+      adminWitness.diagnostics={schema:bundle.schema_version,selected_form_id:record.selected_form_id,
+        binding_version:record.binding_set.binding_set_version,privacy_boundary:bundle.privacy_boundary,
+        actual_download:true,setup_record_matches:true};
+      adminWitness.status='PASS';
+      checks.push(adminWitness.kind);
+    } catch(error) {
+      adminWitness.status='FAIL';
+      // Do not persist the raw support response or a possible secret in
+      // assertion output. The named phase localizes the failing UI seam.
+      adminWitness.error=String(error?.name||'Error');
+      throw new Error('GPP22 administrative qualification failed at '+adminWitness.phase);
+    } finally {
+      await admin.close();
+    }
+    assert.equal(setup.completed,true,'Entry Detail UI setup did not complete');
     const afterDetail = bindingState();
     journey.setup_transition.after_detail=afterDetail;
     // Observe the intermediate lifecycle state using a real fresh request.
@@ -519,10 +604,12 @@ try {
     // Exercise it separately on a disposable published WordPress page.
     const shortcode = {kind:'GPP22_SHORTCODE_ACTUAL_REVIEW_RETURN',status:'NOT_PROVEN',phase:'fixture'};
     journey.controls.push(shortcode);
+    let shortcodeFixture;
     try {
       const nativePage = Number(m.native_page_id);
       assert.ok(Number.isSafeInteger(nativePage) && nativePage>0);
       const fixture = JSON.parse(wp('wp_set_current_user(1);$p=wp_insert_post(array("post_type"=>"page","post_status"=>"publish","post_title"=>"GPP22 Synthetic Shortcode Return","post_content"=>\'[gpp_inbox_2 form="'+form+'" native_page="'+nativePage+'"]\'),true);if(is_wp_error($p)){throw new RuntimeException("GPP22_SHORTCODE_FIXTURE");}echo wp_json_encode(array("id"=>(int)$p,"url"=>get_permalink($p)));'));
+      shortcodeFixture=fixture;
       await page.goto(fixture.url,{waitUntil:'domcontentloaded',timeout:30000});
       const root=page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"]');
       await root.waitFor({state:'visible',timeout:15000});
@@ -569,21 +656,37 @@ try {
       assert.equal(Number(new URL(page.url()).searchParams.get('lid')),entryId);
       await page.locator('.gravityflow_workflow_detail').waitFor({state:'visible',timeout:15000});
     }
-    async function returnAtomic(witness, expectedQueue) {
+    // The two independently persisted source pages have distinct return
+    // contracts. Share the native action sequence, not the destination oracle.
+    const surfaces=[
+      {key:'ATOMIC',url,origin:journey.origin,pageId:m.post_id},
+      {key:'SHORTCODE',url:shortcodeFixture.url,origin:shortcodeFixture.url,pageId:shortcodeFixture.id}
+    ];
+    async function currentSurface(surface) {
+      if(surface.key==='ATOMIC')await waitForCurrent(page);
+      else {
+        await page.waitForFunction(()=> {
+          const roots=document.querySelectorAll('[data-ciq2-root]');
+          return roots.length===1 && roots[0].dataset.ciq2State==='current';
+        },null,{timeout:45000});
+        assert.equal(await page.locator('[data-gpp-atomic-inbox2]').count(),0);
+      }
+    }
+    async function returnSurface(surface,witness,expectedQueue) {
       const back=returnControl(page);
       await back.first().waitFor({state:'visible',timeout:15000});
       assert.equal(await back.count(),1);
       await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),back.click()]);
       const destination=evidenceUrl(page.url());
       witness.destination=destination;
-      assert.ok(canonical(destination)===canonical(journey.origin) ||
-        await page.locator('body').evaluate((body,id)=>body.classList.contains('page-id-'+id),m.post_id),
-        'Native action journey must return to originating Atomic page');
+      assert.ok(canonical(destination)===canonical(surface.origin) ||
+        await page.locator('body').evaluate((body,id)=>body.classList.contains('page-id-'+id),surface.pageId),
+        'Native action journey must return to its originating '+surface.key+' page');
       assert.equal(new URL(page.url()).searchParams.has('view'),false);
       assert.equal(new URL(page.url()).searchParams.has('lid'),false);
-      await waitForCurrent(page);
+      await currentSurface(surface);
       assert.deepEqual(await ids(page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"]')),expectedQueue);
-      assert.deepEqual(await ids(page.locator('[data-ciq2-root][data-ciq2-form="'+m.forms.a+'"]')),m.native_oracle.b.a);
+      if(surface.key==='ATOMIC')assert.deepEqual(await ids(page.locator('[data-ciq2-root][data-ciq2-form="'+m.forms.a+'"]')),m.native_oracle.b.a);
     }
     async function nativeAction(value, witness, dismiss=false) {
       const button=page.locator('.gravityflow-status-box .gravityflow-action-buttons button[value="'+value+'"]:visible').first();
@@ -601,8 +704,65 @@ try {
       else await Promise.all([page.waitForNavigation({waitUntil:'networkidle',timeout:30000}),button.click(),confirm]);
       assert.equal(witness.dialog_type,'confirm','Native confirmation was not observed');
     }
-    for (const action of ['approved','rejected']) {
-      const witness={kind:'GPP22_ATOMIC_NATIVE_'+action.toUpperCase()+'_RETURN',status:'NOT_PROVEN',phase:'fixture'};
+    // Match the existing MR-6 print witness: only suppress the physical
+    // print dialog, never the real dispatcher, native request or response.
+    await page.context().addInitScript(()=>{ window.print=()=>{}; });
+    async function printAndReturn(surface,root,entryId,hostState,expectedQueue) {
+      const witness={kind:'GPP22_'+surface.key+'_PRINT_AND_RETURN',status:'FAIL',phase:'print'};
+      journey.controls.push(witness);
+      const before=hostState();
+      const detailBefore=page.url();
+      const button=page.locator('[data-gpp-print-utility="dossier"] [data-gpp-dossier-print-button]:visible');
+      await button.waitFor({state:'visible',timeout:15000});
+      assert.equal(await button.count(),1);
+      const target=new URL(await button.getAttribute('data-gpp-dossier-print-url'),origin);
+      assert.equal(target.origin,new URL(origin).origin);
+      assert.equal(target.pathname,'/wp-admin/admin-ajax.php');
+      assert.equal(target.searchParams.get('action'),'gravityflow_print_entries');
+      assert.equal(target.searchParams.get('gpp_presentation'),'dossier');
+      assert.equal(Number(target.searchParams.get('lid')),entryId);
+      const expectedValue=wp('echo (string)rgar(GFAPI::get_entry('+entryId+'),"4");');
+      assert.ok(expectedValue.startsWith('SYN-P1C-ACTION-'));
+      const existing=new Set(page.context().pages());
+      const nativeAvailable=await page.evaluate(()=>typeof window.printPage==='function');
+      const [response]=await Promise.all([
+        page.context().waitForEvent('response',{predicate:r=>r.url()===target.href,timeout:30000}),
+        button.click()
+      ]);
+      assert.equal(response.request().method(),'GET');
+      assert.equal(response.status(),200);
+      const html=await response.text();
+      assert.ok(/data-gpp-print-state=["']ready["']/.test(html),'Actual Print response must contain a ready dossier');
+      assert.ok(html.includes(expectedValue),'Actual Print response must contain the selected synthetic entry');
+      const traceMatch=html.match(/<script[^>]*class=["']gpp-print-decision-trace["'][^>]*>([\s\S]*?)<\/script>/i);
+      assert.ok(traceMatch,'Print response must contain native post-permission decision evidence');
+      const trace=JSON.parse(traceMatch[1]);
+      assert.ok(trace.some(x=>x.stage==='HOST_PRINT_CONTEXT_ADMITTED'&&x.outcome==='post_permission_seam_reached'));
+      assert.ok(trace.some(x=>x.stage==='PRINT_COMPOSITION_READY'&&x.outcome==='ready_two_pages'));
+      if(nativeAvailable) {
+        await page.waitForFunction(expected=>[...document.querySelectorAll('iframe')].some(frame=>frame.src===expected),
+          target.href,{timeout:15000});
+      } else {
+        const popup=page.context().pages().find(p=>!existing.has(p));
+        assert.ok(popup,'Native fallback must open a separate print page');
+        await popup.waitForLoadState('domcontentloaded');
+        await popup.close();
+      }
+      await page.waitForFunction(()=>document.querySelector('[data-gpp-dossier-print-button]')?.getAttribute('aria-busy')==='false',
+        null,{timeout:20000});
+      assert.equal(page.url(),detailBefore,'Printing must leave the originating Detail intact');
+      assert.deepEqual(hostState(),before,'Printing must not change native workflow state');
+      witness.print={entry_id:entryId,status:response.status(),ready_two_pages:true,
+        native_dispatch:nativeAvailable,physical_dialog:'NOT_PROVEN'};
+      witness.phase='product_return';
+      await returnSurface(surface,witness,expectedQueue);
+      witness.status='PASS';
+      checks.push(witness.kind);
+      await openTask(root,entryId);
+      await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
+    }
+    for (const surface of surfaces) for (const action of ['approved','rejected']) {
+      const witness={kind:'GPP22_'+surface.key+'_NATIVE_'+action.toUpperCase()+'_RETURN',status:'NOT_PROVEN',phase:'fixture'};
       journey.controls.push(witness);
       let hostState=null;
       try {
@@ -622,8 +782,8 @@ try {
         assert.equal(witness.before.step_id,actionFixture.review_id);
         assert.equal(witness.before.step,'approval');
         assert.equal(witness.before.confirmation_prompt,'1','Fixture must enable native confirmation');
-        await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});
-        await waitForCurrent(page);
+        await page.goto(surface.url,{waitUntil:'domcontentloaded',timeout:30000});
+        await currentSurface(surface);
         const root=page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"]');
         assert.deepEqual(await ids(root),expectedPending);
         witness.origin=evidenceUrl(page.url());
@@ -631,7 +791,9 @@ try {
         await openTask(root,actionEntry);
         await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
         if(action==='approved') {
-          const cancel={kind:'GPP22_ATOMIC_NATIVE_CANCEL',status:'FAIL',phase:'native_action'};
+          witness.phase='print_and_return';
+          await printAndReturn(surface,root,actionEntry,hostState,expectedPending);
+          const cancel={kind:'GPP22_'+surface.key+'_NATIVE_CANCEL',status:'FAIL',phase:'native_action'};
           journey.controls.push(cancel);
           witness.phase='cancel';
           cancel.before=hostState();
@@ -641,7 +803,7 @@ try {
           assert.equal(await page.locator('[data-gpp-entry-journey-result]:visible').count(),0);
           cancel.status='PASS';
           checks.push(cancel.kind);
-          const correction={kind:'GPP22_ATOMIC_CORRECTION_RETURN_AND_UPDATE',status:'FAIL',phase:'revert'};
+          const correction={kind:'GPP22_'+surface.key+'_CORRECTION_RETURN_AND_UPDATE',status:'FAIL',phase:'revert'};
           journey.controls.push(correction);
           witness.phase='correction';
           await nativeAction('revert',correction);
@@ -650,7 +812,7 @@ try {
           assert.equal(correction.reverted.step_id,actionFixture.correction_id);
           await page.locator('[data-gpp-entry-journey="correction"]:visible').waitFor({state:'visible',timeout:15000});
           correction.phase='correction_return';
-          await returnAtomic(correction,expectedPending);
+          await returnSurface(surface,correction,expectedPending);
           correction.phase='reopen_and_update';
           await openTask(root,actionEntry);
           await page.locator('[data-gpp-entry-journey="correction"]:visible').waitFor({state:'visible',timeout:15000});
@@ -664,7 +826,7 @@ try {
           assert.equal(correction.updated.step,'approval');
           assert.equal(correction.updated.field_1,'P1C CORRECTED');
           correction.phase='review_return';
-          await returnAtomic(correction,expectedPending);
+          await returnSurface(surface,correction,expectedPending);
           correction.status='PASS';
           checks.push(correction.kind);
           await openTask(root,actionEntry);
@@ -681,7 +843,7 @@ try {
         await page.locator('[data-gpp-entry-journey-result="'+action+'"]:visible').first().waitFor({state:'visible',timeout:15000});
         witness.result=evidenceUrl(page.url());
         witness.phase='product_return';
-        await returnAtomic(witness,originalQueue);
+        await returnSurface(surface,witness,originalQueue);
         witness.status='PASS';
         checks.push(witness.kind);
       } catch(error) {
