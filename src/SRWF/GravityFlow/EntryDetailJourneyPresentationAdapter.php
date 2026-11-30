@@ -128,6 +128,8 @@ final class EntryDetailJourneyPresentationAdapter {
         );
         $profile_id = $model->profileId();
         $native_back_link = ! empty( $route['native_back_link'] );
+        // Keep the canonical native route for admission; only the rendered destination changes.
+        $return_url = Inbox2Shortcode::admittedReturnOriginUrl( $entry ) ?? $route['url'];
 
         RuntimeDiagnostics::recordOnce(
             self::SURFACE,
@@ -138,14 +140,14 @@ final class EntryDetailJourneyPresentationAdapter {
 
         if ( self::STATE_REVIEW === $state ) {
             if ( ! $native_back_link ) {
-                echo self::returnNavigationMarkup( $route['url'], $profile_id );
+                echo self::returnNavigationMarkup( $return_url, $profile_id );
             }
             return;
         }
 
         if ( self::STATE_CORRECTION === $state ) {
             if ( ! $native_back_link ) {
-                echo self::returnNavigationMarkup( $route['url'], $profile_id );
+                echo self::returnNavigationMarkup( $return_url, $profile_id );
             }
             echo self::correctionOrientationMarkup( $identity, $profile_id );
             RuntimeDiagnostics::recordOnce(
@@ -158,7 +160,7 @@ final class EntryDetailJourneyPresentationAdapter {
         }
 
         if ( self::STATE_APPROVED === $state || self::STATE_REJECTED === $state ) {
-            echo self::resultMarkup( $state, $identity, $route['url'], $profile_id, ! $native_back_link );
+            echo self::resultMarkup( $state, $identity, $return_url, $profile_id, ! $native_back_link );
             RuntimeDiagnostics::recordOnce(
                 self::SURFACE,
                 'ENTRY_DETAIL_JOURNEY_RESULT',
@@ -168,7 +170,7 @@ final class EntryDetailJourneyPresentationAdapter {
             return;
         }
 
-        echo self::resultMarkup( self::STATE_UNKNOWN, $identity, $route['url'], $profile_id, ! $native_back_link );
+        echo self::resultMarkup( self::STATE_UNKNOWN, $identity, $return_url, $profile_id, ! $native_back_link );
         RuntimeDiagnostics::recordOnce(
             self::SURFACE,
             'ENTRY_DETAIL_JOURNEY_RESULT',
@@ -200,7 +202,7 @@ final class EntryDetailJourneyPresentationAdapter {
         }
 
         $context = self::canonicalInboxContext();
-        return null === $context ? $url : $context['url'];
+        return null === $context ? $url : ( Inbox2Shortcode::admittedReturnOriginUrl( $entry ) ?? $context['url'] );
     }
 
     public static function filterCorrectionUpdateButtonText( $text, $form, $step ) {

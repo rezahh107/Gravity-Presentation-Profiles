@@ -332,6 +332,12 @@ try {
   // synthetic B operator and the existing published Atomic page. Enable the
   // shipped Entry Detail profile via its normal setup service in this
   // disposable lab only, after the original P1-C checks.
+  const evidenceUrl = raw => {
+    const u = new URL(raw);
+    u.searchParams.delete('gpp_return_proof');
+    return u.href;
+  };
+  const redactProof = value => String(value).replace(/([?&]gpp_return_proof=)[^&\s"'<>]+/g, '$1[redacted]');
   const journey = {
     head: env.GPP_WU21_REPOSITORY_SHA,
     scenario: 'ATOMIC_B_REVIEW_RETURN',
@@ -363,10 +369,12 @@ try {
       page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 30000}),
       task.locator('a[data-ciq2-detail]').click()
     ]);
-    journey.detail = page.url();
-    const detailUrl = new URL(journey.detail);
+    const detailUrl = new URL(page.url());
+    journey.detail = evidenceUrl(detailUrl.href);
+    journey.status = 'FAIL';
     assert.equal(detailUrl.searchParams.get('view'), 'entry');
     assert.equal(Number(detailUrl.searchParams.get('lid')), entry);
+    journey.status = 'NOT_PROVEN';
     await page.locator('.gravityflow_workflow_detail').waitFor({state: 'visible', timeout: 15000});
     await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state: 'attached', timeout: 15000});
 
@@ -381,7 +389,7 @@ try {
       page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 30000}),
       control.click()
     ]);
-    journey.destination = page.url();
+    journey.destination = evidenceUrl(page.url());
     journey.phase = 'destination';
     await page.waitForFunction(() =>
       !!document.querySelector('[data-gpp-atomic-inbox2], [data-js="gflow-inbox"] .ag-root-wrapper'),
@@ -393,6 +401,7 @@ try {
       journey.finding = 'OBSERVED_RETURN_TO_NATIVE_INBOX_INSTEAD_OF_ATOMIC_ORIGIN';
       assert.fail('GPP-22: actual return control reached Native Inbox instead of the Atomic origin');
     }
+    journey.status = 'FAIL';
     const canonical = raw => {
       const u = new URL(raw);
       u.hash = '';
@@ -409,9 +418,91 @@ try {
     assert.deepEqual(returned, m.native_oracle.b.b, 'Return without action must preserve the authorized task list');
     journey.status = 'PASS';
     checks.push('GPP22_ATOMIC_ACTUAL_REVIEW_RETURN_AND_MEMBERSHIP');
+    // Preserve a direct native return, and reject an invalid navigation hint.
+    // Reuse the same synthetic user, entry and real native Detail, without
+    // mutating any workflow state or substituting browser history.
+    journey.controls = [];
+    const returnControl = p => p.locator('a.gpp-entry-journey__return:visible, .gravityflow-back-link-container a.back-link:visible');
+    async function nativeReturnControl(kind, target) {
+      const witness = {kind, status:'NOT_PROVEN', phase:'open_detail'};
+      journey.controls.push(witness);
+      try {
+        const resp = await page.goto(target.href,{waitUntil:'domcontentloaded',timeout:30000});
+        assert.ok(resp?.ok(), 'Native Detail fixture did not load');
+        await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
+        witness.phase = 'product_return';
+        const back = returnControl(page);
+        await back.first().waitFor({state:'visible',timeout:15000});
+        assert.equal(await back.count(),1);
+        await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),back.click()]);
+        witness.destination = evidenceUrl(page.url());
+        witness.phase = 'destination';
+        await page.waitForFunction(() => !!document.querySelector('[data-gpp-atomic-inbox2], [data-js="gflow-inbox"] .ag-root-wrapper'),null,{timeout:30000});
+        witness.status = 'FAIL';
+        assert.equal(await page.locator('[data-gpp-atomic-inbox2]').count(),0,'Native return must not be globally redirected');
+        assert.ok(await page.locator('[data-js="gflow-inbox"] .ag-root-wrapper').count()>0,'Native Inbox grid missing');
+        const dest = new URL(page.url());
+        assert.ok(Number(dest.searchParams.get('page_id'))===m.native_page_id ||
+          await page.locator('body').evaluate((body,id)=>body.classList.contains('page-id-'+id),m.native_page_id),
+          'Native return must reach configured native page');
+        assert.equal(dest.searchParams.has('view'),false);
+        assert.equal(dest.searchParams.has('lid'),false);
+        witness.status='PASS';
+        checks.push(kind);
+      } catch(error) {
+        witness.error=redactProof(error?.message||error).slice(0,1000);
+        throw error;
+      }
+    }
+    const direct = new URL(detailUrl.href);
+    for(const key of ['gpp_return_page','gpp_return_element','gpp_return_proof']) direct.searchParams.delete(key);
+    await nativeReturnControl('GPP22_DIRECT_NATIVE_RETURN_PRESERVED',direct);
+    const invalid = new URL(detailUrl.href);
+    invalid.searchParams.set('gpp_return_proof','invalid');
+    await nativeReturnControl('GPP22_INVALID_ORIGIN_HINT_NATIVE_FALLBACK',invalid);
+
+    // Shortcode shares the renderer but has its own saved-page admission.
+    // Exercise it separately on a disposable published WordPress page.
+    const shortcode = {kind:'GPP22_SHORTCODE_ACTUAL_REVIEW_RETURN',status:'NOT_PROVEN',phase:'fixture'};
+    journey.controls.push(shortcode);
+    try {
+      const nativePage = Number(m.native_page_id);
+      assert.ok(Number.isSafeInteger(nativePage) && nativePage>0);
+      const fixture = JSON.parse(wp('wp_set_current_user(1);$p=wp_insert_post(array("post_type"=>"page","post_status"=>"publish","post_title"=>"GPP22 Synthetic Shortcode Return","post_content"=>\'[gpp_inbox_2 form="'+form+'" native_page="'+nativePage+'"]\'),true);if(is_wp_error($p)){throw new RuntimeException("GPP22_SHORTCODE_FIXTURE");}echo wp_json_encode(array("id"=>(int)$p,"url"=>get_permalink($p)));'));
+      await page.goto(fixture.url,{waitUntil:'domcontentloaded',timeout:30000});
+      const root=page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"]');
+      await root.waitFor({state:'visible',timeout:15000});
+      await page.waitForFunction(()=>document.querySelector('[data-ciq2-root]')?.dataset.ciq2State==='current',null,{timeout:30000});
+      assert.deepEqual(await ids(root),m.native_oracle.b.b);
+      shortcode.origin=evidenceUrl(page.url());
+      shortcode.phase='open_detail';
+      await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),root.locator('a[data-ciq2-detail]').first().click()]);
+      shortcode.detail=evidenceUrl(page.url());
+      await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
+      shortcode.phase='product_return';
+      const back=returnControl(page);
+      await back.first().waitFor({state:'visible',timeout:15000});
+      assert.equal(await back.count(),1);
+      await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),back.click()]);
+      shortcode.destination=evidenceUrl(page.url());
+      shortcode.phase='destination';
+      await page.waitForFunction(()=>!!document.querySelector('[data-ciq2-root], [data-js="gflow-inbox"] .ag-root-wrapper'),null,{timeout:30000});
+      shortcode.status='FAIL';
+      assert.ok(canonical(page.url())===canonical(fixture.url) ||
+        await page.locator('body').evaluate((body,id)=>body.classList.contains('page-id-'+id),fixture.id),
+        'Shortcode return must reach its own origin');
+      assert.equal(new URL(page.url()).searchParams.has('view'),false);
+      assert.equal(new URL(page.url()).searchParams.has('lid'),false);
+      await page.waitForFunction(()=>document.querySelector('[data-ciq2-root]')?.dataset.ciq2State==='current',null,{timeout:30000});
+      assert.deepEqual(await ids(root),m.native_oracle.b.b);
+      shortcode.status='PASS';
+      checks.push(shortcode.kind);
+    } catch(error) {
+      shortcode.error=redactProof(error?.message||error).slice(0,1000);
+      throw error;
+    }
   } catch(error) {
-    journey.error = String(error?.message || error).slice(0, 1000);
-    if (journey.status !== 'FAIL') journey.status = 'NOT_PROVEN';
+    journey.error = redactProof(error?.message || error).slice(0, 1000);
     throw error;
   } finally {
     fs.writeFileSync(path.join(dir, 'gpp22-atomic-review-return.json'), JSON.stringify(journey, null, 2));
@@ -419,7 +510,7 @@ try {
 
   await Promise.all([a.close(),b.close(),replay.close(),anonymous.close()]);
 } catch(e) {
-  failure=String(e?.stack||e);
+  failure=String(e?.stack||e).replace(/([?&]gpp_return_proof=)[^&\s"'<>]+/g, '$1[redacted]');
   process.stderr.write(failure.slice(0,1600)+'\n');
 } finally {
   fs.writeFileSync(path.join(dir,'p1c-atomic-runtime.json'),JSON.stringify({

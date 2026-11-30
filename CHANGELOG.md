@@ -6,6 +6,14 @@ The project follows Semantic Versioning for production releases.
 
 ## [Unreleased]
 
+### Added
+
+- Added Persian and English in-plugin Help for configuring Inbox 2 through its independent shortcode or Native Atomic widget, including the required form and native Inbox page bindings.
+
+### Fixed
+
+- Preserve the admitted Inbox 2 source page when rendering the native Entry Detail return control, with revalidation of the saved source and a native Inbox fallback if its navigation context is unavailable or invalid. Added synthetic-host browser observations of the actual return interaction.
+
 ## [0.7.0] - 2026-11-28
 
 ### Added
