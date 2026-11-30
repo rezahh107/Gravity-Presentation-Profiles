@@ -328,6 +328,95 @@ try {
   checks.push('MOBILE_390_ATOMIC_REFRESH_POINTER_REACHABLE','REVOKED_SESSION_CLEARS_PREVIOUS_ATOMIC_CARDS');
 
   await bLoaded.page.screenshot({path:path.join(dir,'p1c-atomic-frontend-b-390.png'),fullPage:true});
+  // GPP-22, independent operational audit: use the already authenticated
+  // synthetic B operator and the existing published Atomic page. Enable the
+  // shipped Entry Detail profile via its normal setup service in this
+  // disposable lab only, after the original P1-C checks.
+  const journey = {
+    head: env.GPP_WU21_REPOSITORY_SHA,
+    scenario: 'ATOMIC_B_REVIEW_RETURN',
+    status: 'NOT_PROVEN',
+    phase: 'fixture',
+    origin_page_id: m.post_id,
+    native_page_id: m.native_page_id,
+    viewport: bLoaded.page.viewportSize(),
+  };
+  try {
+    const page = bLoaded.page;
+    const form = Number(m.forms.b);
+    assert.ok(Number.isSafeInteger(form) && form > 0);
+    const setup = JSON.parse(wp(
+      '$r=\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupService::forWordPress()->initialize(array("form_id"=>'+form+'));' +
+      'echo wp_json_encode(array("status"=>$r["status"],"completed"=>$r["status"]===\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupService::STATUS_COMPLETED));'
+    ));
+    journey.setup = setup;
+    assert.equal(setup.completed, true, 'Journey fixture: Entry Detail setup did not complete');
+    await assertActor(page, 'b');
+    journey.origin = page.url();
+    const task = page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"] [data-ciq2-entry]:visible').first();
+    const entry = Number(await task.getAttribute('data-ciq2-entry'));
+    assert.ok(m.native_oracle.b.b.includes(entry), 'Journey fixture: selected task must belong to the authorized synthetic operator');
+    journey.entry_id = entry;
+
+    journey.phase = 'open_detail';
+    await Promise.all([
+      page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 30000}),
+      task.locator('a[data-ciq2-detail]').click()
+    ]);
+    journey.detail = page.url();
+    const detailUrl = new URL(journey.detail);
+    assert.equal(detailUrl.searchParams.get('view'), 'entry');
+    assert.equal(Number(detailUrl.searchParams.get('lid')), entry);
+    await page.locator('.gravityflow_workflow_detail').waitFor({state: 'visible', timeout: 15000});
+    await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state: 'attached', timeout: 15000});
+
+    journey.phase = 'product_return';
+    const control = page.locator('a.gpp-entry-journey__return:visible, .gravityflow-back-link-container a.back-link:visible');
+    await control.first().waitFor({state: 'visible', timeout: 15000});
+    assert.equal(await control.count(), 1, 'Journey fixture: expected one unambiguous product return control');
+    journey.control_text = (await control.innerText()).trim();
+    journey.control_kind = await control.evaluate(node =>
+      node.classList.contains('gpp-entry-journey__return') ? 'gpp' : 'native');
+    await Promise.all([
+      page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 30000}),
+      control.click()
+    ]);
+    journey.destination = page.url();
+    journey.phase = 'destination';
+    await page.waitForFunction(() =>
+      !!document.querySelector('[data-gpp-atomic-inbox2], [data-js="gflow-inbox"] .ag-root-wrapper'),
+      null, {timeout: 30000});
+    journey.destination_atomic = await page.locator('[data-gpp-atomic-inbox2]').count();
+    journey.destination_native = await page.locator('[data-js="gflow-inbox"] .ag-root-wrapper').count();
+    if (!journey.destination_atomic && journey.destination_native) {
+      journey.status = 'FAIL';
+      journey.finding = 'OBSERVED_RETURN_TO_NATIVE_INBOX_INSTEAD_OF_ATOMIC_ORIGIN';
+      assert.fail('GPP-22: actual return control reached Native Inbox instead of the Atomic origin');
+    }
+    const canonical = raw => {
+      const u = new URL(raw);
+      u.hash = '';
+      u.searchParams.sort();
+      return u.href;
+    };
+    const samePage = canonical(journey.destination) === canonical(journey.origin)
+      || await page.locator('body').evaluate((body, id) => body.classList.contains('page-id-'+id), m.post_id);
+    assert.ok(samePage, 'Returned Atomic page is not the originating published page');
+    assert.equal(new URL(journey.destination).searchParams.has('view'), false);
+    assert.equal(new URL(journey.destination).searchParams.has('lid'), false);
+    journey.phase = 'returned_membership';
+    const returned = await assertActor(page, 'b');
+    assert.deepEqual(returned, m.native_oracle.b.b, 'Return without action must preserve the authorized task list');
+    journey.status = 'PASS';
+    checks.push('GPP22_ATOMIC_ACTUAL_REVIEW_RETURN_AND_MEMBERSHIP');
+  } catch(error) {
+    journey.error = String(error?.message || error).slice(0, 1000);
+    if (journey.status !== 'FAIL') journey.status = 'NOT_PROVEN';
+    throw error;
+  } finally {
+    fs.writeFileSync(path.join(dir, 'gpp22-atomic-review-return.json'), JSON.stringify(journey, null, 2));
+  }
+
   await Promise.all([a.close(),b.close(),replay.close(),anonymous.close()]);
 } catch(e) {
   failure=String(e?.stack||e);
