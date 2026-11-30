@@ -351,13 +351,61 @@ try {
     const page = bLoaded.page;
     const form = Number(m.forms.b);
     assert.ok(Number.isSafeInteger(form) && form > 0);
+    // Entry Detail setup can advance the shared immutable binding version.
+    // Measure the actual active identity and native Inbox geometry in fresh
+    // WP-CLI processes, not a stale PHP or previously rendered browser cache.
+    function bindingState() {
+      return JSON.parse(wp(
+        '$ops=\\GravityPresentationProfiles\\GravityForms\\OperationsSetupService::forWordPress();' +
+        '$reader=new \\GravityPresentationProfiles\\Core\\Lifecycle\\BindingSetLifecycle(new \\GravityPresentationProfiles\\Core\\Lifecycle\\WordPressOptionStateStore(\\GravityPresentationProfiles\\Core\\Lifecycle\\BindingSetLifecycle::OPTION_NAME),new \\GravityPresentationProfiles\\Core\\Lifecycle\\EvidenceReferenceGate(array()));' +
+        '$active=$reader->resolve($ops->bindingContext('+form+'));' +
+        '$contract=\\GravityPresentationProfiles\\SRWF\\GravityFlow\\InboxTableHeaderPresentation::initialGeometryContract(array("form_id"=>'+form+'));' +
+        'echo wp_json_encode(array("binding_id"=>$active["binding_set_id"]??null,"binding_version"=>$active["binding_set_version"]??null,"geometry"=>$contract));'
+      ));
+    }
+    const beforeDetail = bindingState();
+    journey.setup_transition = {before_detail:beforeDetail};
+    assert.ok(beforeDetail.binding_version && beforeDetail.geometry?.column_ids?.length===5,
+      'Journey fixture: initial Inbox binding is not qualified');
     const setup = JSON.parse(wp(
       '$r=\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupService::forWordPress()->initialize(array("form_id"=>'+form+'));' +
       'echo wp_json_encode(array("status"=>$r["status"],"completed"=>$r["status"]===\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupService::STATUS_COMPLETED));'
     ));
     journey.setup = setup;
     assert.equal(setup.completed, true, 'Journey fixture: Entry Detail setup did not complete');
-    await assertActor(page, 'b');
+    const afterDetail = bindingState();
+    journey.setup_transition.after_detail=afterDetail;
+    // Observe the intermediate lifecycle state using a real fresh request.
+    // Do not treat a previously displayed current snapshot as fresh proof.
+    await page.reload({waitUntil:'domcontentloaded',timeout:30000});
+    await page.waitForFunction(()=>{
+      const roots=[...document.querySelectorAll('[data-ciq2-root]')];
+      return roots.length===2 && roots.every(root=>['current','stale'].includes(root.dataset.ciq2State));
+    },null,{timeout:45000});
+    journey.setup_transition.intermediate_browser=await page.locator('[data-ciq2-root]').evaluateAll(roots=>
+      roots.map(root=>({form:Number(root.dataset.ciq2Form),state:root.dataset.ciq2State,
+        cards:root.querySelectorAll('[data-ciq2-entry]').length})));
+    journey.setup_transition.binding_version_advanced=beforeDetail.binding_version!==afterDetail.binding_version;
+    journey.setup_transition.inbox_geometry_lost=!!beforeDetail.geometry && !afterDetail.geometry;
+
+    // Complete the existing explicit Inbox setup for the active binding.
+    // This is disposable fixture preparation through the real product API,
+    // not a fabricated proof or a relaxation of the Inbox admission gate.
+    if (!afterDetail.geometry) {
+      const inboxSetup=JSON.parse(wp(
+        '$r=\\GravityPresentationProfiles\\GravityForms\\InboxSetupService::forWordPress()->initialize(array("form_id"=>'+form+'));' +
+        'echo wp_json_encode(array("status"=>$r["status"],"readiness"=>$r["steps"]["runtime_readiness"]["outcome"]??null,"completed"=>$r["status"]===\\GravityPresentationProfiles\\GravityForms\\InboxSetupService::STATUS_COMPLETED));'
+      ));
+      journey.setup_transition.inbox_setup=inboxSetup;
+      assert.equal(inboxSetup.completed,true,'Journey fixture: Inbox setup did not complete');
+      assert.ok(['qualified','already_qualified'].includes(inboxSetup.readiness),'Journey fixture: Inbox readiness not qualified');
+    }
+    const afterInbox=bindingState();
+    journey.setup_transition.after_inbox=afterInbox;
+    assert.deepEqual(afterInbox.geometry,beforeDetail.geometry,'Journey fixture: qualified native columns were not restored');
+    await page.reload({waitUntil:'domcontentloaded',timeout:30000});
+    await assertActor(page,'b');
+    checks.push('GPP22_FRESH_DUAL_SURFACE_FIXTURE_READY');
     journey.origin = page.url();
     const task = page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"] [data-ciq2-entry]:visible').first();
     const entry = Number(await task.getAttribute('data-ciq2-entry'));
@@ -413,6 +461,7 @@ try {
     assert.ok(samePage, 'Returned Atomic page is not the originating published page');
     assert.equal(new URL(journey.destination).searchParams.has('view'), false);
     assert.equal(new URL(journey.destination).searchParams.has('lid'), false);
+    journey.destination_status = 'PASS';
     journey.phase = 'returned_membership';
     const returned = await assertActor(page, 'b');
     assert.deepEqual(returned, m.native_oracle.b.b, 'Return without action must preserve the authorized task list');
@@ -500,6 +549,74 @@ try {
     } catch(error) {
       shortcode.error=redactProof(error?.message||error).slice(0,1000);
       throw error;
+    }
+
+    // Native action/result lifecycle: exercise actual confirmed Approval and
+    // Rejection on distinct synthetic B entries. The independent expected
+    // queue is derived from the original native oracle minus the completed
+    // entry, and authoritative state is read from Gravity Flow after the UI.
+    const expectedQueue=[...m.native_oracle.b.b];
+    for (const action of ['approved','rejected']) {
+      const witness={kind:'GPP22_ATOMIC_NATIVE_'+action.toUpperCase()+'_RETURN',status:'NOT_PROVEN',phase:'fixture'};
+      journey.controls.push(witness);
+      try {
+        await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});
+        await waitForCurrent(page);
+        const root=page.locator('[data-ciq2-root][data-ciq2-form="'+form+'"]');
+        assert.deepEqual(await ids(root),expectedQueue);
+        const task=root.locator('[data-ciq2-entry]:visible').first();
+        const actionEntry=Number(await task.getAttribute('data-ciq2-entry'));
+        assert.ok(expectedQueue.includes(actionEntry));
+        witness.entry_id=actionEntry;
+        function hostState() {
+          return JSON.parse(wp(
+            'wp_set_current_user('+Number(m.users.b)+');$entry=GFAPI::get_entry('+actionEntry+');$api=new Gravity_Flow_API('+form+');$step=$api->get_current_step($entry);' +
+            'echo wp_json_encode(array("step"=>$step?(string)$step->get_type():null,"final"=>(string)gform_get_meta('+actionEntry+',"workflow_final_status"),"api"=>(string)$api->get_status($entry)));'
+          ));
+        }
+        witness.before=hostState();
+        assert.equal(witness.before.step,'approval','Native action fixture requires a pending approval');
+        witness.origin=evidenceUrl(page.url());
+        witness.phase='open_detail';
+        await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),task.locator('a[data-ciq2-detail]').click()]);
+        await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
+        const button=page.locator('.gravityflow-status-box .gravityflow-action-buttons button[value="'+action+'"]').first();
+        await button.waitFor({state:'visible',timeout:15000});
+        witness.phase='native_action';
+        const confirm=page.waitForEvent('dialog',{timeout:15000}).then(async d=>{
+          witness.dialog_type=d.type();
+          await d.accept();
+        });
+        await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),button.click(),confirm]);
+        witness.status='FAIL';
+        witness.after=hostState();
+        assert.equal(witness.dialog_type,'confirm');
+        assert.deepEqual(witness.after,{step:null,final:action,api:action},'Native workflow state did not reach the expected terminal outcome');
+        witness.phase='result';
+        await page.locator('[data-gpp-entry-journey-result="'+action+'"]:visible').first().waitFor({state:'visible',timeout:15000});
+        witness.result=evidenceUrl(page.url());
+        const back=returnControl(page);
+        await back.first().waitFor({state:'visible',timeout:15000});
+        assert.equal(await back.count(),1);
+        witness.phase='product_return';
+        await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),back.click()]);
+        witness.destination=evidenceUrl(page.url());
+        assert.ok(canonical(witness.destination)===canonical(witness.origin) ||
+          await page.locator('body').evaluate((body,id)=>body.classList.contains('page-id-'+id),m.post_id),
+          'Native action result must return to originating Atomic page');
+        assert.equal(new URL(page.url()).searchParams.has('view'),false);
+        assert.equal(new URL(page.url()).searchParams.has('lid'),false);
+        witness.phase='returned_membership';
+        await waitForCurrent(page);
+        expectedQueue.splice(expectedQueue.indexOf(actionEntry),1);
+        assert.deepEqual(await ids(root),expectedQueue,'Terminal entry must leave the correct authorized queue');
+        assert.deepEqual(await ids(page.locator('[data-ciq2-root][data-ciq2-form="'+m.forms.a+'"]')),m.native_oracle.b.a);
+        witness.status='PASS';
+        checks.push(witness.kind);
+      } catch(error) {
+        witness.error=redactProof(error?.message||error).slice(0,1000);
+        throw error;
+      }
     }
   } catch(error) {
     journey.error = redactProof(error?.message || error).slice(0, 1000);
