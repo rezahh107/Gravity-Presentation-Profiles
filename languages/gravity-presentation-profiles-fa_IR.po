@@ -574,3 +574,15 @@ msgstr "اجازهٔ دریافت پرامپت ساخت GPP را ندارید."
 
 msgid "You are not allowed to initialize GPP Entry Detail presentation."
 msgstr "اجازهٔ آماده‌سازی نمایش جزئیات پرونده GPP را ندارید."
+
+msgid "Entry Detail setup result"
+msgstr "نتیجهٔ راه‌اندازی جزئیات پرونده"
+
+msgid "No Entry Detail setup action has completed in this settings request."
+msgstr "در این درخواست تنظیمات، هیچ عملیات راه‌اندازی جزئیات پرونده کامل نشده است."
+
+msgid "Entry Detail setup/adoption completed for %s."
+msgstr "راه‌اندازی جزئیات پرونده برای %s کامل شد."
+
+msgid "This confirms configuration only. Gravity Flow still decides who may access or act on each entry. Check Mapping & Binding Health for unresolved mappings."
+msgstr "این پیام فقط تأیید تنظیمات است. مجوز مشاهده یا اقدام روی هر پرونده همچنان با Gravity Flow است. برای نگاشت‌های حل‌نشده، بخش «نگاشت و سلامت اتصال» را بررسی کنید."

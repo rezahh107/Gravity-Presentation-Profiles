@@ -379,6 +379,7 @@ try {
       'echo wp_json_encode(\\GravityPresentationProfiles\\GravityForms\\EntryDetailSetupDiagnosticStore::forWordPress()->snapshot());'
     ));
     let setup;
+    let initialAdminLocale=null;
     try {
       await adminPage.goto(origin+'/wp-login.php',{waitUntil:'domcontentloaded',timeout:45000});
       await adminPage.locator('#user_login').fill(env.P1C_ADMIN_USERNAME);
@@ -396,6 +397,9 @@ try {
       assert.equal(await option.count(),1);
       assert.ok((await option.innerText()).includes(formTitle),'Setup choice must identify selected form');
       const previousDiag=diagState();
+      const resultMarker=adminPage.locator('[data-gpp-entry-detail-setup-result="completed"]');
+      assert.equal(await resultMarker.count(),0,'Fresh settings cannot claim setup success');
+      assert.ok((await adminPage.locator('body').innerText()).includes('No Entry Detail setup action has completed in this settings request.'));
       adminWitness.phase='save';
       await selector.focus();
       assert.equal(await selector.evaluate(node=>node===document.activeElement),true);
@@ -414,6 +418,13 @@ try {
       assert.equal(record.binding_set.binding_set_id,beforeDetail.binding_id);
       assert.equal(record.binding_set.binding_set_version,bindingState().binding_version);
       assert.equal(record.entry_detail_activation.profile_id,'srwf.operations.entry-detail.v1');
+      adminWitness.phase='success_feedback_en_US';
+      await resultMarker.waitFor({state:'visible',timeout:15000});
+      assert.equal(await resultMarker.count(),1);
+      assert.equal(await resultMarker.getAttribute('role'),'status');
+      const englishFeedback=await resultMarker.innerText();
+      assert.ok(englishFeedback.includes('Entry Detail setup/adoption completed for '+formTitle+' (Form '+form+').'));
+      assert.ok(englishFeedback.includes('This confirms configuration only.'));
       setup={status:record.result,completed:true};
       journey.setup=setup;
       adminWitness.setup={selected_form_id:record.selected_form_id,result:record.result,
@@ -422,6 +433,7 @@ try {
       // a later ordinary settings save.
       await adminPage.goto(settingsUrl,{waitUntil:'networkidle',timeout:45000});
       assert.equal(await selector.inputValue(),'','Setup action must be reset on fresh settings render');
+      assert.equal(await resultMarker.count(),0,'A new GET must not present old setup success as a current action');
       adminWitness.phase='diagnostics_download';
       const diagnostic=adminPage.locator('[data-gpp-diagnostics="local"]');
       await diagnostic.waitFor({state:'visible',timeout:15000});
@@ -446,8 +458,33 @@ try {
       adminWitness.diagnostics={schema:bundle.schema_version,selected_form_id:record.selected_form_id,
         binding_version:record.binding_set.binding_set_version,privacy_boundary:bundle.privacy_boundary,
         actual_download:true,setup_record_matches:true};
+      // Test only the new request-local feedback in the other shipped locale.
+      // This is not the held bilingual Help inventory operation.
+      adminWitness.phase='success_feedback_fa_IR';
+      initialAdminLocale=wp('echo (string)get_user_meta(get_user_by("login","bootstrap_admin")->ID,"locale",true);');
+      assert.equal(wp('$u=get_user_by("login","bootstrap_admin");update_user_meta($u->ID,"locale","fa_IR");echo get_user_locale($u);'),'fa_IR');
+      await adminPage.goto(settingsUrl,{waitUntil:'networkidle',timeout:45000});
+      const faSelector=adminPage.getByLabel('آماده‌سازی / فعال‌سازی جزئیات پرونده',{exact:true});
+      await faSelector.waitFor({state:'visible',timeout:30000});
+      assert.equal(await resultMarker.count(),0);
+      assert.ok((await adminPage.locator('body').innerText()).includes('در این درخواست تنظیمات، هیچ عملیات راه‌اندازی جزئیات پرونده کامل نشده است.'));
+      const beforeFa=bindingState(), beforeFaDiag=diagState();
+      await faSelector.selectOption('form:'+form);
+      const faSubmit=faSelector.locator('xpath=ancestor::form').locator('#gform-settings-save');
+      await Promise.all([adminPage.waitForNavigation({waitUntil:'networkidle',timeout:45000}),faSubmit.click()]);
+      await resultMarker.waitFor({state:'visible',timeout:15000});
+      const faFeedback=await resultMarker.innerText();
+      assert.ok(faFeedback.includes('راه‌اندازی جزئیات پرونده برای '+formTitle+' (فرم '+form+') کامل شد.'));
+      assert.ok(faFeedback.includes('این پیام فقط تأیید تنظیمات است.'));
+      assert.equal(await resultMarker.getAttribute('role'),'status');
+      const faDiag=diagState();
+      assert.ok(faDiag.revision>beforeFaDiag.revision);
+      assert.equal(faDiag.latest_attempt.result,'COMPLETED');
+      assert.deepEqual(bindingState(),beforeFa,'Localized explicit rerun must be idempotent');
+      adminWitness.localized_feedback={en_US:true,fa_IR:true,request_local:true,semantic_status:true,
+        selected_form:true,configuration_only:true,idempotent_fa_rerun:true};
       adminWitness.status='PASS';
-      checks.push(adminWitness.kind);
+      checks.push(adminWitness.kind,'GPP22_ENTRY_DETAIL_SETUP_FEEDBACK_BOTH_LOCALES');
     } catch(error) {
       adminWitness.status='FAIL';
       // Do not persist the raw support response or a possible secret in
@@ -455,7 +492,11 @@ try {
       adminWitness.error=String(error?.name||'Error');
       throw new Error('GPP22 administrative qualification failed at '+adminWitness.phase);
     } finally {
-      await admin.close();
+      try {
+        if(initialAdminLocale!==null) {
+          wp('$u=get_user_by("login","bootstrap_admin");$locale='+JSON.stringify(initialAdminLocale)+';if($locale===""){delete_user_meta($u->ID,"locale");}else{update_user_meta($u->ID,"locale",$locale);}');
+        }
+      } finally { await admin.close(); }
     }
     assert.equal(setup.completed,true,'Entry Detail UI setup did not complete');
     const afterDetail = bindingState();
@@ -767,7 +808,7 @@ try {
       let hostState=null;
       try {
         const actionEntry=Number(wp(
-          'wp_set_current_user('+Number(m.users.b)+');$id=GFAPI::add_entry(array("form_id"=>'+form+',"created_by"=>'+Number(m.users.b)+',"1"=>"P1C ACTION","2"=>"'+action+'","4"=>"SYN-P1C-ACTION-'+action+'","5"=>"Synthetic grade","6"=>"Synthetic school"));' +
+          'wp_set_current_user('+Number(m.users.b)+');$id=GFAPI::add_entry(array("form_id"=>'+form+',"created_by"=>'+Number(m.users.b)+',"1"=>"P1C ACTION","2"=>"'+action+'","4"=>"SYN-P1C-ACTION-'+surface.key+'-'+action+'","5"=>"Synthetic grade","6"=>"Synthetic school"));' +
           'if(is_wp_error($id)||!$id){throw new RuntimeException("GPP22_ACTION_ENTRY");}$api=new Gravity_Flow_API('+form+');$api->process_workflow((int)$id);' +
           '$sent=$api->send_to_step(GFAPI::get_entry($id),'+actionFixture.review_id+');if(false===$sent||is_wp_error($sent)){throw new RuntimeException("GPP22_ACTION_REVIEW_SEED");}echo (int)$id;'
         ));

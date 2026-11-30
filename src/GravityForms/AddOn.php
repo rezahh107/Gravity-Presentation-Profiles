@@ -21,6 +21,7 @@ final class AddOn extends \GFAddOn {
     private $binding_health_service = null;
     private $binding_repair_service = null;
     private $inbox_setup_result = null;
+    private $entry_detail_setup_result = null;
 
     protected $_version     = '0.0.0-dev';
     protected $_slug        = 'gravity-presentation-profiles';
@@ -139,6 +140,11 @@ final class AddOn extends \GFAddOn {
                         'choices'             => $this->operationsSetupChoices(),
                         'validation_callback' => array( $this, 'validate_entry_detail_setup_action' ),
                         'save_callback'       => array( $this, 'discard_entry_detail_setup_action' ),
+                    ),
+                    array(
+                        'name'  => 'entry_detail_setup_feedback',
+                        'label' => esc_html__( 'Entry Detail setup result', 'gravity-presentation-profiles' ),
+                        'type'  => 'gpp_entry_detail_setup_feedback',
                     ),
                 ),
             ),
@@ -639,6 +645,8 @@ final class AddOn extends \GFAddOn {
      * and its bounded lifecycle transition.
      */
     public function validate_entry_detail_setup_action( $field, $value ) {
+        $this->entry_detail_setup_result = null;
+
         if ( ! is_string( $value ) || '' === trim( $value ) ) {
             return;
         }
@@ -678,12 +686,35 @@ final class AddOn extends \GFAddOn {
 
         if ( EntryDetailSetupService::STATUS_COMPLETED !== $result['status'] ) {
             $this->setSettingsFieldError( $field, $this->entryDetailSetupFailureMessage( $result ) );
+            return;
         }
+
+        // Request-local outcome, not another persisted setup state.
+        $this->entry_detail_setup_result = array( 'form_label' => $this->setupFormLabel( $form_id ) );
     }
 
     public function discard_entry_detail_setup_action( $field, $value ) {
         unset( $field, $value );
         return '';
+    }
+
+    public function settings_gpp_entry_detail_setup_feedback( $field ) {
+        unset( $field );
+
+        if ( ! is_array( $this->entry_detail_setup_result ) ) {
+            echo '<p><small>' . esc_html__( 'No Entry Detail setup action has completed in this settings request.', 'gravity-presentation-profiles' ) . '</small></p>';
+            return;
+        }
+
+        echo '<div class="notice notice-success inline" role="status" data-gpp-entry-detail-setup-result="completed">';
+        echo '<p><strong>' . esc_html(
+            sprintf(
+                __( 'Entry Detail setup/adoption completed for %s.', 'gravity-presentation-profiles' ),
+                $this->entry_detail_setup_result['form_label']
+            )
+        ) . '</strong></p>';
+        echo '<p>' . esc_html__( 'This confirms configuration only. Gravity Flow still decides who may access or act on each entry. Check Mapping & Binding Health for unresolved mappings.', 'gravity-presentation-profiles' ) . '</p>';
+        echo '</div>';
     }
 
     private function entryDetailSetupFailureMessage( $result ) {
