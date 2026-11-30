@@ -25,13 +25,22 @@ gpp_assert_true( strpos( $en, 'dir="ltr"' ) !== false && strpos( $fa, 'dir="rtl"
 preg_match_all( '/<summary id="(gpp-help-[a-z-]+)">/', $en, $a );
 preg_match_all( '/<summary id="(gpp-help-[a-z-]+)">/', $fa, $b );
 gpp_assert_same( $a[1], $b[1], 'Both guides must expose exactly the same topic identifiers.' );
-gpp_assert_same( 17, count( $a[1] ), 'Every inventoried help topic must be shipped.' );
+gpp_assert_same( 18, count( $a[1] ), 'Every inventoried help topic must be shipped.' );
 foreach ( $a[1] as $id ) {
     gpp_assert_true( strpos( $en, 'href="#' . $id . '"' ) !== false && strpos( $fa, 'href="#' . $id . '"' ) !== false, 'Topic navigation must use real local anchors.' );
 }
 gpp_assert_true( strpos( $en, '<code dir="ltr">' ) !== false && strpos( $fa, '<code dir="ltr">' ) !== false, 'Mixed-direction technical identifiers must preserve LTR direction.' );
 gpp_assert_true( strpos( $fa, 'بستر نگاشت' ) !== false && strpos( $en, 'binding' ) !== false, 'Both language documents must explain operational bindings.' );
 gpp_assert_same( $en, gpp_help_render( 'de_DE' ), 'Unshipped locale must use truthful English fallback.' );
+
+/* GPP-22: the shipped v0.7.0 Inbox 2 surfaces must be discoverable in both guides. */
+foreach ( array( $en, $fa ) as $guide ) {
+    gpp_assert_true( preg_match( '/<summary id="gpp-help-inbox-two">.*?<\/details>/s', $guide, $topic ) === 1, 'Inbox 2 must have a dedicated local help topic.' );
+    foreach ( array( '[gpp_inbox_2 form="11" native_page="42"]', 'GPP — Inbox 2', 'Gravity Forms form ID', 'Published Native Gravity Flow Inbox page ID', 'Inbox source' ) as $contract ) {
+        gpp_assert_true( strpos( $topic[0], $contract ) !== false, 'Inbox 2 help must explain actual setup identifiers: ' . $contract );
+    }
+}
+
 
 
 $schema = \GravityPresentationProfiles\Core\Portable\VisualProfilePackageV11::schemaDefinition();
