@@ -112,6 +112,38 @@
             }
         };
 
+        const hasTransition = record => Object.prototype.hasOwnProperty.call(record, 'transition_from');
+        const withoutTransition = ({transition_from, ...record}) => record;
+
+        const validRecord = record => record && record.v === PROVENANCE_VERSION
+            && String(record.form_id) === String(contract.form_id)
+            && record.grid_id === gridId
+            && sameShape(record.column_ids)
+            && record.kind === 'auto_fit'
+            && Array.isArray(record.displayed)
+            && record.displayed.length > 0
+            && new Set(record.displayed.map(column => String(column.id))).size === record.displayed.length
+            && record.displayed.every(column => expectedIds.includes(String(column.id))
+                && Number.isFinite(column.width) && column.width > 0)
+            && Number.isFinite(record.usable_width) && record.usable_width > 0;
+
+        const fullyFitted = record => Math.abs(record.displayed.reduce(
+            (sum, column) => sum + column.width, 0
+        ) - record.usable_width) <= 2;
+
+        // A single, previously observed auto-fit signature can remain the
+        // host's persisted state if navigation interrupts the newer fit.
+        // Never accept a chain, an unrelated shape, or ambiguous signatures.
+        const validTransition = (record, previous) => validRecord(previous)
+            && !hasTransition(previous)
+            && record.displayed.length === previous.displayed.length
+            && record.displayed.every((column, index) =>
+                String(column.id) === String(previous.displayed[index].id))
+            && fullyFitted(record) && fullyFitted(previous)
+            && Math.abs(record.usable_width - previous.usable_width) >= GROW_MIN_DELTA_PX
+            && record.displayed.some((column, index) =>
+                Math.abs(column.width - previous.displayed[index].width) > WIDTH_TOLERANCE_PX);
+
         const parseStoredProvenance = () => {
             const area = storage();
             if (!area) {
@@ -128,17 +160,8 @@
             }
             try {
                 const record = JSON.parse(raw);
-                if (!record || record.v !== PROVENANCE_VERSION
-                    || String(record.form_id) !== String(contract.form_id)
-                    || record.grid_id !== gridId
-                    || !sameShape(record.column_ids)
-                    || record.kind !== 'auto_fit'
-                    || !Array.isArray(record.displayed)
-                    || record.displayed.length === 0
-                    || new Set(record.displayed.map(column => String(column.id))).size !== record.displayed.length
-                    || record.displayed.some(column => !expectedIds.includes(String(column.id))
-                        || !Number.isFinite(column.width) || column.width <= 0)
-                    || !Number.isFinite(record.usable_width) || record.usable_width <= 0) {
+                if (!validRecord(record)
+                    || (hasTransition(record) && !validTransition(record, record.transition_from))) {
                     clearStoredProvenance();
                     return null;
                 }
@@ -266,10 +289,20 @@
         };
 
         const fitAndRecord = (params, reason) => {
+            // Capture only a verified current auto-fit before the native API
+            // changes its widths. The host still owns all column persistence.
+            const storedBefore = parseStoredProvenance();
+            const before = inspectGeometry(params);
+            const previous = storedBefore && recordMatchesGeometry(storedBefore, before)
+                ? withoutTransition(storedBefore) : null;
             params.api.sizeColumnsToFit();
             const fitted = inspectGeometry(params);
             if (fitted) {
-                writeStoredProvenance(makeRecord(fitted));
+                const record = makeRecord(fitted);
+                if (previous && validTransition(record, previous)) {
+                    record.transition_from = previous;
+                }
+                writeStoredProvenance(record);
             } else {
                 mountProvenance = null;
                 clearStoredProvenance();
@@ -316,7 +349,16 @@
 
                 if (event.source === 'sizeColumnsToFit') {
                     if (geometry) {
-                        writeStoredProvenance(makeRecord(geometry));
+                        // A duplicate notification of the same completed fit
+                        // must not erase its one pending transition witness.
+                        const stored = parseStoredProvenance();
+                        if (stored && hasTransition(stored)
+                            && stored.usable_width === geometry.usableWidth
+                            && recordMatchesGeometry(stored, geometry)) {
+                            mountProvenance = stored;
+                        } else {
+                            writeStoredProvenance(makeRecord(geometry));
+                        }
                     } else {
                         mountProvenance = null;
                         clearStoredProvenance();
@@ -480,11 +522,22 @@
             }
 
             const stored = parseStoredProvenance();
-            if (stored && recordMatchesGeometry(stored, geometry)) {
-                mountProvenance = stored;
-            } else if (stored) {
-                clearStoredProvenance();
-                mountProvenance = null;
+            if (stored) {
+                // Resolve one bounded transition only at the first native
+                // mount opportunity. An actual matching signature is required;
+                // live non-fit mutations never consult the predecessor.
+                const matched = recordMatchesGeometry(stored, geometry) ? stored
+                    : hasTransition(stored) && recordMatchesGeometry(stored.transition_from, geometry)
+                        ? stored.transition_from : null;
+                if (matched) {
+                    mountProvenance = withoutTransition(matched);
+                    if (hasTransition(stored)) {
+                        writeStoredProvenance(mountProvenance);
+                    }
+                } else {
+                    clearStoredProvenance();
+                    mountProvenance = null;
+                }
             }
 
             // Preserve Candidate C's released rule: any fit-capable overflow is
