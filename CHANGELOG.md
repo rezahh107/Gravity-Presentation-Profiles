@@ -15,6 +15,7 @@ The project follows Semantic Versioning for production releases.
 - Preserve the admitted Inbox 2 source page when rendering the native Entry Detail return control, with revalidation of the saved source and a native Inbox fallback if its navigation context is unavailable or invalid. Added synthetic-host browser observations of the actual return interaction.
 - Preserve previously qualified Inbox availability when Entry Detail setup advances the shared binding version, by revalidating unchanged sources against the host before activating the successor.
 - Show a localized Entry Detail setup outcome for the exact selected form, distinguish configuration success from request authorization, and point administrators to Mapping & Binding Health without persisting another setup state.
+- Recover Native Inbox column widths on a wider load after an interrupted auto-fit save by retaining one verified prior fit signature when native persisted widths lag behind the new fit provenance. Gravity Flow remains the owner of native column state and persistence; intentional manual widths remain protected.
 
 ## [0.7.0] - 2026-11-28
 

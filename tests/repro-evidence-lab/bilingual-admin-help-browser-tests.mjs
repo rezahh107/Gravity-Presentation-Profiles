@@ -124,6 +124,14 @@ try {
         throw new Error('Missing Inbox 2 Help setup identifier for ' + locale + ': ' + identifier);
       }
     }
+    // Exact current compatibility guidance, not just a version token.
+    const expectedCompatibility = fa
+      ? "سازگاری فعلی: اجرای فعلی Inbox 2 فقط با نسخهٔ دقیق Gravity Flow 3.1.0 مجاز است، نه به‌عنوان حداقل نسخه؛ سایر نسخه‌های Gravity Flow پذیرفته نمی‌شوند. این وابستگی به نسخهٔ دقیق، محدودیت پیاده‌سازی فعلی است، نه معماری مصوب سازگاری. مهاجرت جداگانهٔ سازگاری GPP-23 هنوز پیاده‌سازی نشده است. پیش از استفاده از Inbox 2 یا ارتقای Gravity Flow یا میزبان مرتبط، سازگاری را بررسی کنید. صندوق بومی (Inbox 1) مسیر جایگزینِ جداگانه‌ای است که در محدودهٔ شرایط آزموده‌شدهٔ میزبان و الزامات مجوزهای بومی تأیید شده است. کنترل‌های سازگاری یا دسترسی را دور نزنید."
+      : "Current compatibility: The current Inbox 2 runtime requires exactly Gravity Flow 3.1.0, not a minimum version; other Gravity Flow versions are not admitted. This exact-version coupling is an existing implementation limitation, not the approved compatibility architecture. The separate GPP-23 compatibility migration has not been implemented. Check compatibility before using Inbox 2 or upgrading Gravity Flow or the relevant host. Native Inbox (Inbox 1) remains a separately qualified fallback within its tested host conditions and native authorization requirements. Do not bypass compatibility or access checks.";
+    const compatibilityParagraphs = await inboxTwo.locator('p').allTextContents();
+    if (compatibilityParagraphs.filter(text => text === expectedCompatibility).length !== 1) {
+      throw new Error('Missing or inaccurate Inbox 2 compatibility guidance for ' + locale);
+    }
     const summary = topics.first().locator('summary');
     const targetId = await summary.getAttribute('id');
     if (!targetId || await guide.locator('nav a[href="#' + targetId + '"]').count() !== 1) {
@@ -148,7 +156,7 @@ try {
     if (geometry.scrollWidth > geometry.clientWidth + 2) {
       throw new Error('Help causes horizontal overflow at 390px in ' + locale + ': ' + JSON.stringify(geometry));
     }
-    report.locales[locale] = { gettext: true, topicCount: count, direction, keyboard: true, viewport: 390, geometry };
+    report.locales[locale] = { gettext: true, topicCount: count, direction, keyboard: true, viewport: 390, geometry, compatibilityGuidance: true };
     await page.setViewportSize({ width: 1440, height: 900 });
   }
   report.status = 'PASS';
