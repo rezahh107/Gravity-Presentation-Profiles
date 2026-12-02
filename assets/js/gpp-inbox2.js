@@ -118,8 +118,13 @@
         ? 'نشست یا مجوز دسترسی تغییر کرده است؛ اطلاعات قدیمی پاک شد. دوباره وارد شوید.'
         : 'فهرست قابل تأیید نیست؛ اطلاعات قدیمی پاک شد. برای تلاش دوباره، تازه‌سازی را بزنید.');
       clearFallback();
-      if (code === 503 && failure && ['host_contract_unqualified','incomplete_authorized_snapshot'].includes(failure.reason)) {
+      if (code === 503 && failure && ['host_contract_unqualified','inbox_setup_unqualified','incomplete_authorized_snapshot'].includes(failure.reason)) {
         if (failure.reason === 'host_contract_unqualified') status.textContent = 'سازگاری Gravity Flow تأیید نشده است؛ اطلاعات قدیمی پاک شد.';
+        if (failure.reason === 'inbox_setup_unqualified') status.textContent = 'تنظیمات فهرست تأیید نشده است؛ اطلاعات قدیمی پاک شد.';
+        if (typeof failure.host_version === 'string' && failure.host_version.length <= 32 &&
+            /^[0-9]+(?:\.[0-9]+){1,3}$/.test(failure.host_version)) {
+          status.textContent += ' (Gravity Flow ' + failure.host_version + ')';
+        }
         if (typeof failure.native_url === 'string') {
           try {
             const url = new URL(failure.native_url);

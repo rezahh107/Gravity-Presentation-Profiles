@@ -194,7 +194,10 @@ final class Inbox2Shortcode {
             'native_page_id' => (int) $atts['native_page'] ) );
         if ( is_wp_error( $rows ) ) {
             $failure = self::snapshotFailure( $rows, (int) $atts['form'], (int) $atts['native_page'] );
-            $html = '<section class="ciq2" dir="rtl" role="alert">دریافت فهرست تأییدشده ممکن نیست.';
+            $html = '<section class="ciq2" dir="rtl" role="alert">' . esc_html( self::failureMessage( $failure['reason'] ) );
+            if ( isset( $failure['host_version'] ) ) {
+                $html .= ' (Gravity Flow ' . esc_html( $failure['host_version'] ) . ')';
+            }
             if ( isset( $failure['native_url'] ) ) {
                 $html .= ' <a data-ciq2-native-fallback href="' . esc_url( $failure['native_url'] ) . '">باز کردن فهرست اصلی Gravity Flow</a>';
             }
@@ -277,12 +280,23 @@ final class Inbox2Shortcode {
             'ciq2_native_task_service_unavailable', 'ciq2_native_task_contract_changed',
             'ciq2_native_header_contract_changed', 'ciq2_native_membership_contract_changed' ), true )
             ? 'host_contract_unqualified' : 'incomplete_authorized_snapshot';
+        if ( 'ciq2_unqualified_required_binding' === $code ) { $reason = 'inbox_setup_unqualified'; }
         $result = array( 'reason' => $reason );
+        $version = defined( 'GRAVITY_FLOW_VERSION' ) ? GRAVITY_FLOW_VERSION : null;
+        if ( is_string( $version ) && strlen( $version ) <= 32 && preg_match( '/^[0-9]+(?:\.[0-9]+){1,3}$/D', $version ) ) {
+            $result['host_version'] = $version;
+        }
         if ( is_user_logged_in() && self::nativePageAdmitted( $native_page_id, $form_id ) ) {
             $url = self::sameHomeUrl( get_permalink( $native_page_id ) );
             if ( null !== $url ) { $result['native_url'] = $url; }
         }
         return $result;
+    }
+
+    private static function failureMessage( $reason ) {
+        if ( 'host_contract_unqualified' === $reason ) { return 'سازگاری Gravity Flow تأیید نشده است.'; }
+        if ( 'inbox_setup_unqualified' === $reason ) { return 'تنظیمات فهرست تأیید نشده است.'; }
+        return 'دریافت فهرست تأییدشده ممکن نیست.';
     }
 
     /** The public authenticated Inbox list, never the Detail permission predicate. */
@@ -355,10 +369,28 @@ private static function model() {
     return gravity_flow()->container()->get( \Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider::TASK_MODEL );
 }
 
+/** Verify the specific invocation shape, not merely a callable name. */
+private static function methodSupportsCall( $target, $method, $argc, $static, $reference_index = null ) {
+    if ( ! is_callable( array( $target, $method ) ) ) { return false; }
+    try {
+        $reflection = new \ReflectionMethod( $target, $method );
+        if ( ! $reflection->isPublic() || $reflection->isStatic() !== $static
+            || $reflection->getNumberOfRequiredParameters() > $argc
+            || $reflection->getNumberOfParameters() < $argc ) { return false; }
+        if ( null !== $reference_index ) {
+            $parameters = $reflection->getParameters();
+            if ( ! isset( $parameters[$reference_index] ) || ! $parameters[$reference_index]->isPassedByReference() ) { return false; }
+        }
+        return true;
+    } catch ( \Throwable $error ) {
+        return false;
+    }
+}
+
 private static function modelCompatible( $model ) {
     return $model instanceof \Gravity_Flow\Gravity_Flow\Inbox\Models\Task
-        && is_callable( array( $model, 'get_inbox_tasks' ) )
-        && is_callable( array( $model, 'get_table_header_defs' ) );
+        && self::methodSupportsCall( $model, 'get_inbox_tasks', 1, false )
+        && self::methodSupportsCall( $model, 'get_table_header_defs', 1, false );
 }
 
 private static function hostModel() {
@@ -369,8 +401,8 @@ private static function hostModel() {
         return new \WP_Error( 'ciq2_unsupported_host_version' );
     }
     try {
-        if ( ! is_callable( array( 'Gravity_Flow_Inbox', 'get_defaults' ) )
-            || ! is_callable( array( 'Gravity_Flow_API', 'get_inbox_entries' ) )
+        if ( ! self::methodSupportsCall( 'Gravity_Flow_Inbox', 'get_defaults', 0, true )
+            || ! self::methodSupportsCall( 'Gravity_Flow_API', 'get_inbox_entries', 2, true, 1 )
             || ! function_exists( 'gravity_flow' )
             || ! defined( 'Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider::TASK_MODEL' ) ) {
             return new \WP_Error( 'ciq2_native_task_service_unavailable' );
@@ -418,6 +450,8 @@ private static function rows( $scope ) {
     $metadata = self::projectNative( $entries, (int) $scope['form_id'] );
     if ( is_wp_error( $metadata ) ) { return $metadata; }
     $contract = \GravityPresentationProfiles\SRWF\GravityFlow\InboxTableHeaderPresentation::initialGeometryContract( $scope );
+    // Missing projection setup is not a genuine authorized zero-task state.
+    if ( null === $contract ) { return new \WP_Error( 'ciq2_unqualified_required_binding' ); }
     try {
         $defs = $model->get_table_header_defs( self::args( $scope ) );
     } catch ( \Throwable $error ) {

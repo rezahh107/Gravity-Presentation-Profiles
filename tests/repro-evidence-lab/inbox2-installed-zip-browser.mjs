@@ -85,6 +85,8 @@ try {
   const received = await ids(page);
   const expected = fixture.expected_native_ids;
   assert.deepEqual([...received].sort((a,b)=>a-b), expected);
+  assert.deepEqual([...received].sort((a,b)=>a-b), fixture.independent_assigned_ids);
+  checks.push('independent_synthetic_assignment_identity_parity');
   assert.equal(new Set(received).size, received.length);
   // Persist the exact observed boundary BEFORE the 20/5 rejecting assertion.
   // Server-rendered "current" is not accepted as evidence of JS draw().
@@ -662,6 +664,10 @@ try {
     "$p=Gravity_Flow_API::get_inbox_entries($a,$n);if(is_wp_error($p))$p=[];" +
     "echo wp_json_encode(array_map('intval',array_column($p,'id')));";
   const viewerAllowed = JSON.parse(wp(viewerQuery));
+  assert.deepEqual(viewerIds, [], 'fixture viewer is not assigned to either synthetic approval step');
+  assert.deepEqual(viewerAllowed, [], 'native API must agree with the independent nonmember fixture');
+  assert.equal(await viewerPage.locator('[data-ciq2-root][data-ciq2-state="current"]').count(), 1);
+  assert.equal(await viewerPage.locator('[data-ciq2-empty]:visible').count(), 1);
   assert.deepEqual([...viewerIds].sort((a,b)=>a-b), [...viewerAllowed].sort((a,b)=>a-b));
   await viewerContext.close();
   checks.push('second_actor_exact_native_list_authorization_parity');
