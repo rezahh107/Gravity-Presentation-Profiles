@@ -65,6 +65,76 @@ final class Inbox2Shortcode {
             . ( '' === $element_id ? '' : '|' . $element_id );
     }
 
+    /** Navigation hint only: native Detail and its permission checks remain authoritative. */
+    private static function returnProofAction( $page_id, $form_id, $native_page_id, $entry_id, $element_id ) {
+        return 'gpp_inbox2_return|' . $page_id . '|' . $form_id . '|' . $native_page_id . '|' . $entry_id . '|' . $element_id;
+    }
+
+    private static function detailUrlWithReturnOrigin( $url, $page_id, $form_id, $native_page_id, $entry_id, $element_id ) {
+        return add_query_arg( array(
+            'gpp_return_page' => $page_id,
+            'gpp_return_element' => $element_id,
+            'gpp_return_proof' => wp_create_nonce( self::returnProofAction( $page_id, $form_id, $native_page_id, $entry_id, $element_id ) ),
+        ), $url );
+    }
+
+    /**
+     * Resolve the originating presentation page only inside an already admitted
+     * native frontend Detail journey. Re-read the saved surface and access
+     * conditions; never consume a caller-supplied destination URL.
+     */
+    public static function admittedReturnOriginUrl( $entry ) {
+        if ( is_admin() || ! is_user_logged_in() || ! is_array( $entry )
+            || ! self::validId( $entry['id'] ?? null ) || ! self::validId( $entry['form_id'] ?? null ) ) {
+            return null;
+        }
+        $page_value = isset( $_GET['gpp_return_page'] ) && is_string( $_GET['gpp_return_page'] )
+            ? wp_unslash( $_GET['gpp_return_page'] ) : '';
+        $element = isset( $_GET['gpp_return_element'] ) && is_string( $_GET['gpp_return_element'] )
+            ? wp_unslash( $_GET['gpp_return_element'] ) : '';
+        $proof = isset( $_GET['gpp_return_proof'] ) && is_string( $_GET['gpp_return_proof'] )
+            ? wp_unslash( $_GET['gpp_return_proof'] ) : '';
+        if ( ! self::validId( $page_value ) || '' === $proof
+            || ( isset( $_GET['gpp_return_element'] ) && ! is_string( $_GET['gpp_return_element'] ) ) ) {
+            return null;
+        }
+        $page_id = (int) $page_value;
+        $native_page_id = (int) get_queried_object_id();
+        $form_id = (int) $entry['form_id'];
+        $entry_id = (int) $entry['id'];
+        if ( $native_page_id < 1 || $page_id === $native_page_id
+            || ! wp_verify_nonce( $proof, self::returnProofAction( $page_id, $form_id, $native_page_id, $entry_id, $element ) )
+            || ! self::nativePageAdmitted( $native_page_id, $form_id ) ) {
+            return null;
+        }
+        $post = get_post( $page_id );
+        if ( ! $post instanceof \WP_Post || 'publish' !== $post->post_status
+            || ! current_user_can( 'read_post', $page_id ) || post_password_required( $post ) ) {
+            return null;
+        }
+        if ( '' === $element ) {
+            if ( ! self::matchingShortcode( $post, $form_id, $native_page_id ) ) { return null; }
+        } else {
+            $instance = \GravityPresentationProfiles\Elementor\Inbox2AtomicIntegration::resolvePublishedInstance( $page_id, $element );
+            if ( ! $instance || $instance['form_id'] !== $form_id || $instance['native_page_id'] !== $native_page_id ) {
+                return null;
+            }
+        }
+        $url = get_permalink( $page_id );
+        if ( ! is_string( $url ) || '' === $url ) { return null; }
+        $parts = wp_parse_url( $url );
+        $home = wp_parse_url( home_url() );
+        if ( ! is_array( $parts ) || ! is_array( $home )
+            || ! isset( $parts['scheme'], $parts['host'], $home['scheme'], $home['host'] )
+            || isset( $parts['user'] ) || isset( $parts['pass'] )
+            || ! in_array( strtolower( $parts['scheme'] ), array( 'http', 'https' ), true )
+            || strtolower( $parts['scheme'] ) !== strtolower( $home['scheme'] )
+            || strtolower( $parts['host'] ) !== strtolower( $home['host'] ) ) { return null; }
+        $port = (int) ( $parts['port'] ?? ( 'https' === strtolower( $parts['scheme'] ) ? 443 : 80 ) );
+        $home_port = (int) ( $home['port'] ?? ( 'https' === strtolower( $home['scheme'] ) ? 443 : 80 ) );
+        return $port === $home_port ? $url : null;
+    }
+
     private static function privateResponse() {
         nocache_headers();
         if ( ! headers_sent() ) {
@@ -541,7 +611,7 @@ private static function snapshotRows( $scope ) {
                         <div><dt>شماره پرونده</dt><dd><?php echo esc_html( $row['id'] ); ?></dd></div>
                     </dl>
                     <a class="ciq2-detail" data-ciq2-detail
-                        href="<?php echo esc_url( $row['native_url'] ); ?>">باز کردن پرونده</a>
+                        href="<?php echo esc_url( self::detailUrlWithReturnOrigin( $row['native_url'], $page_id, $form_id, $native_page_id, (int) $row['id'], $element_id ) ); ?>">باز کردن پرونده</a>
                 </li>
                 <?php endforeach; ?>
             </ul>

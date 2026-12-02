@@ -11,6 +11,7 @@ use GravityPresentationProfiles\Core\Lifecycle\StateStore;
 use GravityPresentationProfiles\Core\Lifecycle\WordPressOptionStateStore;
 use GravityPresentationProfiles\Core\Portable\CanonicalJson;
 use GravityPresentationProfiles\Core\Portable\EnvironmentBindingSet;
+use GravityPresentationProfiles\GravityForms\GravityFormsFieldInventory;
 
 /**
  * Qualifies only stable, installation-level Entry Detail host sources.
@@ -87,6 +88,13 @@ final class EntryDetailRuntimeReadinessService {
         $next['binding_set_version'] = $this->nextVersion( $snapshot, $artifact['binding_set_id'], $artifact['binding_set_version'] );
         $binding_refs = array();
         $next = $this->qualifiedArtifact( $next, $binding_refs );
+        // The surfaces share one immutable binding. Requalify retained,
+        // unchanged Inbox sources on this same candidate before activation,
+        // rather than publishing a version that invalidates a working Inbox.
+        $inbox_readiness = new InboxRuntimeReadinessService(
+            $this->binding_store, $this->evidence_store, new GravityFormsFieldInventory()
+        );
+        $next = $inbox_readiness->requalifyRetainedAvailability( $artifact, $next, $binding_refs );
         $next['provenance']['producer'] = 'Gravity Presentation Profiles Entry Detail stable host-source qualification';
         foreach ( $binding_refs as $ref ) {
             if ( ! in_array( $ref, $next['provenance']['evidence_refs'], true ) ) {

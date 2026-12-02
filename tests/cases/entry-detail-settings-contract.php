@@ -110,7 +110,15 @@ foreach ( $sections as $section ) {
 }
 
 gpp_assert_true( is_array( $entry_detail ), 'Entry Detail setup must be rendered by the native GF Add-On plugin-settings lifecycle.' );
-gpp_assert_same( 1, count( $entry_detail['fields'] ), 'Base Entry Detail setup definition should keep its existing setup action unchanged.' );
+gpp_assert_same( 2, count( $entry_detail['fields'] ), 'Entry Detail setup keeps the existing action and adds request-local feedback.' );
+$feedback = $entry_detail['fields'][1];
+gpp_assert_same( 'entry_detail_setup_feedback', $feedback['name'], 'Setup feedback is distinct from the native action value.' );
+gpp_assert_same( 'gpp_entry_detail_setup_feedback', $feedback['type'], 'Setup feedback uses the existing native Add-On renderer.' );
+ob_start();
+$addon->settings_gpp_entry_detail_setup_feedback( null );
+$no_action = ob_get_clean();
+gpp_assert_true( false !== strpos( $no_action, 'No Entry Detail setup action has completed in this settings request.' ), 'No-action render must communicate no completed setup.' );
+gpp_assert_true( false === strpos( $no_action, 'data-gpp-entry-detail-setup-result="completed"' ), 'No-action render must not claim success.' );
 $field = $entry_detail['fields'][0];
 gpp_assert_same( 'entry_detail_setup_action', $field['name'], 'Entry Detail settings action name must be stable.' );
 gpp_assert_same( 'select', $field['type'], 'Entry Detail setup must use a native Settings API select field.' );
@@ -146,7 +154,8 @@ foreach ( $renderer->fields as $section ) {
     }
 }
 gpp_assert_true( is_array( $augmented ), 'Augmented Entry Detail settings section must remain present.' );
-gpp_assert_same( 3, count( $augmented['fields'] ), 'Entry Detail section should contain setup, visual selector and truthful feedback.' );
+gpp_assert_same( 4, count( $augmented['fields'] ), 'Entry Detail section must contain setup, setup feedback, visual selector and visual feedback.' );
+gpp_assert_same( 'entry_detail_setup_feedback', $augmented['fields'][3]['name'], 'Visual augmentation must preserve the separate setup feedback.' );
 $visual = $augmented['fields'][1];
 gpp_assert_same( 'entry_detail_visual_variant_action', $visual['name'], 'Visual selector action name must be stable.' );
 gpp_assert_same( 'Entry Detail design', $visual['label'], 'Owner-facing selector label must be plain language.' );
@@ -165,7 +174,7 @@ foreach ( $renderer->fields as $section ) {
         break;
     }
 }
-gpp_assert_same( 3, count( $second['fields'] ), 'Renderer retry must not duplicate visual controls.' );
+gpp_assert_same( 4, count( $second['fields'] ), 'Renderer retry must not duplicate visual or setup controls.' );
 gpp_assert_true( false !== $renderer->get_field( 'binding_health' ), 'Mapping & Binding Health field must survive visual selector augmentation.' );
 gpp_assert_true( false !== $renderer->get_field( 'entry_detail_mapping' ), 'Entry Detail mapping field must survive visual selector augmentation.' );
 

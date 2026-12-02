@@ -208,6 +208,64 @@ for (const overrides of [{pinnedById: {'1': 'left'}}, {flexById: {'1': 1}}, {dom
   assert.ok(Math.abs(wide.state.reduce((sum, entry) => sum + entry.width, 0) - 1526) <= 1);
 }
 
+// A verified fit can advance GPP provenance before the native save completes.
+// Restore the older positively observed fit, not arbitrary underfilled widths.
+{
+  const storage = new MemoryStorage();
+  const narrow = fixture({storage, centerWidth: 1286});
+  narrow.deliver();
+  const narrowWidths = narrow.state.map(entry => entry.width);
+  const narrowRecord = JSON.parse(storage.getItem(provenanceKey));
+  narrow.setCenter(1446); narrow.deliver(); narrow.flushTimers();
+  assert.equal(narrow.sizeCalls(), 2);
+  const advanced = JSON.parse(storage.getItem(provenanceKey));
+  assert.deepEqual(advanced.transition_from, narrowRecord, 'verified predecessor must survive the newer fit');
+  narrow.resize('sizeColumnsToFit', true);
+  assert.deepEqual(JSON.parse(storage.getItem(provenanceKey)), advanced, 'duplicate fit notification erased transition proof');
+
+  // Native restoration of the old widths in a separate document.
+  const interrupted = fixture({storage, centerWidth: 1526, state: stateFrom(narrowWidths)});
+  interrupted.initialize(); interrupted.resize('api', true); interrupted.deliver();
+  assert.equal(interrupted.sizeCalls(), 1, 'interrupted native save stranded verified older auto-fit geometry');
+  assert.ok(Math.abs(interrupted.state.reduce((sum, entry) => sum + entry.width, 0) - 1526) <= 1);
+  const recovered = JSON.parse(storage.getItem(provenanceKey));
+  assert.deepEqual(recovered.transition_from, narrowRecord, 'only the actually restored predecessor may carry into the next fit');
+  assert.equal(Object.prototype.hasOwnProperty.call(recovered.transition_from, 'transition_from'), false);
+
+  // If the newer save won, its first matching mount retires the predecessor.
+  const settledStorage = new MemoryStorage({[provenanceKey]: JSON.stringify(advanced)});
+  const settled = fixture({storage: settledStorage, centerWidth: 1446, state: stateFrom(narrow.state.map(entry => entry.width))});
+  settled.initialize(); settled.resize('api', true); settled.deliver();
+  assert.equal(settled.sizeCalls(), 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(settledStorage.getItem(provenanceKey)), 'transition_from'), false);
+
+  // A real non-fit mutation to the exact predecessor widths must revoke both
+  // signatures, rather than silently converting the user choice to auto-fit.
+  narrow.setWidths(narrowWidths);
+  narrow.resize('uiColumnDragged', true);
+  assert.equal(storage.getItem(provenanceKey), null);
+  const manual = fixture({storage, centerWidth: 1526, state: stateFrom(narrowWidths)});
+  manual.deliver();
+  assert.equal(manual.sizeCalls(), 0);
+  assert.deepEqual(manual.state.map(entry => entry.width), narrowWidths);
+
+  // Invalid, nested or unrelated predecessor evidence fails closed.
+  for (const corrupt of [
+    record => { record.transition_from.grid_id = 'unrelated'; },
+    record => { record.transition_from.transition_from = clone(narrowRecord); },
+    record => { record.transition_from.displayed[0].width = 0; },
+    record => { record.transition_from = clone(record); },
+  ]) {
+    const bad = clone(advanced);
+    corrupt(bad);
+    const invalidStorage = new MemoryStorage({[provenanceKey]: JSON.stringify(bad)});
+    const invalid = fixture({storage: invalidStorage, centerWidth: 1526, state: stateFrom(narrowWidths)});
+    invalid.deliver();
+    assert.equal(invalid.sizeCalls(), 0);
+    assert.equal(invalidStorage.getItem(provenanceKey), null);
+  }
+}
+
 // Startup source=api is not treated as a restore discriminator. Matching width
 // signatures preserve provenance; a mismatched startup API state is rejected by
 // the first geometry evaluation rather than guessed from the event source.
@@ -284,6 +342,9 @@ const result = {status: 'PASS', mode: 'PRODUCTION_BIDIRECTIONAL_FIT_ISOLATED_CON
   unsupported_sizing_fails_closed: true,
   unproven_underfill_unchanged: true,
   direct_reload_grow_recovery: true,
+  interrupted_native_save_transition_recovery: true,
+  predecessor_retirement_and_manual_revocation: true,
+  malformed_transition_fails_closed: true,
   startup_api_not_restore_discriminator: true,
   live_grow_debounced_once: true,
   manual_resize_revokes_provenance: true,

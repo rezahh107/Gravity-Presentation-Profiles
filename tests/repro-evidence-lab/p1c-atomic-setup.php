@@ -13,6 +13,7 @@ $assert = static function ($ok, $why) {
     if (!$ok) { throw new RuntimeException('P1C_' . $why); }
 };
 $users = array(); $forms = array(); $entry_ids = array(); $native_columns = array();
+$action_fixture = null;
 $synthetic_login = array();
 foreach (array('a', 'b') as $key) {
     $login = 'p1c_native_' . $key;
@@ -31,7 +32,35 @@ $repair = \GravityPresentationProfiles\GravityForms\BindingRepairService::forWor
 $inbox = \GravityPresentationProfiles\GravityForms\InboxSetupService::forWordPress();
 foreach ($users as $key=>$uid) {
     $fid = wu21_add_form('P1C Synthetic ' . strtoupper($key), $fields);
-    $step = wu21_add_approval_step($fid, 'P1C Approved Reader ' . strtoupper($key), $uid);
+    if ('b' === $key) {
+        // Same native Review/Revert topology and persisted confirmation setting
+        // as the successful SRWF Journey fixture. Only B needs action coverage.
+        $api = new Gravity_Flow_API($fid);
+        $correction = $api->add_step(array(
+            'step_name'=>'P1C Synthetic Correction', 'step_type'=>'user_input',
+            'type'=>'select', 'assignees'=>array('user_id|'.(int)$uid),
+            'assignee_policy'=>'all', 'editable_fields'=>array('1'),
+            'conditional_logic_editable_fields_enabled'=>'1',
+            'conditional_logic_editable_fields_mode'=>'dynamic',
+            'default_status'=>'hidden',
+        ));
+        $assert($correction && !is_wp_error($correction), 'CORRECTION_STEP');
+        $step = $api->add_step(array(
+            'step_name'=>'P1C Confirmed Review B', 'step_type'=>'approval',
+            'type'=>'select', 'assignees'=>array('user_id|'.(int)$uid),
+            'assignee_policy'=>'all', 'note_mode'=>'not_required',
+            'confirmation_prompt'=>'1', 'revertEnable'=>'1', 'revertValue'=>(string)$correction,
+        ));
+        $assert($step && !is_wp_error($step), 'REVIEW_STEP');
+        $review = (new Gravity_Flow_API($fid))->get_step((int)$step);
+        $meta = $review ? $review->get_feed_meta() : array();
+        $assert('1' === (string)($meta['confirmation_prompt'] ?? '')
+            && '1' === (string)($meta['revertEnable'] ?? '')
+            && (string)$correction === (string)($meta['revertValue'] ?? ''), 'NATIVE_CONFIRMATION_REVERT_SETTINGS');
+        $action_fixture = array('review_id'=>(int)$step,'correction_id'=>(int)$correction,'confirmation_prompt'=>true);
+    } else {
+        $step = wu21_add_approval_step($fid, 'P1C Approved Reader ' . strtoupper($key), $uid);
+    }
     $out = $ops->initialize(array('form_id'=>$fid));
     $assert(($out['status'] ?? null) === \GravityPresentationProfiles\GravityForms\OperationsSetupService::STATUS_COMPLETED, 'OPS_SETUP');
     foreach (array(
@@ -56,7 +85,12 @@ foreach ($users as $key=>$uid) {
         GFAPI::update_entry_property($id, 'date_created',
             gmdate('Y-m-d H:i:s', strtotime('2026-02-01 00:00:00 UTC')+($count-$i)*60));
         $api = new Gravity_Flow_API($fid); $api->process_workflow($id);
-        $current = $api->get_current_step(GFAPI::get_entry($id));
+        if ('b' === $key) {
+            // Fixture seeding only; subsequent transitions must be real clicks.
+            $sent = $api->send_to_step(GFAPI::get_entry($id), (int)$step);
+            $assert(false !== $sent && !is_wp_error($sent), 'REVIEW_SEED');
+        }
+        $current = (new Gravity_Flow_API($fid))->get_current_step(GFAPI::get_entry($id));
         $assert($current && (int)$current->get_id()===$step, 'WORKFLOW_ASSIGNMENT');
         $ids[] = (int)$id;
     }
@@ -131,7 +165,7 @@ $assert(!get_post_meta($page,'_elementor_data',true),'EDITOR_NOT_EMPTY');
 $m=array('data_class'=>'SYNTHETIC_NON_PII','post_id'=>(int)$page,
     'native_page_id'=>(int)$previous['frontend_inbox_page_id'],
     'forms'=>$forms,'users'=>$users,'entry_ids'=>$entry_ids,'native_oracle'=>$oracle,
-    'native_fifo_a'=>$fifo_a,'native_cells_a'=>$cells_a);
+    'native_fifo_a'=>$fifo_a,'native_cells_a'=>$cells_a,'action_fixture'=>$action_fixture);
 update_option('gpp_p1c_fixture_manifest',$m,false);
 file_put_contents(getenv('WU21_ARTIFACT_DIR').'/p1c-atomic-fixture.json',wp_json_encode($m,JSON_PRETTY_PRINT));
 // For the independently launched browser, use real WordPress form login.

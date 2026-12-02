@@ -187,6 +187,94 @@ async function legacyV040RegressionControl(page, context) {
   }
 }
 
+// Validate the observed record against the same snapshot's admitted geometry.
+function assertMatchingFitProvenance(checkpoint, gridId, label) {
+  const record = checkpoint.provenance;
+  assert.ok(record && record.v === 1 && record.kind === 'auto_fit', label + ': valid auto-fit record required');
+  assert.equal(String(record.form_id), String(form.form_id), label + ': provenance form identity');
+  assert.equal(record.grid_id, gridId, label + ': provenance grid identity');
+  assert.ok(Array.isArray(record.column_ids), label + ': provenance column identities required');
+  assert.deepEqual(record.column_ids.map(String).sort(), ids.slice().sort(), label + ': admitted provenance column shape');
+  assert.ok(Array.isArray(record.displayed) && record.displayed.length > 0, label + ': displayed signature required');
+  assert.ok(record.displayed.every(column => Number.isFinite(column.width) && column.width > 0), label + ': valid fitted widths required');
+  const actual = checkpoint.state.filter(column => !column.hide);
+  assertWidthsClose(record.displayed.map(column => ({colId: String(column.id), width: column.width})), widths(actual), label + ': provenance-to-live widths');
+  assert.ok(Number.isFinite(record.usable_width) && record.usable_width > 0, label + ': valid usable width required');
+  assert.ok(Math.abs(record.usable_width - checkpoint.center.clientWidth) <= 1, label + ': provenance-to-live usable width');
+}
+
+// Independent user-path contract control. Observe actual native persistence
+// with the existing snapshot helper; do not intercept browser storage or
+// replace native callbacks. The new document starts at the wider viewport.
+async function interruptedFitContract(browser, context) {
+  const evidence = {route: context.kind, status: 'NOT_PROVEN', checkpoints: {}};
+  result.interrupted_fit_contract = evidence;
+  let isolatedContext;
+  try {
+    isolatedContext = await browser.newContext({viewport: {width: 1920, height: 900}});
+    const first = await isolatedContext.newPage();
+    first.on('pageerror', error => result.page_errors.push(String(error)));
+    await login(first);
+    const url = new URL(context.url);
+    url.searchParams.set('width_lab_discriminator', '1');
+    await first.goto(url.toString(), {waitUntil: 'networkidle'});
+    await waitForGrid(first);
+    const gridId = await first.locator('[data-js="gflow-inbox"]').getAttribute('data-grid-id');
+    assert.ok(gridId, 'Interrupted-fit control requires the admitted native grid');
+    await cleanStorageAndReload(first, gridId);
+    const wide = evidence.checkpoints.wide = await snapshot(first, gridId);
+    await establishNativePersistedWideState(first, gridId, wide.state, 'interrupted_fit_wide_native_precondition');
+    await first.setViewportSize({width: 1680, height: 900});
+    await settle(first, 350);
+    await first.reload({waitUntil: 'networkidle'});
+    await waitForGrid(first);
+    await settle(first);
+    const narrow = evidence.checkpoints.narrow = await snapshot(first, gridId);
+    assert.ok(narrow.provenance, 'Interrupted-fit control requires observed narrow auto-fit provenance');
+    assertMatchingFitProvenance(narrow, gridId, 'Interrupted-fit narrow baseline');
+    assertWidthsClose(widths(narrow.native_saved), widths(narrow.state), 'Interrupted-fit persisted narrow prerequisite');
+    assert.ok(Math.abs(narrow.displayed_width - narrow.center.clientWidth) <= 2, 'Interrupted-fit narrow prerequisite must actually fit');
+    const next = await isolatedContext.newPage();
+    next.on('pageerror', error => result.page_errors.push(String(error)));
+    await next.setViewportSize({width: 1920, height: 900});
+    await first.bringToFront();
+    const beforeFits = sizeFitEvents(narrow).length;
+    await first.setViewportSize({width: 1840, height: 900});
+    await first.waitForFunction(count => (window.__gppWidthQualification?.resize_events || [])
+      .filter(event => event.source === 'sizeColumnsToFit' && event.finished === true).length > count,
+      beforeFits, {timeout: 5000});
+    const live = evidence.checkpoints.live_fit_before_navigation = await snapshot(first, gridId);
+    assert.ok(live.displayed_width >= narrow.displayed_width + 24, 'Independent live fit did not advance actual geometry');
+    assertWidthsClose(widths(live.native_saved), widths(narrow.state), 'Independent interruption must observe the older native save while the new fit is live');
+    assert.notDeepEqual(widths(live.state), widths(narrow.state), 'Independent interruption must observe distinct fitted widths');
+    assertMatchingFitProvenance(live, gridId, 'Interrupted-fit new live provenance');
+    assert.ok(live.provenance.usable_width >= narrow.provenance.usable_width + 24, 'Interrupted-fit provenance did not advance with live geometry');
+    evidence.native_lag_observed = true;
+    await first.close();
+    await next.goto(url.toString(), {waitUntil: 'networkidle'});
+    await waitForGrid(next);
+    await settle(next);
+    assert.equal(await next.locator('[data-js="gflow-inbox"]').getAttribute('data-grid-id'), gridId, 'Independent load changed grid identity');
+    const restored = evidence.checkpoints.independent_wide_load = await snapshot(next, gridId);
+    const nativeRestore = restored.resize_events.find(event => event.source === 'api' && event.finished === true);
+    assert.ok(nativeRestore && Array.isArray(nativeRestore.state), 'Independent load lacks actual native restore evidence');
+    assertWidthsClose(widths(nativeRestore.state), widths(narrow.state), 'Independent load must actually restore the older saved widths');
+    evidence.interrupted_state_reached = true;
+    evidence.status = 'REACHED';
+    assert.ok(Math.abs(restored.displayed_width - restored.center.clientWidth) <= 2, 'Interrupted auto-fit recovery left unused width on independent wider load');
+    assert.ok(restored.provenance && restored.provenance.usable_width > narrow.provenance.usable_width, 'Interrupted recovery must retain valid advanced fit provenance');
+    assertMatchingFitProvenance(restored, gridId, 'Interrupted-fit independent wider-load provenance');
+    assert.deepEqual(nonWidth(restored.state), nonWidth(narrow.state), 'Interrupted recovery changed non-width state');
+    evidence.status = 'PASS';
+  } catch (error) {
+    evidence.failure = String(error?.stack || error);
+    if (evidence.interrupted_state_reached) evidence.status = 'FAIL';
+  } finally {
+    if (isolatedContext) await isolatedContext.close();
+  }
+  return evidence;
+}
+
 async function routeSequence(page, context) {
   const evidence = {route: context.kind, checkpoints: {}};
   result.routes.push(evidence);
@@ -367,7 +455,9 @@ try {
   await login(page);
 
   await legacyV040RegressionControl(page, pages.find(item => item.kind === 'shortcode'));
+  const interruptedFit = await interruptedFitContract(browser, pages.find(item => item.kind === 'block'));
   for (const context of pages) await routeSequence(page, context);
+  assert.equal(interruptedFit.status, 'PASS', 'Independent interrupted-fit contract: ' + (interruptedFit.failure || interruptedFit.status));
 
   assert.equal(hash(bundle), originalBundle, 'Gravity Flow vendor bundle was modified');
   assert.deepEqual(result.page_errors, [], 'browser page errors occurred during bidirectional recovery');

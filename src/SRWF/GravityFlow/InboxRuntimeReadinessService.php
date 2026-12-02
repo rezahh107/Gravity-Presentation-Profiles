@@ -188,6 +188,65 @@ final class InboxRuntimeReadinessService {
         );
     }
 
+    /**
+     * Requalify only currently proven Inbox availability for an unchanged
+     * source on a prepared successor. The caller still owns publication and
+     * compare-and-swap activation. Old/stale or unproven claims never acquire
+     * proof here; actual source availability is re-read from the host.
+     */
+    public function requalifyRetainedAvailability( $previous, $candidate, &$binding_refs ) {
+        if ( $previous['binding_set_id'] !== $candidate['binding_set_id']
+            || $previous['binding_set_version'] === $candidate['binding_set_version']
+            || ! $this->sameSource( $previous['context'], $candidate['context'] ) ) {
+            throw new LifecycleException( 'inbox_retained_availability_identity_mismatch', 'Inbox proof preservation requires the same binding identity and context on a successor version.' );
+        }
+
+        $inventory = null;
+        foreach ( $previous['runtime_claims'] as $claim ) {
+            if ( 'availability' !== $claim['claim'] || 'PROVEN' !== $claim['evidence_state'] ) {
+                continue;
+            }
+            $slot = $claim['semantic_slot_key'];
+            $old = $previous['bindings'][ $this->bindingIndex( $previous, $slot ) ];
+            if ( 'PROVEN' !== $old['state'] || ! is_array( $old['source_ref'] )
+                || ! in_array( InboxRuntimeEvidence::availabilityRef( $previous, $slot, $old['source_ref'] ), $claim['evidence_refs'], true ) ) {
+                continue;
+            }
+            $index = $this->bindingIndex( $candidate, $slot );
+            $binding = $candidate['bindings'][ $index ];
+            $source = $binding['source_ref'];
+            $available = false;
+            if ( 'PROVEN' === $binding['state'] && $this->sameSource( $old['source_ref'], $source ) ) {
+                if ( null === $inventory ) {
+                    try {
+                        $inventory = $this->inventory->load( (int) $candidate['context']['form_source_ref']['form_id'] );
+                    } catch ( \Throwable $exception ) {
+                        throw new LifecycleException( 'inbox_retained_availability_host_unavailable', 'The configured form could not be read for retained Inbox availability.' );
+                    }
+                }
+                $available = ! empty( $inventory['form_exists'] )
+                    && $this->sourceConfigurationAvailable( $slot, $source, $inventory );
+            }
+            $ref = $available ? InboxRuntimeEvidence::availabilityRef( $candidate, $slot, $source ) : null;
+            $this->setAvailabilityClaim( $candidate, $slot, $available, $ref );
+            if ( ! $available ) {
+                continue;
+            }
+            if ( ! in_array( $ref, $candidate['provenance']['evidence_refs'], true ) ) {
+                $candidate['provenance']['evidence_refs'][] = $ref;
+            }
+            // Keep normal explicit Inbox qualification idempotent on this
+            // successor: its stable host binding proof is version-specific too.
+            if ( isset( self::HOST_SOURCES[ $slot ] ) && $this->sameSource( $source, self::HOST_SOURCES[ $slot ] ) ) {
+                $host_ref = InboxRuntimeEvidence::hostBindingRef( $candidate, $slot, $source );
+                $candidate['bindings'][ $index ]['evidence_refs'] = array( $host_ref );
+                $binding_refs[] = $host_ref;
+            }
+        }
+        EnvironmentBindingSet::validate( $candidate );
+        return $candidate;
+    }
+
     private function qualifiedArtifact( $artifact, $semantic_slot_declarations, $inventory, &$binding_refs, &$outcomes ) {
         $binding_refs = array();
         $outcomes = array();
