@@ -120,7 +120,10 @@ final class Inbox2Shortcode {
                 return null;
             }
         }
-        $url = get_permalink( $page_id );
+        return self::sameHomeUrl( get_permalink( $page_id ) );
+    }
+
+    private static function sameHomeUrl( $url ) {
         if ( ! is_string( $url ) || '' === $url ) { return null; }
         $parts = wp_parse_url( $url );
         $home = wp_parse_url( home_url() );
@@ -190,7 +193,12 @@ final class Inbox2Shortcode {
         $rows = self::snapshotRows( array( 'form_id' => (int) $atts['form'],
             'native_page_id' => (int) $atts['native_page'] ) );
         if ( is_wp_error( $rows ) ) {
-            return '<section class="ciq2" dir="rtl" role="alert">دریافت فهرست مجاز ممکن نیست. صفحه را دوباره بارگذاری کنید.</section>';
+            $failure = self::snapshotFailure( $rows, (int) $atts['form'], (int) $atts['native_page'] );
+            $html = '<section class="ciq2" dir="rtl" role="alert">دریافت فهرست تأییدشده ممکن نیست.';
+            if ( isset( $failure['native_url'] ) ) {
+                $html .= ' <a data-ciq2-native-fallback href="' . esc_url( $failure['native_url'] ) . '">باز کردن فهرست اصلی Gravity Flow</a>';
+            }
+            return $html . '</section>';
         }
         return self::renderMarkup( $rows, (int) $atts['form'], (int) $atts['native_page'], $page_id );
     }
@@ -255,15 +263,26 @@ final class Inbox2Shortcode {
         }
         $rows = self::snapshotRows( array( 'form_id' => $form_id, 'native_page_id' => $native_page_id ) );
         if ( is_wp_error( $rows ) ) {
-            wp_send_json_error( array( 'reason' => 'incomplete_authorized_snapshot' ), 503 );
+            if ( 'authentication_required' === $rows->get_error_code() ) { self::ajaxDenied(); }
+            wp_send_json_error( self::snapshotFailure( $rows, $form_id, $native_page_id ), 503 );
         }
         wp_send_json_success( array( 'count' => count( $rows ),
             'html' => self::renderMarkup( $rows, $form_id, $native_page_id, $page_id, $element ) ) );
     }
 
-    /** Explicitly qualified private host version. */
-    private static function hostVersionQualified( $version ) {
-        return is_string( $version ) && '3.1.0' === $version;
+    /** Called only after server-side surface admission; never invent a destination. */
+    private static function snapshotFailure( $error, $form_id, $native_page_id ) {
+        $code = $error->get_error_code();
+        $reason = in_array( $code, array( 'ciq2_unsupported_host_version',
+            'ciq2_native_task_service_unavailable', 'ciq2_native_task_contract_changed',
+            'ciq2_native_header_contract_changed', 'ciq2_native_membership_contract_changed' ), true )
+            ? 'host_contract_unqualified' : 'incomplete_authorized_snapshot';
+        $result = array( 'reason' => $reason );
+        if ( is_user_logged_in() && self::nativePageAdmitted( $native_page_id, $form_id ) ) {
+            $url = self::sameHomeUrl( get_permalink( $native_page_id ) );
+            if ( null !== $url ) { $result['native_url'] = $url; }
+        }
+        return $result;
     }
 
     /** The public authenticated Inbox list, never the Detail permission predicate. */
@@ -280,9 +299,6 @@ final class Inbox2Shortcode {
     }
 
 private static function entries( $scope = array(), $batch_size = 40 ) {
-    if ( ! self::hostVersionQualified( defined( 'GRAVITY_FLOW_VERSION' ) ? GRAVITY_FLOW_VERSION : null ) ) {
-        return new \WP_Error( 'ciq2_unsupported_host_version' );
-    }
     if ( ! is_user_logged_in() ) { return new \WP_Error( 'authentication_required' ); }
     // Server-owned identity and form scope. Never trust browser filter_key/user_id.
     $scope = array_intersect_key( $scope, array( 'form_id' => true ) );
@@ -298,9 +314,16 @@ private static function entries( $scope = array(), $batch_size = 40 ) {
     for ( $offset = 0; $offset < $max_tasks; $offset += $batch_size ) {
         $args = array( 'form_id' => (int) ( $scope['form_id'] ?? 0 ) );
         $args['paging'] = array( 'offset' => $offset, 'page_size' => $batch_size );
-        $args = apply_filters( 'gravityflow_inbox_args', array_merge( \Gravity_Flow_Inbox::get_defaults(), $args ) );
-        $total = 0;
-        $page = \Gravity_Flow_API::get_inbox_entries( $args, $total );
+        try {
+            $defaults = \Gravity_Flow_Inbox::get_defaults();
+            if ( ! is_array( $defaults ) ) { return new \WP_Error( 'ciq2_native_membership_contract_changed' ); }
+            $args = apply_filters( 'gravityflow_inbox_args', array_merge( $defaults, $args ) );
+            if ( ! is_array( $args ) ) { return new \WP_Error( 'ciq2_native_membership_contract_changed' ); }
+            $total = 0;
+            $page = \Gravity_Flow_API::get_inbox_entries( $args, $total );
+        } catch ( \Throwable $error ) {
+            return new \WP_Error( 'ciq2_native_membership_contract_changed' );
+        }
         if ( is_wp_error( $page ) || ! is_array( $page ) || count( $page ) > $batch_size ) {
             return new \WP_Error( 'host_query_failed' );
         }
@@ -339,12 +362,19 @@ private static function modelCompatible( $model ) {
 }
 
 private static function hostModel() {
-    if ( ! defined( 'GRAVITY_FLOW_VERSION' ) || '3.1.0' !== GRAVITY_FLOW_VERSION
-        || ! function_exists( 'gravity_flow' )
-        || ! class_exists( 'Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider' ) ) {
+    // Interim evidence boundary: only 3.1.0 has authentic semantic evidence.
+    // Structural presence alone cannot qualify another version's authorization,
+    // membership, masking or display contract. GPP-23 remains incomplete.
+    if ( ! defined( 'GRAVITY_FLOW_VERSION' ) || '3.1.0' !== GRAVITY_FLOW_VERSION ) {
         return new \WP_Error( 'ciq2_unsupported_host_version' );
     }
     try {
+        if ( ! is_callable( array( 'Gravity_Flow_Inbox', 'get_defaults' ) )
+            || ! is_callable( array( 'Gravity_Flow_API', 'get_inbox_entries' ) )
+            || ! function_exists( 'gravity_flow' )
+            || ! defined( 'Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider::TASK_MODEL' ) ) {
+            return new \WP_Error( 'ciq2_native_task_service_unavailable' );
+        }
         $model = self::model();
     } catch ( \Throwable $error ) {
         return new \WP_Error( 'ciq2_native_task_service_unavailable' );
@@ -379,12 +409,14 @@ private static function plainText( $value ) {
 }
 
 private static function rows( $scope ) {
+    // Both Shortcode and Atomic reads reach this same admission boundary
+    // before either native membership enumeration or Task Model projection.
+    $model = self::hostModel();
+    if ( is_wp_error( $model ) ) { return $model; }
     $batch_size = 2001;
     $entries = self::entries( $scope, $batch_size );
     $metadata = self::projectNative( $entries, (int) $scope['form_id'] );
     if ( is_wp_error( $metadata ) ) { return $metadata; }
-    $model = self::hostModel();
-    if ( is_wp_error( $model ) ) { return $model; }
     $contract = \GravityPresentationProfiles\SRWF\GravityFlow\InboxTableHeaderPresentation::initialGeometryContract( $scope );
     try {
         $defs = $model->get_table_header_defs( self::args( $scope ) );

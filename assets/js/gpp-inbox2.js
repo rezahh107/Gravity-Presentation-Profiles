@@ -12,6 +12,7 @@
     // allowed to expose its previous authenticated user's cards.
     root.querySelectorAll('[data-ciq2-entry], .ciq2-case').forEach(node => node.remove());
     root.querySelectorAll('[data-ciq2-list]').forEach(list => list.replaceChildren());
+    root.querySelectorAll('[data-ciq2-native-fallback]').forEach(node => node.remove());
     root.dataset.ciq2State = 'stale';
   }
   function rejectMalformed(root) {
@@ -103,7 +104,10 @@
       announcementTimer = null;
       controller = null; watchdog = null; busy = false;
     }
-    function stale(code = 503, message = '') {
+    function clearFallback() {
+      root.querySelectorAll('[data-ciq2-native-fallback]').forEach(node => node.remove());
+    }
+    function stale(code = 503, message = '', failure = null) {
       const focus = focusedEntry();
       list.replaceChildren();
       hasSnapshot = false;
@@ -113,6 +117,23 @@
       status.textContent = message || (code === 403
         ? 'نشست یا مجوز دسترسی تغییر کرده است؛ اطلاعات قدیمی پاک شد. دوباره وارد شوید.'
         : 'فهرست قابل تأیید نیست؛ اطلاعات قدیمی پاک شد. برای تلاش دوباره، تازه‌سازی را بزنید.');
+      clearFallback();
+      if (code === 503 && failure && ['host_contract_unqualified','incomplete_authorized_snapshot'].includes(failure.reason)) {
+        if (failure.reason === 'host_contract_unqualified') status.textContent = 'سازگاری Gravity Flow تأیید نشده است؛ اطلاعات قدیمی پاک شد.';
+        if (typeof failure.native_url === 'string') {
+          try {
+            const url = new URL(failure.native_url);
+            if (url.origin === location.origin && !url.username && !url.password &&
+                ['http:', 'https:'].includes(url.protocol)) {
+              const link = document.createElement('a');
+              link.dataset.ciq2NativeFallback = '';
+              link.href = url.href;
+              link.textContent = 'باز کردن فهرست اصلی Gravity Flow';
+              status.after(link);
+            }
+          } catch (_) { /* No guessed destination. */ }
+        }
+      }
       announce(status.textContent);
       restoreFocus(focus);
     }
@@ -129,6 +150,7 @@
       const serial = ++generation;
       const pending = new AbortController();
       controller = pending; busy = true;
+      clearFallback();
       root.dataset.ciq2State = 'syncing';
       status.textContent = 'در حال بررسی فهرست' +
         (verifiedAt ? ' · آخرین تأیید ' + verifiedAt : ' · هنوز تأیید نشده');
@@ -152,6 +174,12 @@
         });
         if (serial !== generation || !root.isConnected || document.hidden) return;
         if (!response.ok) {
+          if (response.status === 503) {
+            const payload = await response.json().catch(() => null);
+            if (serial !== generation || !root.isConnected || document.hidden) return;
+            stale(503, '', payload?.success === false ? payload.data : null);
+            return;
+          }
           const error = new Error('read_failed');
           error.status = response.status;
           throw error;
