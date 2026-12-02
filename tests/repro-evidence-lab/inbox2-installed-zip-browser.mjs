@@ -85,6 +85,8 @@ try {
   const received = await ids(page);
   const expected = fixture.expected_native_ids;
   assert.deepEqual([...received].sort((a,b)=>a-b), expected);
+  assert.deepEqual([...received].sort((a,b)=>a-b), fixture.independent_assigned_ids);
+  checks.push('independent_synthetic_assignment_identity_parity');
   assert.equal(new Set(received).size, received.length);
   // Persist the exact observed boundary BEFORE the 20/5 rejecting assertion.
   // Server-rendered "current" is not accepted as evidence of JS draw().
@@ -565,6 +567,7 @@ try {
     assert.equal(check.status, 403);
     assert.equal(check.payload.success, false);
     assert.equal(check.payload.data?.reason, 'authorization_required');
+    assert.equal(check.payload.data?.native_url, undefined);
   }
   checks.push('forged_form_and_native_page_ajax_targets_rejected');
 
@@ -597,10 +600,50 @@ try {
   assert.deepEqual([...await ids(page)].sort((a,b)=>a-b), expected);
   checks.push('manual_refresh_and_detail_return');
 
+  // Authentic host negative control: only a disposable synthetic extra entry.
+  // A blank required cell must fail the entire projection, not become empty success.
+  const fixtureEntry = JSON.parse(wp("$m=get_option('gpp_wu21_fixture_manifest');$x=get_option('gpp_wu21_inbox2_extra_ids');$id=(int)end($x['ids']);$f=(int)$m['forms'][0]['national_id_field_id'];$e=GFAPI::get_entry($id);echo wp_json_encode(['id'=>$id,'field'=>$f,'value'=>$e[(string)$f],'form'=>(int)$e['form_id']]);"));
+  assert.equal(fixtureEntry.form, fixture.form_id);
+  assert.match(fixtureEntry.value, /^SYN-PAGING-[0-9]+$/);
+  assert.ok(expected.includes(fixtureEntry.id));
+  const nativeInbox = wp('echo get_permalink(' + Number(fixture.native_page_id) + ');');
+  const setCell = value => {
+    const result = JSON.parse(wp('$r=GFAPI::update_entry_field(' + fixtureEntry.id + ',' + fixtureEntry.field + ',' +
+      JSON.stringify(value) + ');$e=GFAPI::get_entry(' + fixtureEntry.id + ');echo wp_json_encode(["ok"=>!is_wp_error($r)&&false!==$r,"value"=>$e["' + fixtureEntry.field + '"]??""]);'));
+    assert.equal(result.ok, true);
+    assert.equal(result.value, value);
+  };
+  try {
+    setCell('');
+    await page.locator('[data-ciq2-refresh]').click();
+    const fallback = page.locator('[data-ciq2-native-fallback]');
+    await fallback.waitFor({state:'visible'});
+    assert.equal(await fallback.getAttribute('href'), nativeInbox);
+    assert.deepEqual(await ids(page), []);
+    assert.equal(await page.locator('[data-ciq2-empty]:visible').count(), 0);
+    const failurePage = await context.newPage();
+    try {
+      const failureResponse = await failurePage.goto(fixture.url, {waitUntil:'networkidle'});
+      assert.equal(failureResponse.status(), 200);
+      assert.deepEqual(await ids(failurePage), []);
+      assert.equal(await failurePage.locator('[data-ciq2-native-fallback]').getAttribute('href'), nativeInbox);
+      await Promise.all([failurePage.waitForNavigation({waitUntil:'domcontentloaded'}),
+        failurePage.locator('[data-ciq2-native-fallback]').click()]);
+      assert.equal(failurePage.url(), nativeInbox);
+    } finally { await failurePage.close(); }
+    checks.push('synthetic_incomplete_cell_initial_and_ajax_native_continuation');
+  } finally { setCell(fixtureEntry.value); }
+  await page.locator('[data-ciq2-refresh]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'current');
+  assert.deepEqual([...await ids(page)].sort((a,b)=>a-b), expected);
+  assert.equal(await page.locator('[data-ciq2-native-fallback]').count(), 0);
+  checks.push('native_continuation_cleared_after_verified_recovery');
+
   await page.evaluate(() => document.querySelector('[data-ciq2-root]').dataset.ciq2Nonce = 'invalid');
   await page.locator('[data-ciq2-refresh]').click();
   await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'stale');
   assert.deepEqual(await ids(page), []);
+  assert.equal(await page.locator('[data-ciq2-native-fallback]').count(), 0);
   checks.push('invalid_nonce_clears_stale_task_cards');
 
   await page.reload({waitUntil: 'networkidle'});
@@ -621,6 +664,10 @@ try {
     "$p=Gravity_Flow_API::get_inbox_entries($a,$n);if(is_wp_error($p))$p=[];" +
     "echo wp_json_encode(array_map('intval',array_column($p,'id')));";
   const viewerAllowed = JSON.parse(wp(viewerQuery));
+  assert.deepEqual(viewerIds, [], 'fixture viewer is not assigned to either synthetic approval step');
+  assert.deepEqual(viewerAllowed, [], 'native API must agree with the independent nonmember fixture');
+  assert.equal(await viewerPage.locator('[data-ciq2-root][data-ciq2-state="current"]').count(), 1);
+  assert.equal(await viewerPage.locator('[data-ciq2-empty]:visible').count(), 1);
   assert.deepEqual([...viewerIds].sort((a,b)=>a-b), [...viewerAllowed].sort((a,b)=>a-b));
   await viewerContext.close();
   checks.push('second_actor_exact_native_list_authorization_parity');

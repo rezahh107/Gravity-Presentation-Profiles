@@ -79,6 +79,42 @@ usort( $ordered, static function ( $a, $b ) {
 $expected_fifo_ids = array_map( 'intval', array_column( $ordered, 'id' ) );
 $ids = array_map( 'intval', array_column( $native, 'id' ) );
 sort( $ids, SORT_NUMERIC );
+// Independent fixture assignment facts: both native reads use the same API.
+// Compare exact identities against the synthetic records, not another query.
+$assigned_ids = $extra['ids'];
+foreach ( $manifest['entry_records'] as $record ) {
+    if ( (int) $record['form_id'] === $form_id ) {
+        $assert( (int) $record['step_id'] === (int) $alpha['step_id'], 'FIXTURE_ASSIGNMENT_STEP_CHANGED' );
+        $assigned_ids[] = (int) $record['entry_id'];
+    }
+}
+sort( $assigned_ids, SORT_NUMERIC );
+$assert( count( $assigned_ids ) === 25 && $assigned_ids === $ids, 'INDEPENDENT_FIXTURE_MEMBERSHIP_MISMATCH' );
+
+// Structural rejecting controls, not a simulated compatible vendor release.
+$method = new ReflectionMethod( \GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode::class, 'methodSupportsCall' );
+$method->setAccessible( true );
+$wrong_shape = new class {
+    public function get_inbox_entries( $args, $total ) { return array(); }
+    public function get_inbox_tasks( $args, $required ) { return array(); }
+};
+$assert( true === $method->invoke( null, 'Gravity_Flow_API', 'get_inbox_entries', 2, true, 1 ), 'GENUINE_MEMBERSHIP_SIGNATURE' );
+$assert( false === $method->invoke( null, 'GPP_WU21_Missing_Service', 'get_inbox_entries', 2, true, 1 ), 'MISSING_CAPABILITY_REJECTION' );
+$assert( false === $method->invoke( null, $wrong_shape, 'get_inbox_entries', 2, false, 1 ), 'SAME_NAME_WRONG_REFERENCE_REJECTION' );
+$assert( false === $method->invoke( null, $wrong_shape, 'get_inbox_tasks', 1, false ), 'SAME_NAME_WRONG_ARITY_REJECTION' );
+
+// A controlled malformed filter output is a rejection test on the real
+// shared boundary, not a replacement vendor behavior or a compatibility proof.
+$rows_method = new ReflectionMethod( \GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode::class, 'rows' );
+$rows_method->setAccessible( true );
+$invalid_args = static function () { return null; };
+add_filter( 'gravityflow_inbox_args', $invalid_args, PHP_INT_MAX );
+try {
+    $rejected = $rows_method->invoke( null, array( 'form_id' => $form_id, 'native_page_id' => $native_page ) );
+    $assert( is_wp_error( $rejected ) && 'ciq2_native_membership_contract_changed' === $rejected->get_error_code(), 'MALFORMED_NATIVE_ARGS_REJECTION' );
+} finally {
+    remove_filter( 'gravityflow_inbox_args', $invalid_args, PHP_INT_MAX );
+}
 // Independent direct Native Task Model oracle for the exact final cell texts.
 // No Entry field reads and no GPP Inbox2Shortcode private helper is invoked.
 $model = gravity_flow()->container()->get( \Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider::TASK_MODEL );
@@ -144,6 +180,8 @@ $fixture = array(
     'form_id' => $form_id, 'native_page_id' => $native_page,
     'operator_id' => $operator, 'viewer_id' => (int) $manifest['viewer']['id'],
     'expected_native_ids' => $ids, 'expected_fifo_ids' => $expected_fifo_ids,
+    'independent_assigned_ids' => $assigned_ids,
+    'structural_rejecting_controls' => array( 'missing_capability', 'wrong_reference', 'wrong_arity', 'malformed_native_args' ),
     'expected_count' => count( $ids ), 'added_synthetic_count' => count( $extra['ids'] ),
     'expected_final_cells' => $expected_cells,
 );
