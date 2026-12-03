@@ -9,7 +9,7 @@ $gf_zip = getenv( 'WU21_GF_ZIP' );
 $flow_zip = getenv( 'WU21_FLOW_ZIP' );
 $gf = get_file_data( WP_PLUGIN_DIR . '/gravityforms/gravityforms.php', array( 'Version' => 'Version' ) );
 $flow = get_file_data( WP_PLUGIN_DIR . '/gravityflow/gravityflow.php', array( 'Version' => 'Version' ) );
-require_once __DIR__ . '/selected-package.php';
+require_once $repo . '/tests/repro-evidence-lab/selected-package.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 if (!is_plugin_active('gravityforms/gravityforms.php') || !is_plugin_active('gravityflow/gravityflow.php') || !class_exists('GFAPI') || !defined('GRAVITY_FLOW_VERSION') || GRAVITY_FLOW_VERSION !== $flow['Version']) { throw new RuntimeException('Selected Gravity packages are not active with the observed runtime identity.'); }
 $gf_identity = gpp_package_runtime_identity($repo, 'gravityforms', $gf_zip, $gf['Version'], gpp_package_json($artifact_dir . '/gravityforms-acquisition.json'));
