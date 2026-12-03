@@ -48,8 +48,8 @@ jobs:
       WU21_ARTIFACT_DIR: /tmp/wu21-artifacts
       WU21_PACKAGE_DIR: /tmp/wu21-packages
       WU21_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
-      WU21_GF_ZIP: /tmp/wu21-packages/gravityforms-3.1.1.1-owner-supplied-source-package.zip
-      WU21_FLOW_ZIP: /tmp/wu21-packages/gravityflow-3.1.0-owner-supplied-source-package.zip
+      WU21_GF_ZIP: /tmp/wu21-packages/gravityforms.zip
+      WU21_FLOW_ZIP: /tmp/wu21-packages/gravityflow.zip
       WU21_GF_SHA256: 542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b
       WU21_FLOW_SHA256: ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404
       WU21_GF_SIZE: '5300290'
@@ -207,22 +207,21 @@ jobs:
           echo wp_json_encode($urls, JSON_UNESCAPED_SLASHES) . PHP_EOL;
           '
 
-      - name: Verify and install repository-owned Gravity packages
+      - name: Verify and install explicitly selected Gravity packages
         shell: bash
         run: |
           set -euo pipefail
           fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
           php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
-          cp "$fixture_root/gravityforms-3.1.1.1-owner-supplied-source-package.zip" "$WU21_GF_ZIP"
-          cp "$fixture_root/gravityflow-3.1.0-owner-supplied-source-package.zip" "$WU21_FLOW_ZIP"
-          test "$(stat -c '%s' "$WU21_GF_ZIP")" = "$WU21_GF_SIZE"
-          test "$(stat -c '%s' "$WU21_FLOW_ZIP")" = "$WU21_FLOW_SIZE"
-          echo "$WU21_GF_SHA256  $WU21_GF_ZIP" | sha256sum -c -
-          echo "$WU21_FLOW_SHA256  $WU21_FLOW_ZIP" | sha256sum -c -
+          php tests/visual-regression/selected-package-acquisition-falsification.php
+          php tests/repro-evidence-lab/selected-package.php acquire "$GITHUB_WORKSPACE" gravityforms "$WU21_GF_ZIP" > "$WU21_ARTIFACT_DIR/gravityforms-acquisition.json"
+          php tests/repro-evidence-lab/selected-package.php acquire "$GITHUB_WORKSPACE" gravityflow "$WU21_FLOW_ZIP" > "$WU21_ARTIFACT_DIR/gravityflow-acquisition.json"
+          gf_version="$(php tests/repro-evidence-lab/selected-package.php version "$GITHUB_WORKSPACE" gravityforms unused)"
+          flow_version="$(php tests/repro-evidence-lab/selected-package.php version "$GITHUB_WORKSPACE" gravityflow unused)"
           unzip -q "$WU21_GF_ZIP" -d "$WU21_WP_PATH/wp-content/plugins"
           unzip -q "$WU21_FLOW_ZIP" -d "$WU21_WP_PATH/wp-content/plugins"
-          grep -q '^Version: 3\.1\.1\.1$' "$WU21_WP_PATH/wp-content/plugins/gravityforms/gravityforms.php"
-          grep -q '^Version: 3\.1\.0$' "$WU21_WP_PATH/wp-content/plugins/gravityflow/gravityflow.php"
+          test "$(php "$WU21_WP_CLI" plugin get gravityforms --field=version --path="$WU21_WP_PATH" --skip-plugins --skip-themes)" = "$gf_version"
+          test "$(php "$WU21_WP_CLI" plugin get gravityflow --field=version --path="$WU21_WP_PATH" --skip-plugins --skip-themes)" = "$flow_version"
           echo "WU21_GRAVITYFLOW_SOURCE=$WU21_WP_PATH/wp-content/plugins/gravityflow" >> "$GITHUB_ENV"
 
       - name: Activate exact plugins and install bounded lab adapter
@@ -664,6 +663,8 @@ jobs:
           path: |
             /tmp/wu21-artifacts/${{ steps.evidence.outputs.evidence_file }}
             /tmp/wu21-artifacts/runtime.json
+            /tmp/wu21-artifacts/gravityforms-acquisition.json
+            /tmp/wu21-artifacts/gravityflow-acquisition.json
             /tmp/wu21-artifacts/fixture-manifest.json
             /tmp/wu21-artifacts/gpp-inbox2-installed-fixture.json
             /tmp/wu21-artifacts/gpp-inbox2-installed-browser.json

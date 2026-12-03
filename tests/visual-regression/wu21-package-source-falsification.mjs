@@ -32,11 +32,16 @@ const verify=dir=>spawnSync('php',['tests/repro-evidence-lab/verify-wu21-package
 assert.equal(verify(root).status,0,'repository package fixtures must validate');
 
 const workflow=fs.readFileSync('.github/workflows/wu21-repro-evidence-lab.yml','utf8');
-assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'WU21 must not acquire packages from Google Drive');
+assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'WU21 must use verified shared acquisition, not direct Drive URLs');
 assert.match(workflow,/WU21_PACKAGE_FIXTURE_DIR: tests\/fixtures\/wu21-packages/);
-for(const spec of Object.values(expected)) {
-  assert.ok(workflow.includes(spec.filename),`workflow does not consume ${spec.filename}`);
+for(const id of ['gravityforms','gravityflow']) {
+  assert.ok(workflow.includes('selected-package.php acquire "$GITHUB_WORKSPACE" '+id),`workflow bypasses selected ${id} acquisition`);
 }
+for(const id of ['elementor','elementor-pro']) {
+  assert.ok(workflow.includes(expected[id].filename),`workflow does not consume pinned ${id} fixture`);
+}
+const selectedControl=spawnSync('php',['tests/visual-regression/selected-package-acquisition-falsification.php'],{encoding:'utf8'});
+assert.equal(selectedControl.status,0,selectedControl.stderr);
 assert.doesNotMatch(workflow,/download if missing|package fallback/i,'workflow must not declare a package network fallback');
 
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'wu21-package-falsification-'));
@@ -58,4 +63,4 @@ fs.writeFileSync(path.join(tmp,'c.zip'),Buffer.from('corrupt-bytes'));
 assert.notEqual(verify(tmp).status,0,'corrupted package must fail closed');
 fs.rmSync(tmp,{recursive:true,force:true});
 
-console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS repository_bytes_verified=true no_google_drive=true missing_fails=true corrupt_fails=true no_network_fallback=true');
+console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS repository_bytes_verified=true unmediated_drive_rejected=true missing_fails=true corrupt_fails=true no_network_fallback=true');

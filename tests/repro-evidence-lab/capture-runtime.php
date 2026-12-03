@@ -9,6 +9,11 @@ $gf_zip = getenv( 'WU21_GF_ZIP' );
 $flow_zip = getenv( 'WU21_FLOW_ZIP' );
 $gf = get_file_data( WP_PLUGIN_DIR . '/gravityforms/gravityforms.php', array( 'Version' => 'Version' ) );
 $flow = get_file_data( WP_PLUGIN_DIR . '/gravityflow/gravityflow.php', array( 'Version' => 'Version' ) );
+require_once __DIR__ . '/selected-package.php';
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+if (!is_plugin_active('gravityforms/gravityforms.php') || !is_plugin_active('gravityflow/gravityflow.php') || !class_exists('GFAPI') || !defined('GRAVITY_FLOW_VERSION') || GRAVITY_FLOW_VERSION !== $flow['Version']) { throw new RuntimeException('Selected Gravity packages are not active with the observed runtime identity.'); }
+$gf_identity = gpp_package_runtime_identity($repo, 'gravityforms', $gf_zip, $gf['Version'], gpp_package_json($artifact_dir . '/gravityforms-acquisition.json'));
+$flow_identity = gpp_package_runtime_identity($repo, 'gravityflow', $flow_zip, $flow['Version'], gpp_package_json($artifact_dir . '/gravityflow-acquisition.json'));
 $runtime = array(
     'captured_at_utc' => gmdate( 'c' ),
     'wordpress' => array(
@@ -21,8 +26,8 @@ $runtime = array(
     'php' => array( 'version' => PHP_VERSION ),
     'database' => array( 'reported_version' => $wpdb->db_version() ),
     'plugins' => array(
-        'gravity_forms' => array( 'runtime_version' => $gf['Version'], 'zip_sha256' => hash_file( 'sha256', $gf_zip ), 'zip_size_bytes' => filesize( $gf_zip ) ),
-        'gravity_flow' => array( 'runtime_version' => $flow['Version'], 'zip_sha256' => hash_file( 'sha256', $flow_zip ), 'zip_size_bytes' => filesize( $flow_zip ) ),
+        'gravity_forms' => $gf_identity,
+        'gravity_flow' => $flow_identity,
     ),
     'repository' => array(
         'full_name' => getenv( 'GITHUB_REPOSITORY' ),

@@ -83,8 +83,11 @@ function require_inbox_v2_qualification_provenance( $qualification, $browser, $r
     }
 }
 
-$config = read_json( $repo . '/tests/repro-evidence-lab/lab-config.json' );
+require_once __DIR__ . '/selected-package.php';
+$config = gpp_effective_lab_config($repo, read_json( $repo . '/tests/repro-evidence-lab/lab-config.json' ));
 $runtime = read_json( $artifact_dir . '/runtime.json' );
+gpp_assert_package_runtime_report($repo,'gravityforms',$runtime['plugins']['gravity_forms']);
+gpp_assert_package_runtime_report($repo,'gravityflow',$runtime['plugins']['gravity_flow']);
 if ( '8.2' !== ( $config['php']['version'] ?? null ) || ! is_string( $runtime['php']['version'] ?? null )
     || 1 !== preg_match( '/^8\\.2\\.[0-9]+$/D', $runtime['php']['version'] ) ) {
     throw new RuntimeException( 'WU21 PHP minor-family/actual-version evidence mismatch.' );
