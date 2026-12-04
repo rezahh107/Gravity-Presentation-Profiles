@@ -84,6 +84,7 @@ function require_inbox_v2_qualification_provenance( $qualification, $browser, $r
 }
 
 require_once __DIR__ . '/selected-package.php';
+if (gpp_package_intent() !== 'baseline') { throw new RuntimeException('Exploration is not canonical WU21 qualification.'); }
 $config = gpp_effective_lab_config($repo, read_json( $repo . '/tests/repro-evidence-lab/lab-config.json' ));
 $runtime = read_json( $artifact_dir . '/runtime.json' );
 gpp_assert_package_runtime_report($repo,'gravityforms',$runtime['plugins']['gravity_forms']);

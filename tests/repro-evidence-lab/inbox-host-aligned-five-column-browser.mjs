@@ -124,7 +124,15 @@ function reorder(state, order) { const by=new Map(state.map(x=>[String(x.colId),
 async function writeState(page,area,id,state){await page.evaluate(({area,key,value})=>(area==='local'?localStorage:sessionStorage).setItem(key,value),{area,key:id,value:JSON.stringify(state)});}
 
 let browser=null,cleanBrowser=null,ctx=null,liveId=null;
-let evidence={contract:'SRWF_INBOX_HOST_ALIGNED_FIVE_COLUMN_V1',execution_status:'ERROR'};
+const capturedRuntime=JSON.parse(fs.readFileSync(path.join(artifactDir,'runtime.json'),'utf8'));
+const observedFlow=capturedRuntime.plugins.gravity_flow;
+assert.equal(capturedRuntime.repository.commit_sha,process.env.GPP_WU21_REPOSITORY_SHA);
+assert.equal(capturedRuntime.workflow.run_id,process.env.GITHUB_RUN_ID);
+assert.equal(capturedRuntime.workflow.run_attempt,process.env.GITHUB_RUN_ATTEMPT);
+assert.equal(observedFlow.zip_sha256,process.env.WU21_FLOW_SHA256);
+assert.equal(wpEval("echo GRAVITY_FLOW_VERSION;"),observedFlow.runtime_version);
+const packageRuntime={gravity_flow_version:observedFlow.runtime_version,gravity_flow_sha256:observedFlow.zip_sha256,package_intent:capturedRuntime.package_intent,repository:capturedRuntime.repository,workflow:capturedRuntime.workflow};
+let evidence={contract:'SRWF_INBOX_HOST_ALIGNED_FIVE_COLUMN_V1',execution_status:'ERROR',runtime:packageRuntime};
 try {
   ctx=setup();
   const rtl=new URL(ctx.url);rtl.searchParams.set('wu21_header_rtl_probe','1');
@@ -194,7 +202,7 @@ try {
   await assertGridId(cleanPage,grid,'independent_clean');const independentClean=await assertGeometry(cleanPage,'independent_clean');
 
   const stages=[clean,oldFirst,stable,reload1,reload2,sortReload,live,independentClean];
-  evidence={contract:'SRWF_INBOX_HOST_ALIGNED_FIVE_COLUMN_V1',execution_status:'PASS',runtime:{gravity_flow_version:'3.1.0',gravity_flow_sha256:process.env.WU21_FLOW_SHA256||null},expected:{physical:HOST,owner_rtl:OWNER_RTL,old_clean:OLD_CLEAN,ag_rtl:false},grid:{ordinary_current:grid,clean:grid,old_clean:grid,host_aligned:grid,reload_1:grid,reload_2:grid,sort_reload:grid,live_refresh:grid,independent_clean:grid,all_equal:true},storage:{area:authentic.area,key:grid,clean_immediate_persist:cleanPersisted?stateIds(cleanPersisted):null,restored:stateIds(restored.parsed),final:stateIds(JSON.parse(finalStorage[authentic.area][grid])),unrelated_preserved:true},reloads:{old_clean_first_render:oldFirst,existing_host_aligned:stable,reload_1:reload1,reload_2:reload2},geometry:{tolerance_css_px:TOLERANCE,max_delta_css_px:Math.max(...stages.map(x=>x.max_delta_css_px)),stages},sorting:{aria_sort:sort,persisted_sort:persistedSort.sort},live_refresh:{same_grid:true,native_row_identity:true,order_preserved:true},entry_detail:{col_id:'id',href:await link.getAttribute('href')},authorization_assignment:{non_assignee_rows:viewerRows},independent_clean: independentClean};
+  evidence={contract:'SRWF_INBOX_HOST_ALIGNED_FIVE_COLUMN_V1',execution_status:'PASS',runtime:packageRuntime,expected:{physical:HOST,owner_rtl:OWNER_RTL,old_clean:OLD_CLEAN,ag_rtl:false},grid:{ordinary_current:grid,clean:grid,old_clean:grid,host_aligned:grid,reload_1:grid,reload_2:grid,sort_reload:grid,live_refresh:grid,independent_clean:grid,all_equal:true},storage:{area:authentic.area,key:grid,clean_immediate_persist:cleanPersisted?stateIds(cleanPersisted):null,restored:stateIds(restored.parsed),final:stateIds(JSON.parse(finalStorage[authentic.area][grid])),unrelated_preserved:true},reloads:{old_clean_first_render:oldFirst,existing_host_aligned:stable,reload_1:reload1,reload_2:reload2},geometry:{tolerance_css_px:TOLERANCE,max_delta_css_px:Math.max(...stages.map(x=>x.max_delta_css_px)),stages},sorting:{aria_sort:sort,persisted_sort:persistedSort.sort},live_refresh:{same_grid:true,native_row_identity:true,order_preserved:true},entry_detail:{col_id:'id',href:await link.getAttribute('href')},authorization_assignment:{non_assignee_rows:viewerRows},independent_clean: independentClean};
   fs.writeFileSync(evidencePath,JSON.stringify(evidence,null,2)+'\n');console.log('INBOX_HOST_ALIGNED_FIVE_COLUMN_RUNTIME_PASS');
 } catch(error) {
   evidence.error=String(error?.stack||error);fs.writeFileSync(evidencePath,JSON.stringify(evidence,null,2)+'\n');throw error;

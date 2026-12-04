@@ -7,6 +7,8 @@ function reject(callable $fn, string $reason): void {
     try { $fn(); } catch (RuntimeException $e) { check(str_contains($e->getMessage(), $reason), 'Unexpected rejection: '.$e->getMessage()); return; }
     throw new RuntimeException('Expected rejection: '.$reason);
 }
+// Isolate synthetic controls from the enclosing workflow's selected intent.
+putenv('WU21_PACKAGE_INTENT');
 $root = sys_get_temp_dir().'/gpp-selected-package-'.bin2hex(random_bytes(8));
 $fixtures = $root.'/tests/fixtures/wu21-packages';
 $lab = $root.'/tests/repro-evidence-lab';
@@ -30,6 +32,18 @@ try {
     }
     file_put_contents($lab.'/lab-config.json',json_encode(['package_profile'=>'manifest.json']));
     check(gpp_package_selection($root,'gravityflow')['package']['version']==='3.1.0','Explicit baseline selection failed');
+    file_put_contents($lab.'/lab-config.json',json_encode(['package_profile'=>'manifest.json','exploration_profile'=>'alternate.json']));
+    putenv('WU21_PACKAGE_INTENT=exploration');
+    check(gpp_package_selection($root,'gravityflow')['package']['version']==='3.1.2','Explicit exploration selection failed');
+    foreach ([[], ['exploration_profile'=>null]] as $missing) {
+        file_put_contents($lab.'/lab-config.json',json_encode(array_merge(['package_profile'=>'manifest.json'],$missing)));
+        reject(fn()=>gpp_package_selection($root,'gravityflow'),'Invalid selected package profile name');
+    }
+    putenv('WU21_PACKAGE_INTENT=baseline');
+    check(gpp_package_selection($root,'gravityflow')['package']['version']==='3.1.0','Baseline must remain isolated from exploration');
+    putenv('WU21_PACKAGE_INTENT=invalid');
+    reject(fn()=>gpp_package_selection($root,'gravityflow'),'Invalid explicit package intent');
+    putenv('WU21_PACKAGE_INTENT');
     file_put_contents($lab.'/lab-config.json',json_encode(['package_profile'=>'alternate.json']));
     file_put_contents($fixtures.'/'.$p['filename'],$bytes);
     $dest = $root.'/selected.zip';

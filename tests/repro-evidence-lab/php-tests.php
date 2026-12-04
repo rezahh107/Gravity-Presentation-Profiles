@@ -59,12 +59,17 @@ function wu21_record_for_form( $manifest, $form_id ) {
 wu21_test( 'WU21-PHP-001', 'exact runtime plugin versions', function () {
     $gf = get_file_data( WP_PLUGIN_DIR . '/gravityforms/gravityforms.php', array( 'Version' => 'Version' ) );
     $flow = get_file_data( WP_PLUGIN_DIR . '/gravityflow/gravityflow.php', array( 'Version' => 'Version' ) );
-    wu21_assert( '3.1.1.1' === $gf['Version'], 'Gravity Forms runtime version mismatch.' );
-    wu21_assert( '3.1.0' === $flow['Version'], 'Gravity Flow runtime version mismatch.' );
+    $repo = getenv('GITHUB_WORKSPACE');
+    require_once $repo.'/tests/repro-evidence-lab/selected-package.php';
+    $runtime = gpp_package_json(getenv('WU21_ARTIFACT_DIR').'/runtime.json');
+    gpp_assert_package_runtime_report($repo,'gravityforms',$runtime['plugins']['gravity_forms']);
+    gpp_assert_package_runtime_report($repo,'gravityflow',$runtime['plugins']['gravity_flow']);
+    wu21_assert($runtime['plugins']['gravity_forms']['runtime_version'] === $gf['Version'] && GFForms::$version === $gf['Version'], 'Gravity Forms runtime version mismatch.');
+    wu21_assert($runtime['plugins']['gravity_flow']['runtime_version'] === $flow['Version'] && defined('GRAVITY_FLOW_VERSION') && GRAVITY_FLOW_VERSION === $flow['Version'], 'Gravity Flow runtime version mismatch.');
     return array( 'gravity_forms' => $gf['Version'], 'gravity_flow' => $flow['Version'] );
 } );
 
-wu21_test( 'WU21-PHP-002', 'source-backed native Inbox ownership seams exist in exact Gravity Flow 3.1.0 package', function () use ( $flow_source ) {
+wu21_test( 'WU21-PHP-002', 'source-backed native Inbox ownership seams exist in the selected Gravity Flow package', function () use ( $flow_source ) {
     $task = file_get_contents( $flow_source . '/includes/inbox/models/class-task.php' );
     $api = file_get_contents( $flow_source . '/includes/class-api.php' );
     $page = file_get_contents( $flow_source . '/includes/pages/class-inbox.php' );

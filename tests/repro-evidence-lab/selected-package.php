@@ -10,10 +10,20 @@ function gpp_package_json(string $path): array {
     return $data;
 }
 
+function gpp_package_intent(): string {
+    $intent = getenv('WU21_PACKAGE_INTENT');
+    if ($intent === false) { return 'baseline'; } // Local historical callers.
+    if (!in_array($intent, ['baseline', 'exploration'], true)) {
+        throw new RuntimeException('Invalid explicit package intent.');
+    }
+    return $intent;
+}
+
 function gpp_package_selection(string $root, string $id): array {
     $config = gpp_package_json($root . '/tests/repro-evidence-lab/lab-config.json');
     // Baseline must be an explicit selection too; never infer it from missing input.
-    $profile = $config['package_profile'] ?? null;
+    $key = gpp_package_intent() === 'exploration' ? 'exploration_profile' : 'package_profile';
+    $profile = $config[$key] ?? null;
     if (!is_string($profile) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]*\.json\z/D', $profile)) {
         throw new RuntimeException('Invalid selected package profile name.');
     }

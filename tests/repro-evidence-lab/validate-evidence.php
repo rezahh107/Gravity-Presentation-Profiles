@@ -45,6 +45,7 @@ function validate_inbox_v2_qualification_provenance( $qualification, $browser, $
     req( $prefix . $qualification_sha256 === $refs[0], 'Inbox V2 qualification SHA-256 binding mismatch' );
 }
 require_once __DIR__ . '/selected-package.php';
+if (gpp_package_intent() !== 'baseline') { throw new RuntimeException('Exploration is not canonical WU21 qualification.'); }
 $config = gpp_effective_lab_config($repo, rjson( $repo . '/tests/repro-evidence-lab/lab-config.json' ));
 $filename_path = $dir . '/evidence-path.txt';
 req( is_file( $filename_path ), 'Missing evidence-path.txt' );
