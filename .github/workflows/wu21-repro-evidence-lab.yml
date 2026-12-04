@@ -208,14 +208,13 @@ jobs:
           '
 
       - name: Verify and install explicitly selected Gravity packages
+        id: wu21_packages
         shell: bash
         run: |
           set -euo pipefail
-          fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
           php tests/visual-regression/selected-package-acquisition-falsification.php
-          php tests/repro-evidence-lab/selected-package.php acquire "$GITHUB_WORKSPACE" gravityforms "$WU21_GF_ZIP" > "$WU21_ARTIFACT_DIR/gravityforms-acquisition.json"
-          php tests/repro-evidence-lab/selected-package.php acquire "$GITHUB_WORKSPACE" gravityflow "$WU21_FLOW_ZIP" > "$WU21_ARTIFACT_DIR/gravityflow-acquisition.json"
+          (set -o noclobber; php tests/repro-evidence-lab/selected-package.php acquire "$GITHUB_WORKSPACE" gravityforms "$WU21_GF_ZIP" > "$WU21_ARTIFACT_DIR/gravityforms-acquisition.json")
+          (set -o noclobber; php tests/repro-evidence-lab/selected-package.php acquire "$GITHUB_WORKSPACE" gravityflow "$WU21_FLOW_ZIP" > "$WU21_ARTIFACT_DIR/gravityflow-acquisition.json")
           gf_version="$(php tests/repro-evidence-lab/selected-package.php version "$GITHUB_WORKSPACE" gravityforms unused)"
           flow_version="$(php tests/repro-evidence-lab/selected-package.php version "$GITHUB_WORKSPACE" gravityflow unused)"
           unzip -q "$WU21_GF_ZIP" -d "$WU21_WP_PATH/wp-content/plugins"
@@ -225,6 +224,7 @@ jobs:
           echo "WU21_GRAVITYFLOW_SOURCE=$WU21_WP_PATH/wp-content/plugins/gravityflow" >> "$GITHUB_ENV"
 
       - name: Activate exact plugins and install bounded lab adapter
+        id: wu21_activation
         shell: bash
         run: |
           set -euo pipefail
@@ -236,6 +236,14 @@ jobs:
           php "$WU21_WP_CLI" plugin status gravityflow --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" plugin status gravity-presentation-profiles --path="$WU21_WP_PATH"
 
+      - name: Capture exact runtime identity
+        id: wu21_runtime_identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/capture-runtime.php
+          test -s "$WU21_ARTIFACT_DIR/runtime.json"
+
       - name: Create synthetic multi-form workflow fixtures
         id: wu21_fixture_setup
         shell: bash
@@ -243,13 +251,6 @@ jobs:
           set -euo pipefail
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/setup-fixtures.php
           test -s "$WU21_ARTIFACT_DIR/fixture-manifest.json"
-
-      - name: Capture exact runtime identity
-        shell: bash
-        run: |
-          set -euo pipefail
-          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/capture-runtime.php
-          test -s "$WU21_ARTIFACT_DIR/runtime.json"
 
       - name: Execute PHP/native host and semantic-binding tests
         shell: bash
@@ -463,7 +464,7 @@ jobs:
           for(const [name,actual,expected] of checks) if(actual!==expected) throw new Error(`VISUAL_TEST_INFRASTRUCTURE_FAILURE: ${name} workflow/contract identity mismatch.`);
           NODE
           fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
+          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root" elementor elementor-pro
           cp "$fixture_root/elementor-4.3.1-owner-supplied-source-package.zip" /tmp/elementor.zip
           cp "$fixture_root/elementor-pro-4.3.0-owner-supplied-modified-package.zip" /tmp/elementor-pro.zip
           curl -L --fail --retry 3 -o /tmp/hello-elementor.tar.gz "https://github.com/elementor/hello-theme/archive/$WU21_HELLO_COMMIT.tar.gz"
@@ -710,6 +711,21 @@ jobs:
             /tmp/wu21-artifacts/evidence-digest.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Record early qualification stage outcomes on failure
+        if: failure()
+        shell: bash
+        env:
+          WU21_PACKAGE_OUTCOME: ${{ steps.wu21_packages.outcome }}
+          WU21_ACTIVATION_OUTCOME: ${{ steps.wu21_activation.outcome }}
+          WU21_RUNTIME_OUTCOME: ${{ steps.wu21_runtime_identity.outcome }}
+          WU21_FIXTURE_OUTCOME: ${{ steps.wu21_fixture_setup.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$WU21_ARTIFACT_DIR"
+          printf 'run_id=%s\nrun_attempt=%s\npackage_install=%s\nactivation=%s\nruntime_identity=%s\nfixture_setup=%s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$WU21_PACKAGE_OUTCOME" "$WU21_ACTIVATION_OUTCOME" "$WU21_RUNTIME_OUTCOME" "$WU21_FIXTURE_OUTCOME" \
+            > "$WU21_ARTIFACT_DIR/early-stage-outcomes.txt"
 
       - name: Upload bounded failure diagnostics
         if: failure()

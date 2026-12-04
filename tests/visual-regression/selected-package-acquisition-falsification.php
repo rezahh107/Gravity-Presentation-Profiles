@@ -59,6 +59,30 @@ try {
     reject(fn()=>gpp_package_selection($root,'gravityflow'),'duplicate');
     unlink($fixtures.'/alternate.json');
     reject(fn()=>gpp_package_selection($root,'gravityflow'),'profile missing');
+    // Historical fixture verification must only require bytes consumed by this stage.
+    $historical = [];
+    foreach (['gravityforms','gravityflow','elementor','elementor-pro'] as $id) {
+        $historical[] = array_replace($p, ['id'=>$id,'filename'=>$id.'.zip']);
+        if (str_starts_with($id,'elementor')) file_put_contents($fixtures.'/'.$id.'.zip',$bytes);
+    }
+    file_put_contents($fixtures.'/manifest.json',json_encode(['schema_version'=>'1.0.0','packages'=>$historical]));
+    $verify = static function(array $ids, bool $pass, string $reason) use ($fixtures): void {
+        $args = array_merge([PHP_BINARY,__DIR__.'/../repro-evidence-lab/verify-wu21-package-fixtures.php',$fixtures],$ids);
+        $out=[]; $status=0;
+        exec(implode(' ',array_map('escapeshellarg',$args)).' 2>&1',$out,$status);
+        check(($status===0)===$pass && str_contains(implode("\n",$out),$reason),'Unexpected fixture verification result: '.implode("\n",$out));
+    };
+    $verify(['elementor','elementor-pro'],true,'verified_ids=elementor,elementor-pro');
+    $verify([],false,'package gravityforms is missing');
+    $verify(['elementor','unknown'],false,'requested fixture package set is invalid');
+    $verify(['elementor','elementor'],false,'requested fixture package set is invalid');
+    file_put_contents($fixtures.'/elementor.zip',str_repeat('x',strlen($bytes)));
+    $verify(['elementor'],false,'SHA-256 mismatch');
+    file_put_contents($fixtures.'/elementor.zip',$bytes);
+    unlink($fixtures.'/elementor-pro.zip');
+    $verify(['elementor','elementor-pro'],false,'package elementor-pro is missing');
+    foreach (['gravityforms','gravityflow','elementor-pro'] as $id) file_put_contents($fixtures.'/'.$id.'.zip',$bytes);
+    $verify([],true,'packages=4');
     echo "GPP_SELECTED_PACKAGE_CONTROLS_PASS synthetic_bytes_only=true real_drive=false runtime=false\n";
 } finally {
     $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);

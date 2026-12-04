@@ -24,7 +24,13 @@ if (($manifest['schema_version'] ?? null) !== '1.0.0' || ! is_array($manifest['p
 }
 
 $required = array('gravityforms', 'gravityflow', 'elementor', 'elementor-pro');
+// Without an explicit subset, retain the original full-fixture verification.
+$verify = array_slice($argv, 2) ?: $required;
+if (count($verify) !== count(array_unique($verify)) || array_diff($verify, $required)) {
+    $fail('requested fixture package set is invalid.');
+}
 $seen = array();
+$verified = array();
 
 foreach ($manifest['packages'] as $package) {
     if (! is_array($package)) {
@@ -48,8 +54,11 @@ foreach ($manifest['packages'] as $package) {
     }
 
     $seen[$id] = true;
+    if (! in_array($id, $verify, true)) {
+        continue;
+    }
     $path = rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $filename;
-    if (! is_file($path)) {
+    if (! is_file($path) || is_link($path)) {
         $fail("package {$id} is missing.");
     }
     if (filesize($path) !== $size) {
@@ -58,10 +67,11 @@ foreach ($manifest['packages'] as $package) {
     if (hash_file('sha256', $path) !== $sha) {
         $fail("package {$id} SHA-256 mismatch.");
     }
+    $verified[] = $id;
 }
 
 if (array_keys($seen) !== $required) {
     $fail('required package set/order mismatch.');
 }
 
-echo 'WU21_PACKAGE_FIXTURES_PASS packages=' . count($seen) . PHP_EOL;
+echo 'WU21_PACKAGE_FIXTURES_PASS packages=' . count($verified) . ' verified_ids=' . implode(',', $verified) . PHP_EOL;
