@@ -12,7 +12,8 @@ function gpp_package_json(string $path): array {
 
 function gpp_package_selection(string $root, string $id): array {
     $config = gpp_package_json($root . '/tests/repro-evidence-lab/lab-config.json');
-    $profile = $config['package_profile'] ?? 'manifest.json';
+    // Baseline must be an explicit selection too; never infer it from missing input.
+    $profile = $config['package_profile'] ?? null;
     if (!is_string($profile) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]*\.json\z/D', $profile)) {
         throw new RuntimeException('Invalid selected package profile name.');
     }

@@ -18,6 +18,19 @@ try {
     file_put_contents($lab.'/lab-config.json',json_encode(['package_profile'=>'alternate.json']));
     $write = static function(array $v) use ($fixtures): void { file_put_contents($fixtures.'/alternate.json',json_encode($v)); };
     $write($profile);
+    // Keep a valid historical profile present: missing/null must not select it.
+    $baseline = $profile;
+    $baseline['packages'][0]['version'] = '3.1.0';
+    file_put_contents($fixtures.'/manifest.json',json_encode($baseline));
+    foreach ([[], ['package_profile'=>null]] as $invalidConfig) {
+        file_put_contents($lab.'/lab-config.json',json_encode($invalidConfig));
+        reject(fn()=>gpp_package_selection($root,'gravityflow'),'Invalid selected package profile name');
+        reject(fn()=>gpp_acquire_package($root,'gravityflow',$root.'/unintended.zip'),'Invalid selected package profile name');
+        check(!file_exists($root.'/unintended.zip'),'Implicit baseline acquisition occurred');
+    }
+    file_put_contents($lab.'/lab-config.json',json_encode(['package_profile'=>'manifest.json']));
+    check(gpp_package_selection($root,'gravityflow')['package']['version']==='3.1.0','Explicit baseline selection failed');
+    file_put_contents($lab.'/lab-config.json',json_encode(['package_profile'=>'alternate.json']));
     file_put_contents($fixtures.'/'.$p['filename'],$bytes);
     $dest = $root.'/selected.zip';
     $selected = gpp_acquire_package($root,'gravityflow',$dest);
