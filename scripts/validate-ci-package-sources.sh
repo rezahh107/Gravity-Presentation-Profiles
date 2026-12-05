@@ -115,10 +115,10 @@ gpp_validate_ci_package_sources() {
   gpp_require_selected_consumer "$root" '.github/workflows/srwf-registration-runtime.yml' 'gf-only'
   gpp_require_fixture_consumer "$root" '.github/workflows/wu21-repro-evidence-lab.yml' 'selected-gf-flow'
   gpp_require_fixture_consumer "$root" 'scripts/release/smoke-zip.sh' 'manifest-gf-flow'
-  gpp_require_fixture_consumer "$root" '.github/workflows/srwf-terminal-management-qualification.yml' 'gf-flow'
-  gpp_require_fixture_consumer "$root" '.github/workflows/srwf-journey-host-qualification.yml' 'gf-flow'
+  gpp_require_selected_consumer "$root" '.github/workflows/srwf-terminal-management-qualification.yml' 'gf-flow'
+  gpp_require_selected_consumer "$root" '.github/workflows/srwf-journey-host-qualification.yml' 'gf-flow'
   gpp_inventory_remaining_consumer "$root" '.github/workflows/p1c-atomic-qualification.yml' hybrid
-  gpp_inventory_remaining_consumer "$root" '.github/workflows/blocksy-free-inbox-smoke.yml' legacy
+  gpp_require_selected_consumer "$root" '.github/workflows/blocksy-free-inbox-smoke.yml' 'gf-flow'
 
   grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$root/.github/workflows/release.yml" || {
     echo ".github/workflows/release.yml does not trigger release smoke on package-fixture changes." >&2
@@ -133,7 +133,7 @@ gpp_validate_ci_package_sources() {
   python3 "$root/tests/visual-regression/selected-consumer-packages-falsification.py"
   # Actual callers verify their own required bytes. Do not require all unused
   # historical archives merely to validate the source policy.
-  echo "CI_PACKAGE_SOURCE_PARTIAL_MIGRATION_PASS direct_consumers=11 selected_gravity_consumers=6 hybrid_consumers=1 legacy_consumers=4 indirect_release_recovery=2 blocksy_package_trigger=MISSING migration=INCOMPLETE"
+  echo "CI_PACKAGE_SOURCE_PARTIAL_MIGRATION_PASS direct_consumers=11 selected_gravity_consumers=9 hybrid_consumers=1 legacy_consumers=1 indirect_release_recovery=2 blocksy_package_trigger=PRESENT migration=INCOMPLETE"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

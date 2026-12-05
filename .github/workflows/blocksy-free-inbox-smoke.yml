@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/blocksy-free-inbox-smoke.yml'
+      - 'tests/fixtures/wu21-packages/**'
+      - 'tests/repro-evidence-lab/lab-config.json'
+      - 'tests/repro-evidence-lab/selected-package.php'
+      - 'tests/repro-evidence-lab/verify-selected-install.py'
+      - 'tests/repro-evidence-lab/selected-consumer-packages.sh'
+      - 'tests/repro-evidence-lab/capture-selected-consumer-runtime.php'
       # A change to either native Inbox consumer or generic operational paint
       # requires the original, unweakened pinned Blocksy browser gate.
       - 'src/Core/Presentation/OperationalVisualPreferences.php'
@@ -56,6 +62,8 @@ jobs:
     env:
       WU21_WP_PATH: /tmp/wu21-wordpress
       WU21_ARTIFACT_DIR: /tmp/blocksy-authentic-smoke
+      WU21_PACKAGE_INTENT: baseline
+      WU21_PACKAGE_DIR: /tmp/blocksy-authentic-smoke-packages
       WU21_WP_CLI: /tmp/wp-cli.phar
       WU21_BASE_URL: http://127.0.0.1:8080
       BLOCKSY_VERSION: '2.1.59'
@@ -73,7 +81,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "rezahh107/Gravity-Presentation-Profiles"
           test "$(git rev-parse HEAD)" = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"
-          mkdir -p "$WU21_ARTIFACT_DIR"
+          mkdir -p "$WU21_ARTIFACT_DIR" "$WU21_PACKAGE_DIR"
 
       - name: Set up WU21 PHP
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
@@ -138,17 +146,15 @@ jobs:
           '
           test -s "$WU21_ARTIFACT_DIR/blocksy-runtime.json"
 
-      - name: Install pinned Gravity Forms and Gravity Flow with GPP source
+      - name: Install selected Gravity packages with GPP source
         run: |
           set -euo pipefail
-          root="$GITHUB_WORKSPACE/tests/fixtures/wu21-packages"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$root"
-          unzip -q "$root/gravityforms-3.1.1.1-owner-supplied-source-package.zip" -d "$WU21_WP_PATH/wp-content/plugins"
-          unzip -q "$root/gravityflow-3.1.0-owner-supplied-source-package.zip" -d "$WU21_WP_PATH/wp-content/plugins"
+          bash tests/repro-evidence-lab/selected-consumer-packages.sh install "$GITHUB_WORKSPACE" "$WU21_WP_PATH" "$WU21_WP_CLI" "$WU21_PACKAGE_DIR" "$WU21_ARTIFACT_DIR" gravityforms gravityflow
           ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           mkdir -p "$WU21_WP_PATH/wp-content/mu-plugins"
           cp tests/repro-evidence-lab/wu21-lab-plugin.php "$WU21_WP_PATH/wp-content/mu-plugins/wu21-lab-plugin.php"
           php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WU21_WP_PATH"
+          bash tests/repro-evidence-lab/selected-consumer-packages.sh capture "$GITHUB_WORKSPACE" "$WU21_WP_PATH" "$WU21_WP_CLI" "$WU21_PACKAGE_DIR" "$WU21_ARTIFACT_DIR" gravityforms gravityflow
           for name in gravityforms gravityflow gravity-presentation-profiles; do
             php "$WU21_WP_CLI" plugin is-active "$name" --path="$WU21_WP_PATH"
           done
@@ -365,6 +371,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: blocksy-free-inbox-smoke
+          name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/blocksy-authentic-smoke/
           if-no-files-found: warn

@@ -15,6 +15,11 @@ on:
       - 'tests/repro-evidence-lab/srwf-journey-production-*'
       - 'tests/repro-evidence-lab/blocksy-frontend-native-print-*.mjs'
       - 'tests/fixtures/wu21-packages/**'
+      - 'tests/repro-evidence-lab/lab-config.json'
+      - 'tests/repro-evidence-lab/selected-package.php'
+      - 'tests/repro-evidence-lab/verify-selected-install.py'
+      - 'tests/repro-evidence-lab/selected-consumer-packages.sh'
+      - 'tests/repro-evidence-lab/capture-selected-consumer-runtime.php'
       - 'docs/evidence/SRWF_OPERATOR_JOURNEY_HOST_QUALIFICATION_V1.md'
   workflow_dispatch:
 
@@ -39,7 +44,8 @@ jobs:
     env:
       WU21_WP_PATH: /tmp/srwf-journey-wordpress
       WU21_ARTIFACT_DIR: /tmp/srwf-journey-artifacts
-      WU21_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
+      WU21_PACKAGE_INTENT: baseline
+      WU21_PACKAGE_DIR: /tmp/srwf-journey-packages
       WU21_WP_CLI: /tmp/wp-cli.phar
       WU21_BASE_URL: http://127.0.0.1:8080
       WU21_HELLO_VERSION: '3.5.1'
@@ -62,7 +68,7 @@ jobs:
           actual="$(git rev-parse HEAD)"
           expected="${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"
           test "$actual" = "$expected"
-          mkdir -p "$WU21_ARTIFACT_DIR"
+          mkdir -p "$WU21_ARTIFACT_DIR" "$WU21_PACKAGE_DIR"
 
       - name: Set up exact PHP runtime
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
@@ -101,22 +107,11 @@ jobs:
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" rewrite structure '/%postname%/'
           test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "7.1.1"
 
-      - name: Verify and install repository-owned Gravity packages
+      - name: Verify and install selected Gravity packages
         shell: bash
         run: |
           set -euo pipefail
-          fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
-          gf_zip="$fixture_root/gravityforms-3.1.1.1-owner-supplied-source-package.zip"
-          flow_zip="$fixture_root/gravityflow-3.1.0-owner-supplied-source-package.zip"
-          test "$(stat -c '%s' "$gf_zip")" = '5300290'
-          test "$(stat -c '%s' "$flow_zip")" = '2603034'
-          echo "542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b  $gf_zip" | sha256sum -c -
-          echo "ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404  $flow_zip" | sha256sum -c -
-          unzip -q "$gf_zip" -d "$WU21_WP_PATH/wp-content/plugins"
-          unzip -q "$flow_zip" -d "$WU21_WP_PATH/wp-content/plugins"
-          grep -q '^Version: 3\.1\.1\.1$' "$WU21_WP_PATH/wp-content/plugins/gravityforms/gravityforms.php"
-          grep -q '^Version: 3\.1\.0$' "$WU21_WP_PATH/wp-content/plugins/gravityflow/gravityflow.php"
+          bash tests/repro-evidence-lab/selected-consumer-packages.sh install "$GITHUB_WORKSPACE" "$WU21_WP_PATH" "$WU21_WP_CLI" "$WU21_PACKAGE_DIR" "$WU21_ARTIFACT_DIR" gravityforms gravityflow
 
       - name: Install exact GTB Registration qualification dependency
         shell: bash
@@ -163,6 +158,7 @@ jobs:
           set -euo pipefail
           ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles srwf-registration-theme --path="$WU21_WP_PATH"
+          bash tests/repro-evidence-lab/selected-consumer-packages.sh capture "$GITHUB_WORKSPACE" "$WU21_WP_PATH" "$WU21_WP_CLI" "$WU21_PACKAGE_DIR" "$WU21_ARTIFACT_DIR" gravityforms gravityflow
           php "$WU21_WP_CLI" plugin status gravityforms --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" plugin status gravityflow --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" plugin status gravity-presentation-profiles --path="$WU21_WP_PATH"
