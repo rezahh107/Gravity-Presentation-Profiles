@@ -305,8 +305,21 @@ jobs:
           node tests/repro-evidence-lab/p1c-atomic-editor.mjs
           node tests/repro-evidence-lab/p1c-atomic-styling.mjs
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/p1c-atomic-postsave.php
-          node tests/repro-evidence-lab/p1c-atomic-runtime.mjs
-          xvfb-run -a bash -euc 'openbox >/tmp/p1c-openbox.log 2>&1 & sleep 2; exec node tests/repro-evidence-lab/p1c-atomic-lifecycle.mjs'
+          runtime_rc=0
+          node tests/repro-evidence-lab/p1c-atomic-runtime.mjs || runtime_rc=$?
+          if (( runtime_rc != 0 )); then
+            # Only a completed functional journey with original failed geometry
+            # may reach the independent lifecycle test in the same disposable lab.
+            # Other failures can leave pending action fixtures and are not retried.
+            [[ "$WU21_PACKAGE_INTENT" == exploration ]] || exit "$runtime_rc"
+            jq -e '.geometry_only_failure==true and (.historical_geometry_failures|length)>0' "$WU21_ARTIFACT_DIR/p1c-atomic-runtime.json" >/dev/null || exit "$runtime_rc"
+          fi
+          lifecycle_rc=0
+          xvfb-run -a bash -euc 'openbox >/tmp/p1c-openbox.log 2>&1 & sleep 2; exec node tests/repro-evidence-lab/p1c-atomic-lifecycle.mjs' || lifecycle_rc=$?
+          printf 'runtime_exit=%s\nlifecycle_exit=%s\n' "$runtime_rc" "$lifecycle_rc" > "$WU21_ARTIFACT_DIR/p1c-runtime-lifecycle-outcomes.txt"
+          # The original geometry predicate remains a fail-hard gate.
+          (( runtime_rc == 0 )) || exit "$runtime_rc"
+          (( lifecycle_rc == 0 )) || exit "$lifecycle_rc"
           test -s "$WU21_ARTIFACT_DIR/p1c-atomic-lifecycle.json"
           test -s "$WU21_ARTIFACT_DIR/p1c-atomic-editor.json"
           test -s "$WU21_ARTIFACT_DIR/p1c-atomic-styling.json"
