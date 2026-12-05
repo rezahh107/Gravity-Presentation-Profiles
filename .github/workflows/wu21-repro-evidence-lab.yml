@@ -799,6 +799,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Qualify native API and current PR191 admission on exact product source
+        id: wu21_pr191_probe
+        if: ${{ !cancelled() && env.WU21_PACKAGE_INTENT == 'exploration' && steps.wu21_server.outcome == 'success' }}
+        shell: bash
+        run: bash tests/repro-evidence-lab/pr191-native-contract-probe.sh
+
       - name: Record bounded exploration coverage and identity
         if: ${{ always() && env.WU21_PACKAGE_INTENT == 'exploration' }}
         shell: bash
@@ -806,13 +812,14 @@ jobs:
           PHP_OUTCOME: ${{ steps.wu21_php.outcome }}
           SERVER_OUTCOME: ${{ steps.wu21_server.outcome }}
           EXPLORE_OUTCOME: ${{ steps.wu21_explore.outcome }}
+          PR191_OUTCOME: ${{ steps.wu21_pr191_probe.outcome }}
         run: |
           set -euo pipefail
           mkdir -p "$WU21_ARTIFACT_DIR"
           {
             printf 'intent=exploration\nrelease_qualification=NOT_RUN\nproduction_equivalence=NOT_PROVEN\n'
             printf 'head=%s\nrun_id=%s\nrun_attempt=%s\njob=%s\n' "$GPP_WU21_REPOSITORY_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_JOB"
-            printf 'php=%s\nserver=%s\nexploration_cases=%s\n' "$PHP_OUTCOME" "$SERVER_OUTCOME" "$EXPLORE_OUTCOME"
+            printf 'php=%s\nserver=%s\nexploration_cases=%s\npr191_native_api_and_current_guard=%s\n' "$PHP_OUTCOME" "$SERVER_OUTCOME" "$EXPLORE_OUTCOME" "$PR191_OUTCOME"
             printf 'not_run=installed_zip_dev_and_stable_baseline_host_guard; Candidate_C; bidirectional_fit; legacy_v040; historical_width_artifact_bridge; P06_and_integrated_visual_suite; native_REST_standalone_probe; baseline_canonical_master\n'
             printf 'reason=initial bounded alternate investigation; baseline-specific or dependent suite not yet generalized; no compatibility or publication assertion\n'
           } > "$WU21_ARTIFACT_DIR/exploration-scope.txt"
@@ -836,6 +843,8 @@ jobs:
             /tmp/wu21-artifacts/php-results.json
             /tmp/wu21-artifacts/browser-results.json
             /tmp/wu21-artifacts/frontend-inbox-compatibility.json
+            /tmp/wu21-artifacts/pr191-native-contract-probe.json
+            /tmp/wu21-artifacts/pr191-probe-restoration.txt
             /tmp/wu21-artifacts/native-inbox-readiness.json
             /tmp/wu21-artifacts/native-accessibility-results.json
             /tmp/wu21-artifacts/polling-network-diagnostics.json

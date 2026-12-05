@@ -97,9 +97,13 @@ try {
     $verify(['elementor','elementor-pro'],false,'package elementor-pro is missing');
     foreach (['gravityforms','gravityflow','elementor-pro'] as $id) file_put_contents($fixtures.'/'.$id.'.zip',$bytes);
     $verify([],true,'packages=4');
-    echo "GPP_SELECTED_PACKAGE_CONTROLS_PASS synthetic_bytes_only=true real_drive=false runtime=false\n";
 } finally {
     $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
     foreach($it as $f){$f->isDir()?rmdir($f->getPathname()):unlink($f->getPathname());}
     rmdir($root);
 }
+// Extend the existing fail-hard acquisition gate with consumed-package controls.
+$exit = 0;
+passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/selected-package-consumption-falsification.php'), $exit);
+check($exit===0, 'Selected package consumption controls failed');
+echo "GPP_SELECTED_PACKAGE_CONTROLS_PASS synthetic_bytes_only=true real_drive=false runtime=false\n";

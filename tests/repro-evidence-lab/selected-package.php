@@ -36,35 +36,50 @@ function gpp_package_selection(string $root, string $id): array {
     if (($data['schema_version'] ?? null) !== '1.0.0' || !is_array($data['packages'] ?? null)) {
         throw new RuntimeException('Invalid selected package profile contract.');
     }
+    // Validate the shared index first: ambiguous/malformed IDs cannot select any package.
     $seen = [];
     foreach ($data['packages'] as $p) {
-        if (!is_array($p) || !is_string($p['id'] ?? null) || !preg_match('/\A[a-z0-9-]+\z/D', $p['id']) || isset($seen[$p['id']]) ||
-            !is_string($p['filename'] ?? null) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._() -]*\.zip\z/D', $p['filename']) ||
-            !is_string($p['version'] ?? null) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9.+_-]*\z/D', $p['version']) ||
-            !is_string($p['classification'] ?? null) || trim($p['classification']) === '' ||
-            !is_int($p['size_bytes'] ?? null) || $p['size_bytes'] <= 0 ||
-            !is_string($p['sha256'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $p['sha256'])) {
+        if (!is_array($p) || !is_string($p['id'] ?? null) || !preg_match('/\A[a-z0-9-]+\z/D', $p['id']) || isset($seen[$p['id']])) {
             throw new RuntimeException('Invalid or duplicate selected package identity.');
         }
-        // Only the unchanged historical baseline may omit the source field.
-        $source = $p['source'] ?? ($profile === 'manifest.json' ? ['kind'=>'repository'] : null);
-        if (!is_array($source) || !in_array($source['kind'] ?? null, ['repository','google_drive'], true)) {
-            throw new RuntimeException('Invalid explicit package source.');
-        }
-        if ($source['kind'] === 'google_drive') {
-            if (!is_string($source['file_id'] ?? null) || !preg_match('/\A[A-Za-z0-9_-]+\z/D', $source['file_id']) ||
-                !is_string($source['provenance'] ?? null) || trim($source['provenance']) === '') {
-                throw new RuntimeException('Drive source requires a file ID and provenance.');
-            }
-            $source = ['kind'=>'google_drive','file_id'=>$source['file_id'],'provenance'=>$source['provenance']];
-        } else {
-            $source = ['kind'=>'repository'];
-        }
-        $p['source'] = $source;
         $seen[$p['id']] = $p;
     }
     if (!isset($seen[$id])) { throw new RuntimeException('Selected package ID missing.'); }
-    return ['profile'=>$profile,'profile_sha256'=>hash('sha256',$raw),'package'=>$seen[$id]];
+    // Validate the selected package's consumption contract, not unrelated package metadata.
+    // The full profile digest still binds every entry to the selection receipt.
+    $p = $seen[$id];
+    if (!is_string($p['filename'] ?? null) ||
+        !is_string($p['version'] ?? null) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9.+_-]*\z/D', $p['version']) ||
+        !is_string($p['classification'] ?? null) || trim($p['classification']) === '' ||
+        !is_int($p['size_bytes'] ?? null) || $p['size_bytes'] <= 0 ||
+        !is_string($p['sha256'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $p['sha256'])) {
+        throw new RuntimeException('Invalid or duplicate selected package identity.');
+    }
+    // Only the unchanged historical baseline may omit the source field.
+    $source = $p['source'] ?? ($profile === 'manifest.json' ? ['kind'=>'repository'] : null);
+    if (!is_array($source) || !in_array($source['kind'] ?? null, ['repository','google_drive'], true)) {
+        throw new RuntimeException('Invalid explicit package source.');
+    }
+    if ($source['kind'] === 'google_drive') {
+        // Drive uses the explicit file ID and a fixed fresh destination, never the display filename.
+        // Admit ordinary Unicode, spaces, brackets and case-insensitive ZIP extensions, not paths or controls.
+        if (!preg_match('~\A[^\p{Cc}/\\\\:]+\.zip\z~iuD', $p['filename'])) {
+            throw new RuntimeException('Invalid selected Drive package filename.');
+        }
+        if (!is_string($source['file_id'] ?? null) || !preg_match('/\A[A-Za-z0-9_-]+\z/D', $source['file_id']) ||
+            !is_string($source['provenance'] ?? null) || trim($source['provenance']) === '') {
+            throw new RuntimeException('Drive source requires a file ID and provenance.');
+        }
+        $source = ['kind'=>'google_drive','file_id'=>$source['file_id'],'provenance'=>$source['provenance']];
+    } else {
+        // Repository names are actually used as local paths; retain their existing narrow contract.
+        if (!preg_match('/\A[A-Za-z0-9][A-Za-z0-9._() -]*\.zip\z/D', $p['filename'])) {
+            throw new RuntimeException('Invalid selected repository package filename.');
+        }
+        $source = ['kind'=>'repository'];
+    }
+    $p['source'] = $source;
+    return ['profile'=>$profile,'profile_sha256'=>hash('sha256',$raw),'package'=>$p];
 }
 
 function gpp_verify_package_bytes(string $path, array $p): void {
