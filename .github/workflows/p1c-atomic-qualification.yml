@@ -48,6 +48,8 @@ jobs:
       WU21_PACKAGE_DIR: /tmp/p1c-packages
       P1C_ADMIN_USERNAME: bootstrap_admin
       P1C_ADMIN_PASSWORD: p1c-disposable-admin
+      P1C_EXPECTED_GF_VERSION: '3.1.1.1'
+      P1C_EXPECTED_FLOW_VERSION: '3.1.0'
       P1C_ELEMENTOR_VERSION: '4.4.0'
       P1C_ELEMENTOR_SHA256: 446534076ff82097c8dc7bf733ce9cbdad6fed0575fe2f43abbaa6328fda2638
       P1C_ELEMENTOR_SIZE: '25029025'
@@ -122,27 +124,57 @@ jobs:
           php "$WU21_WP_CLI" user create wu21_viewer wu21.viewer@example.invalid --path="$WU21_WP_PATH" --role=subscriber --user_pass='p1c-disposable-viewer' --porcelain
           test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "6.8.3"
 
+      - name: Resolve explicit P1-C package intent (release dispatch always baseline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            intent="$(jq -er '.pull_request_package_intent' tests/repro-evidence-lab/lab-config.json)"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            intent=baseline
+          else
+            exit 1
+          fi
+          case "$intent" in baseline|exploration) ;; *) exit 1 ;; esac
+          printf 'WU21_PACKAGE_INTENT=%s\n' "$intent" >> "$GITHUB_ENV"
+          printf '%s\n' "$intent" > "$WU21_ARTIFACT_DIR/p1c-package-intent.txt"
+
+      - name: Prepare disposable selected-host product candidate
+        if: ${{ env.WU21_PACKAGE_INTENT == 'exploration' }}
+        shell: bash
+        run: bash tests/repro-evidence-lab/pr191-atomic-selected-prepare.sh
+
       - name: Verify and activate exact licensed synthetic-host GF and Flow
         shell: bash
         run: |
           set -euo pipefail
-          fixtures="$GITHUB_WORKSPACE/tests/fixtures/wu21-packages"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixtures"
-          gf="$fixtures/gravityforms-3.1.1.1-owner-supplied-source-package.zip"
-          flow="$fixtures/gravityflow-3.1.0-owner-supplied-source-package.zip"
-          echo "542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b  $gf" | sha256sum -c -
-          echo "ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404  $flow" | sha256sum -c -
-          unzip -q "$gf" -d "$WU21_WP_PATH/wp-content/plugins"
-          unzip -q "$flow" -d "$WU21_WP_PATH/wp-content/plugins"
+          source_root="$GITHUB_WORKSPACE"
+          if [[ "$WU21_PACKAGE_INTENT" == exploration ]]; then
+            source_root="${P1C_SOURCE_ROOT:?}"
+            test "$(git -C "$source_root" rev-parse HEAD)" = "$P1C_PRODUCT_HEAD"
+            test "$(git -C "$source_root" rev-parse HEAD^{tree})" = "$P1C_PRODUCT_TREE"
+            test -z "$(git -C "$source_root" status --porcelain)"
+          elif [[ "$WU21_PACKAGE_INTENT" == baseline ]]; then
+            fixtures="$GITHUB_WORKSPACE/tests/fixtures/wu21-packages"
+            php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixtures"
+            gf="$fixtures/gravityforms-3.1.1.1-owner-supplied-source-package.zip"
+            flow="$fixtures/gravityflow-3.1.0-owner-supplied-source-package.zip"
+            echo "542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b  $gf" | sha256sum -c -
+            echo "ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404  $flow" | sha256sum -c -
+            unzip -q "$gf" -d "$WU21_WP_PATH/wp-content/plugins"
+            unzip -q "$flow" -d "$WU21_WP_PATH/wp-content/plugins"
+          else
+            exit 1
+          fi
           # Use the canonical build/validation path; never qualify a symlink.
           source scripts/release/release-lib.sh
           stage="$(mktemp -d)"
           trap 'rm -rf "$stage"' EXIT
           mkdir -p "$stage/source" "$stage/out"
-          release_runtime_files "$GITHUB_WORKSPACE" > "$stage/runtime-files.txt"
+          release_runtime_files "$source_root" > "$stage/runtime-files.txt"
           while IFS= read -r file; do
             mkdir -p "$stage/source/$(dirname "$file")"
-            cp "$file" "$stage/source/$file"
+            cp "$source_root/$file" "$stage/source/$file"
           done < "$stage/runtime-files.txt"
           version="$(release_plugin_version "$stage/source")"
           if [[ "$version" == '0.0.0-dev' ]]; then
@@ -154,6 +186,11 @@ jobs:
           bash scripts/release/build-release.sh "$stage/source" "$version" "$stage/out"
           candidate="$stage/out/gravity-presentation-profiles-$version.zip"
           digest="$(sha256sum "$candidate" | awk '{print $1}')"
+          if [[ "$WU21_PACKAGE_INTENT" == exploration ]]; then
+            # The prior real WU21 installed candidate used the same product-only
+            # bytes; differing canonical ZIP bytes are not silently equivalent.
+            test "$digest" = 962f2b47435b6c881cc9768839746f011c4bb3dc26334b45c7b9afb41aaa0a1b
+          fi
           bash scripts/release/validate-release.sh "$stage/source" "$candidate" "$version" "$digest"
           plugin="$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           test ! -e "$plugin" && test ! -L "$plugin"
@@ -162,17 +199,26 @@ jobs:
           release_assert_installed_runtime_identity "$stage/source" "$plugin" "$stage/runtime-files.txt" \
             "$WU21_ARTIFACT_DIR/p1c-installed-files.txt" "$WU21_ARTIFACT_DIR/p1c-installed-byte-parity.tsv"
           test "$(php "$WU21_WP_CLI" plugin get gravity-presentation-profiles --field=version --path="$WU21_WP_PATH")" = "$version"
-          printf '{"head":"%s","version":"%s","sha256":"%s","installation":"canonical ZIP via WP-CLI; installed file byte parity; no symlink"}\n' \
-            "$GPP_WU21_REPOSITORY_SHA" "$version" "$digest" > "$WU21_ARTIFACT_DIR/p1c-installed-zip.json"
+          jq -n --arg head "$GPP_WU21_REPOSITORY_SHA" --arg product_head "$(git -C "$source_root" rev-parse HEAD)" --arg product_tree "$(git -C "$source_root" rev-parse HEAD^{tree})" --arg intent "$WU21_PACKAGE_INTENT" --arg version "$version" --arg digest "$digest" '{head:$head,product_head:$product_head,product_tree:$product_tree,intent:$intent,version:$version,sha256:$digest,installation:"canonical ZIP via WP-CLI; installed file byte parity; no symlink"}' > "$WU21_ARTIFACT_DIR/p1c-installed-zip.json"
           echo "P1C_INSTALLED_ZIP_IDENTITY version=$version sha256=$digest"
           php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
-            if (!defined("GRAVITY_FLOW_VERSION") || GRAVITY_FLOW_VERSION!=="3.1.0" ||
+            if (!defined("GRAVITY_FLOW_VERSION") || GRAVITY_FLOW_VERSION!==getenv("P1C_EXPECTED_FLOW_VERSION") ||
+                !class_exists("GFForms") || GFForms::$version!==getenv("P1C_EXPECTED_GF_VERSION") ||
                 !class_exists("GFAPI") || !shortcode_exists("gpp_inbox_2")) {
               throw new RuntimeException("P1C_WRONG_NATIVE_HOST_OR_GPP_SHORTCODE");
             }
             echo "P1C_NATIVE_HOST_AND_SHORTCODE_PASS\n";
           '
+
+          if [[ "$WU21_PACKAGE_INTENT" == exploration ]]; then
+            for id in gravityforms gravityflow; do
+              python3 tests/repro-evidence-lab/verify-selected-install.py verify "$id" "$WU21_PACKAGE_DIR/$id.zip" "$WU21_ARTIFACT_DIR/$id-acquisition.json" "$WU21_WP_PATH/wp-content/plugins/$id" > "$WU21_ARTIFACT_DIR/$id-installed-tree.json"
+              cmp "$WU21_ARTIFACT_DIR/$id-install-tree.json" "$WU21_ARTIFACT_DIR/$id-installed-tree.json"
+            done
+            P1C_EXPECTED_GPP_VERSION="$version" php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/p1c-selected-host-runtime.php
+            test -s "$WU21_ARTIFACT_DIR/p1c-selected-host-runtime.json"
+          fi
 
       - name: Install and verify official Elementor 4.4.0 Atomic
         shell: bash
@@ -222,6 +268,7 @@ jobs:
           done
           node --test tests/repro-evidence-lab/p1c-lifecycle-oracle.test.mjs
           node --test tests/repro-evidence-lab/p1c-browser-teardown.test.mjs
+          node --test tests/repro-evidence-lab/p1c-runtime-version-witness.test.mjs
 
       - name: Start disposable localhost WordPress
         shell: bash
@@ -265,11 +312,21 @@ jobs:
           test -s "$WU21_ARTIFACT_DIR/p1c-atomic-styling.json"
           test -s "$WU21_ARTIFACT_DIR/p1c-atomic-runtime.json"
 
-      - name: Upload exact-Head synthetic evidence, including failures
+      - name: Remove disposable selected product source
+        if: ${{ always() && env.WU21_PACKAGE_INTENT == 'exploration' && env.P1C_SOURCE_ROOT != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$P1C_SOURCE_ROOT" == /tmp/p1c-candidate.* && "$(git -C "$P1C_SOURCE_ROOT" rev-parse HEAD)" == "$P1C_PRODUCT_HEAD" ]]
+          git worktree remove "$P1C_SOURCE_ROOT"
+          test ! -e "$P1C_SOURCE_ROOT"
+          printf 'removed_exact_product_worktree=true\n' > "$WU21_ARTIFACT_DIR/p1c-exploration-restoration.txt"
+
+      - name: Upload scoped synthetic evidence, including failures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: p1c-atomic-exact-head-${{ github.run_id }}-${{ github.run_attempt }}
+          name: p1c-atomic-${{ env.WU21_PACKAGE_INTENT == 'exploration' && 'exploration' || 'exact-head' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/p1c-artifacts
             /tmp/p1c-wp-server.log

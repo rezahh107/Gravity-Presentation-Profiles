@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {chromium} from 'playwright';
+import {verifyObservedVersions} from './p1c-runtime-version-witness.mjs';
 
 const env=process.env, origin=env.WU21_BASE_URL, dir=env.WU21_ARTIFACT_DIR;
 const m=JSON.parse(fs.readFileSync(path.join(dir,'p1c-atomic-fixture.json'),'utf8'));
@@ -18,6 +19,13 @@ function wp(code) {
   assert.equal(r.status,0,r.stderr||r.stdout);
   return r.stdout.trim();
 }
+// Read actual active versions, never label the alternate with a historical pin.
+assert.ok(['baseline','exploration'].includes(env.WU21_PACKAGE_INTENT),'Explicit P1-C intent required');
+const expectedVersions={wordpress:'6.8.3',gravityforms:env.P1C_EXPECTED_GF_VERSION,
+  gravityflow:env.P1C_EXPECTED_FLOW_VERSION,elementor:env.P1C_ELEMENTOR_VERSION};
+const runtimeVersions=verifyObservedVersions(JSON.parse(wp(
+  'echo wp_json_encode(["wordpress"=>get_bloginfo("version"),"gravityforms"=>GFForms::$version,'+
+  '"gravityflow"=>GRAVITY_FLOW_VERSION,"elementor"=>ELEMENTOR_VERSION]);')),expectedVersions);
 function cookies(id) {
   const source="$u=get_user_by('id',"+Number(id)+");$e=time()+3600;echo wp_json_encode([['name'=>AUTH_COOKIE,'value'=>wp_generate_auth_cookie($u->ID,$e,'auth')],['name'=>LOGGED_IN_COOKIE,'value'=>wp_generate_auth_cookie($u->ID,$e,'logged_in')]]);";
   return JSON.parse(wp(source)).map(x=>({...x,url:origin}));
@@ -913,8 +921,9 @@ try {
   process.stderr.write(failure.slice(0,1600)+'\n');
 } finally {
   fs.writeFileSync(path.join(dir,'p1c-atomic-runtime.json'),JSON.stringify({
-    head:env.GPP_WU21_REPOSITORY_SHA,versions:{
-      wordpress:'6.8.3',gravityforms:'3.1.1.1',gravityflow:'3.1.0',elementor:'4.4.0'},
+    head:env.GPP_WU21_REPOSITORY_SHA,product_head:env.P1C_PRODUCT_HEAD||env.GPP_WU21_REPOSITORY_SHA,
+    product_tree:env.P1C_PRODUCT_TREE||null,intent:env.WU21_PACKAGE_INTENT,
+    versions:runtimeVersions,version_observation:'WP_CLI_ACTUAL_ACTIVE_HOST_CONSTANTS',
     checks,private_requests:requests,private_responses:resources,pageErrors,failure
   },null,2));
   await browser.close();

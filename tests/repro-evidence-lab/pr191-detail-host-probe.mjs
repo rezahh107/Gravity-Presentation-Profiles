@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {inspectPage,testReversibleRule,classifyComparison,assertNativeRoute} from './pr191-detail-discriminator.mjs';
 const slug='gravity-presentation-profiles/gravity-presentation-profiles.php';
-const readState='require_once ABSPATH."wp-admin/includes/plugin.php"; echo wp_json_encode(["active"=>is_plugin_active("gravity-presentation-profiles/gravity-presentation-profiles.php"),"plugins"=>get_option("active_plugins"),"flow"=>GRAVITY_FLOW_VERSION,"gf"=>GFForms::$version]);';
+const readState='require_once ABSPATH."wp-admin/includes/plugin.php"; echo wp_json_encode(["active"=>is_plugin_active("gravity-presentation-profiles/gravity-presentation-profiles.php"),"plugins"=>array_values(get_option("active_plugins")),"flow"=>GRAVITY_FLOW_VERSION,"gf"=>GFForms::$version]);';
 export async function compareDetail({page,context,wp,probeUrl,validatedHttp,detail,env}) {
   const witness={schema_version:'1.0.0',original_assertion:'FAIL',scope:'REAL_DISPOSABLE_WORDPRESS_DETAIL__NO_PRODUCT_OR_VENDOR_FIX',active:null,inactive:null,intervention:null,restored:false};
   const save=()=>{
