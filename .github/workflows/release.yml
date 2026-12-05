@@ -11,6 +11,11 @@ on:
       - 'release/**'
       - 'scripts/release/**'
       - 'tests/fixtures/wu21-packages/**'
+      - 'tests/repro-evidence-lab/lab-config.json'
+      - 'tests/repro-evidence-lab/selected-package.php'
+      - 'tests/repro-evidence-lab/verify-selected-install.py'
+      - 'tests/repro-evidence-lab/selected-consumer-packages.sh'
+      - 'tests/repro-evidence-lab/capture-selected-consumer-runtime.php'
       - 'tests/release/**'
       - 'docs/architecture/AUTOMATED_RELEASE_SYSTEM_V1.md'
       - 'docs/release/**'
@@ -209,6 +214,7 @@ jobs:
             build/release/release-manifest.json
             build/release/publication-prerequisites.json
             build/release/behavioral-production-reachability.json
+            build/release/selected-smoke-evidence/**
             build/release/goal5-parent-invocation-regression.txt
             build/release/behavioral-production-reachability/connected-print-acceptance.json
             build/release/behavioral-production-reachability/connected-print-*.json

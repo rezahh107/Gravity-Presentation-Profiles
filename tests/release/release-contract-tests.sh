@@ -29,6 +29,7 @@ addon_version() {
 }
 
 bash "$ROOT/tests/release/smoke-endpoint-contract-tests.sh"
+php "$ROOT/tests/release/smoke-package-binding-tests.php"
 python3 "$ROOT/tests/release/immutable-release-admission-tests.py"
 bash "$ROOT/tests/release/qualification-waiter-transient-tests.sh"
 

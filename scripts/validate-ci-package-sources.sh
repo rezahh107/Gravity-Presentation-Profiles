@@ -114,7 +114,17 @@ gpp_validate_ci_package_sources() {
   gpp_require_selected_consumer "$root" '.github/workflows/wu19-a4-print-runtime.yml' 'gf-flow'
   gpp_require_selected_consumer "$root" '.github/workflows/srwf-registration-runtime.yml' 'gf-only'
   gpp_require_fixture_consumer "$root" '.github/workflows/wu21-repro-evidence-lab.yml' 'selected-gf-flow'
-  gpp_require_fixture_consumer "$root" 'scripts/release/smoke-zip.sh' 'manifest-gf-flow'
+  local smoke="$root/scripts/release/smoke-zip.sh"
+  grep -Fxq 'export WU21_PACKAGE_INTENT=baseline' "$smoke" || return 1
+  local operation
+  for operation in install capture; do
+    grep -Fxq 'GPP_SELECTED_CONSUMER_CONTEXT=release-smoke bash "$ROOT/tests/repro-evidence-lab/selected-consumer-packages.sh" '"$operation"' "$ROOT" "$WP_PATH" "$WPCLI" "$WORK/packages" "$SMOKE_EVIDENCE" gravityforms gravityflow' "$smoke" || return 1
+  done
+  grep -Fq 'write-smoke-package-binding.php' "$smoke" || return 1
+  if grep -Eq 'verify-wu21-package-fixtures\.php|manifest_value|owner-supplied-source-package\.zip' "$smoke"; then
+    echo 'Release smoke retains historical repository-only acquisition' >&2; return 1
+  fi
+  gpp_reject_package_network_fallback_file "$smoke"
   gpp_require_selected_consumer "$root" '.github/workflows/srwf-terminal-management-qualification.yml' 'gf-flow'
   gpp_require_selected_consumer "$root" '.github/workflows/srwf-journey-host-qualification.yml' 'gf-flow'
   gpp_inventory_remaining_consumer "$root" '.github/workflows/p1c-atomic-qualification.yml' hybrid
@@ -133,7 +143,7 @@ gpp_validate_ci_package_sources() {
   python3 "$root/tests/visual-regression/selected-consumer-packages-falsification.py"
   # Actual callers verify their own required bytes. Do not require all unused
   # historical archives merely to validate the source policy.
-  echo "CI_PACKAGE_SOURCE_PARTIAL_MIGRATION_PASS direct_consumers=11 selected_gravity_consumers=9 hybrid_consumers=1 legacy_consumers=1 indirect_release_recovery=2 blocksy_package_trigger=PRESENT migration=INCOMPLETE"
+  echo "CI_PACKAGE_SOURCE_PARTIAL_MIGRATION_PASS direct_consumers=11 selected_gravity_consumers=10 hybrid_consumers=1 legacy_consumers=0 indirect_release_recovery=2 blocksy_package_trigger=PRESENT migration=INCOMPLETE"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

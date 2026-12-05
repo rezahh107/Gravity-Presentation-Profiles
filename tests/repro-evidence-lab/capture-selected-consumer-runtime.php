@@ -9,7 +9,10 @@ $head=getenv('GPP_SELECTED_CONSUMER_HEAD');
 $check=static function($ok,string $why): void { if(!$ok)throw new RuntimeException('SELECTED_CONSUMER_'.$why); };
 $check(is_string($root)&&is_dir($root)&&is_string($dir)&&is_dir($dir)&&is_string($pkgdir)&&is_dir($pkgdir),'DIRECTORIES');
 $check(in_array($ids,['gravityforms','gravityforms gravityflow'],true),'PACKAGE_SET');
-$check(is_string($head)&&preg_match('/^[0-9a-f]{40}$/D',$head),'HEAD');
+$context=getenv('GPP_SELECTED_CONSUMER_CONTEXT') ?: 'qualification';
+$check(in_array($context,['qualification','release-smoke'],true),'CONTEXT');
+$check(is_string($head)&&(preg_match('/^[0-9a-f]{40}$/D',$head)||($context==='release-smoke'&&$head==='')),'HEAD');
+$check($context!=='release-smoke'||($ids==='gravityforms gravityflow'&&getenv('WU21_PACKAGE_INTENT')==='baseline'),'RELEASE_BASELINE_SUBSET');
 $check(in_array(getenv('WU21_PACKAGE_INTENT'),['baseline','exploration'],true),'INTENT');
 require_once $root.'/tests/repro-evidence-lab/selected-package.php';
 require_once ABSPATH.'wp-admin/includes/plugin.php';
@@ -42,10 +45,18 @@ foreach(explode(' ',$ids) as $id){
 $run=[];
 foreach(['GITHUB_REPOSITORY','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_JOB','GITHUB_WORKFLOW_REF'] as $name){
     $value=getenv($name);
+    if($context==='release-smoke'&&getenv('GITHUB_ACTIONS')!=='true'&&($value===false||$value==='')){ continue; }
     $check(is_string($value)&&$value!=='','RUN_IDENTITY:'.$name);
     $run[$name]=$value;
 }
-$record=['status'=>'PASS','scope'=>'SELECTED_HOST_IDENTITY_AFTER_ACTIVATION_BEFORE_FIXTURES','head'=>$head,'run'=>$run,'package_intent'=>gpp_package_intent(),'packages'=>$packages,'wordpress'=>get_bloginfo('version'),'php'=>PHP_VERSION];
+$check(count($run)===5||($context==='release-smoke'&&count($run)===0),'COMPLETE_RUN_IDENTITY');
+$record=['status'=>'PASS','scope'=>'SELECTED_HOST_IDENTITY_AFTER_ACTIVATION_BEFORE_FIXTURES','head'=>$head===''?null:$head,'run'=>$run===[]?null:$run,'package_intent'=>gpp_package_intent(),'packages'=>$packages,'wordpress'=>get_bloginfo('version'),'php'=>PHP_VERSION];
+if($context==='release-smoke'){
+    $tree=getenv('GPP_SELECTED_CONSUMER_TREE');
+    $check(is_string($tree)&&($head===''?$tree==='':preg_match('/^[0-9a-f]{40}$/D',$tree)===1),'SOURCE_COMMIT_TREE');
+    $record['source_context']='release-smoke';
+    $record['source_commit_tree']=$tree===''?null:$tree;
+}
 $bytes=json_encode($record,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n";
 $path=$dir.'/selected-host-runtime.json';
 $fp=fopen($path,'xb');
