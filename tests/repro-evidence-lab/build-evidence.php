@@ -203,12 +203,23 @@ $evidence = array(
     ),
 );
 $without_digest = $evidence;
-$digest = hash( 'sha256', canonical_json( $without_digest ) );
+$canonical = canonical_json( $without_digest );
+if ( false === $canonical ) { throw new RuntimeException( 'Cannot encode canonical WU21 evidence.' ); }
+$digest = hash( 'sha256', $canonical );
 $evidence['content_digest'] = array( 'algorithm' => 'sha256', 'value' => $digest );
 $filename = 'wu21-repro-evidence-' . $digest . '.json';
-file_put_contents( $artifact_dir . '/' . $filename, json_encode( $evidence, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n" );
-file_put_contents( $artifact_dir . '/evidence-path.txt', $filename . "\n" );
-file_put_contents( $artifact_dir . '/evidence-digest.txt', $digest . "\n" );
+$outputs = array(
+    $filename => json_encode( $evidence, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) . "\n",
+    'evidence-digest.txt' => $digest . "\n",
+    // Publish the pointer only after the referenced content and digest exist.
+    'evidence-path.txt' => $filename . "\n",
+);
+foreach ( $outputs as $name => $bytes ) {
+    $output_path = $artifact_dir . '/' . $name;
+    if ( file_put_contents( $output_path, $bytes ) !== strlen( $bytes ) || file_get_contents( $output_path ) !== $bytes ) {
+        throw new RuntimeException( 'WU21 evidence write/readback failed: ' . $name );
+    }
+}
 echo "qualification_evidence_sha256={$qualification_sha256}\n";
 echo "evidence_file={$filename}\n";
 echo "evidence_digest={$digest}\n";

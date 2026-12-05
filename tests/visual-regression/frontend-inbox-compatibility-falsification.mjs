@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {assertMembership,fixtureOracle,assertRoute} from '../repro-evidence-lab/frontend-inbox-compatibility.mjs';
+const fixture={data_class:'SYNTHETIC_NON_PII',operator:{id:1,login:'bootstrap_admin'},viewer:{id:2,login:'wu21_viewer'},frontend_inbox_page_id:4,base_entry_count:25,entry_ids:Array.from({length:25},(_,i)=>i+1),forms:[{key:'alpha',form_id:1},{key:'beta',form_id:2}]};
+fixture.entry_records=fixture.entry_ids.map(entry_id=>({entry_id,form_id:entry_id%2?1:2}));
+const oracle=fixtureOracle(fixture);
+assertMembership([...oracle.all.slice(20),...oracle.all.slice(0,20)],fixture.entry_ids);
+assert.equal(oracle.alpha.length,13);
+for(const wrong of [[...oracle.all.slice(0,24),oracle.all[0]],oracle.all.slice(1),[...oracle.all.slice(0,24),'999'],[...oracle.all.slice(0,24),'01']])assert.throws(()=>assertMembership(wrong,oracle.all));
+assert.throws(()=>fixtureOracle({...fixture,entry_records:fixture.entry_records.slice(1)}));
+assert.throws(()=>fixtureOracle({...fixture,viewer:{...fixture.viewer,id:1}}));
+const url='http://127.0.0.1:8080/wu21-frontend-inbox/';
+assertRoute(url,url,200);
+for(const [actual,status] of [[url,403],['http://127.0.0.1:8080/wp-login.php',200],[url+'?view=entry',200],['http://example.invalid/wu21-frontend-inbox/',200]])assert.throws(()=>assertRoute(actual,url,status));
+console.log('PASS frontend fixture/membership/route controls (not WordPress runtime)');
