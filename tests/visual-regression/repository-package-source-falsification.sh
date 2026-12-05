@@ -15,8 +15,8 @@ cat > "$tmp/.github/workflows/bad.yml" <<'YAML'
 steps:
   - run: curl -L -o "$GF_ZIP" "https://drive.usercontent.google.com/download?id=forbidden"
 YAML
-if gpp_reject_google_drive_ci_package_sources "$tmp" >/dev/null 2>&1; then
-  echo "Injected Google Drive package acquisition unexpectedly passed repository-wide policy." >&2
+if gpp_reject_unmediated_drive_package_sources "$tmp" >/dev/null 2>&1; then
+  echo "Injected unmediated Drive acquisition unexpectedly passed guardrail." >&2
   exit 1
 fi
 
@@ -28,4 +28,4 @@ if gpp_reject_package_network_fallback_file "$tmp/scripts/network-fallback.sh" >
   exit 1
 fi
 
-echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS google_drive_injection_rejected=true network_fallback_rejected=true migrated_consumers_verified=true"
+echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS unmediated_drive_injection_rejected=true network_fallback_rejected=true migrated_consumers_verified=true"

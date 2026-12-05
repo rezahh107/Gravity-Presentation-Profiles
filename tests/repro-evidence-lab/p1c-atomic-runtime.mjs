@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {chromium} from 'playwright';
+import {verifyObservedVersions} from './p1c-runtime-version-witness.mjs';
+import {inspectPage,collapsedFloatSignature} from './pr191-detail-discriminator.mjs';
 
 const env=process.env, origin=env.WU21_BASE_URL, dir=env.WU21_ARTIFACT_DIR;
 const m=JSON.parse(fs.readFileSync(path.join(dir,'p1c-atomic-fixture.json'),'utf8'));
@@ -18,12 +20,24 @@ function wp(code) {
   assert.equal(r.status,0,r.stderr||r.stdout);
   return r.stdout.trim();
 }
+// Read actual active versions, never label the alternate with a historical pin.
+assert.ok(['baseline','exploration'].includes(env.WU21_PACKAGE_INTENT),'Explicit P1-C intent required');
+const expectedVersions={wordpress:'6.8.3',gravityforms:env.P1C_EXPECTED_GF_VERSION,
+  gravityflow:env.P1C_EXPECTED_FLOW_VERSION,elementor:env.P1C_ELEMENTOR_VERSION};
+const runtimeVersions=verifyObservedVersions(JSON.parse(wp(
+  'echo wp_json_encode(["wordpress"=>get_bloginfo("version"),"gravityforms"=>GFForms::$version,'+
+  '"gravityflow"=>GRAVITY_FLOW_VERSION,"elementor"=>ELEMENTOR_VERSION]);')),expectedVersions);
 function cookies(id) {
   const source="$u=get_user_by('id',"+Number(id)+");$e=time()+3600;echo wp_json_encode([['name'=>AUTH_COOKIE,'value'=>wp_generate_auth_cookie($u->ID,$e,'auth')],['name'=>LOGGED_IN_COOKIE,'value'=>wp_generate_auth_cookie($u->ID,$e,'logged_in')]]);";
   return JSON.parse(wp(source)).map(x=>({...x,url:origin}));
 }
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 let failure=null;
+const geometryFailures=[], functionalChecks=[];
+let geometryOnlyFailure=false;
+// Historical acceptance predicates remain unchanged for baseline; exploratory
+// downstream outcomes cannot erase an observed geometry failure.
+const recordJourneyCheck=name=>(geometryFailures.length?functionalChecks:checks).push(name);
 const resources=[],requests=[],pageErrors=[];
 async function context(id=null) {
   const ctx=await browser.newContext({viewport:{width:390,height:844}});
@@ -542,6 +556,7 @@ try {
     const entry = Number(await task.getAttribute('data-ciq2-entry'));
     assert.ok(m.native_oracle.b.b.includes(entry), 'Journey fixture: selected task must belong to the authorized synthetic operator');
     journey.entry_id = entry;
+    const expectedDetailHref=await task.locator('a[data-ciq2-detail]').getAttribute('href');
 
     journey.phase = 'open_detail';
     await Promise.all([
@@ -554,7 +569,7 @@ try {
     assert.equal(detailUrl.searchParams.get('view'), 'entry');
     assert.equal(Number(detailUrl.searchParams.get('lid')), entry);
     journey.status = 'NOT_PROVEN';
-    await page.locator('.gravityflow_workflow_detail').waitFor({state: 'visible', timeout: 15000});
+    await requireDetail(entry,expectedDetailHref,'ATOMIC_INITIAL_RETURN');
     await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state: 'attached', timeout: 15000});
 
     journey.phase = 'product_return';
@@ -596,12 +611,43 @@ try {
     journey.phase = 'returned_membership';
     const returned = await assertActor(page, 'b');
     assert.deepEqual(returned, m.native_oracle.b.b, 'Return without action must preserve the authorized task list');
-    journey.status = 'PASS';
-    checks.push('GPP22_ATOMIC_ACTUAL_REVIEW_RETURN_AND_MEMBERSHIP');
+    journey.functional_return_status = 'PASS';
+    journey.status = geometryFailures.length ? 'FAIL' : 'PASS';
+    recordJourneyCheck('GPP22_ATOMIC_ACTUAL_REVIEW_RETURN_AND_MEMBERSHIP');
     // Preserve a direct native return, and reject an invalid navigation hint.
     // Reuse the same synthetic user, entry and real native Detail, without
     // mutating any workflow state or substituting browser history.
     journey.controls = [];
+    // Independent real denial: actor A owns a different form. Native host
+    // must not expose B's selected task or actionable controls to A.
+    if(env.WU21_PACKAGE_INTENT==='exploration') {
+      const denied={kind:'EXPLORATION_NATIVE_DETAIL_CROSS_ACTOR_DENIAL',status:'FAIL'};
+      journey.controls.push(denied);
+      const deniedContext=await context(m.users.a);
+      try {
+        const target=new URL(detailUrl.href);
+        for(const key of ['gpp_return_page','gpp_return_element','gpp_return_proof'])target.searchParams.delete(key);
+        const deniedPage=await deniedContext.newPage();
+        const response=await deniedPage.goto(target.href,{waitUntil:'domcontentloaded',timeout:30000});
+        const expectedMessage=wp('wp_set_current_user('+Number(m.users.a)+');echo __("You don'+String.fromCharCode(39)+'t have permission to view this entry.", "gravityflow");');
+        const body=await deniedPage.locator('body').innerText();
+        const forbidden=wp('echo (string)rgar(GFAPI::get_entry('+entry+'),"4");');
+        assert.ok(forbidden.startsWith('SYN-P1C-B-'));
+        const rawHtml=await response.text();
+        const observed=await deniedPage.locator('.gravityflow-action-buttons button,#gravityflow_update_button').count();
+        denied.http_status=response?.status()??null;
+        denied.explicit_denial=body.includes(expectedMessage);
+        denied.synthetic_value_exposed=body.includes(forbidden)||rawHtml.includes(forbidden);
+        denied.action_controls=observed;
+        assert.ok([401,403].includes(denied.http_status)||denied.explicit_denial,'No explicit native denial observed');
+        assert.equal(denied.synthetic_value_exposed,false);
+        assert.equal(observed,0);
+        denied.status='PASS';
+      } catch(error) {
+        denied.error=redactProof(error?.message||error).slice(0,500);
+        // Keep this separate negative result; no write/retry follows.
+      } finally {await deniedContext.close();}
+    }
     const returnControl = p => p.locator('a.gpp-entry-journey__return:visible, .gravityflow-back-link-container a.back-link:visible');
     async function nativeReturnControl(kind, target) {
       const witness = {kind, status:'NOT_PROVEN', phase:'open_detail'};
@@ -628,7 +674,7 @@ try {
         assert.equal(dest.searchParams.has('view'),false);
         assert.equal(dest.searchParams.has('lid'),false);
         witness.status='PASS';
-        checks.push(kind);
+        recordJourneyCheck(kind);
       } catch(error) {
         witness.error=redactProof(error?.message||error).slice(0,1000);
         throw error;
@@ -678,7 +724,7 @@ try {
       await page.waitForFunction(()=>document.querySelector('[data-ciq2-root]')?.dataset.ciq2State==='current',null,{timeout:30000});
       assert.deepEqual(await ids(root),m.native_oracle.b.b);
       shortcode.status='PASS';
-      checks.push(shortcode.kind);
+      recordJourneyCheck(shortcode.kind);
     } catch(error) {
       shortcode.error=redactProof(error?.message||error).slice(0,1000);
       throw error;
@@ -691,11 +737,51 @@ try {
     assert.ok(actionFixture?.confirmation_prompt && Number.isSafeInteger(actionFixture.review_id)
       && Number.isSafeInteger(actionFixture.correction_id),'Native action fixture lacks persisted settings');
     const sorted=values=>[...values].sort((a,b)=>a-b);
+    async function requireDetail(entryId,expectedHref,label) {
+      // Preserve the actual historical assertion including its timeout.
+      try { await page.locator('.gravityflow_workflow_detail').waitFor({state:'visible',timeout:15000}); }
+      catch(error) {
+        if(env.WU21_PACKAGE_INTENT!=='exploration'||error.name!=='TimeoutError')throw error;
+        const w={label,entry_id:entryId,form_id:form,historical_geometry:'FAIL',
+          error: redacted(error),continuation:'NOT_PROVEN'};
+        geometryFailures.push(w);
+        assert.equal(new URL(page.url()).origin,origin);
+        assert.ok(expectedHref,'Native detail href missing');
+        const target=new URL(expectedHref,origin);
+        assert.equal(target.origin,origin);
+        assert.equal(Number(target.searchParams.get('id')),form);
+        assert.equal(Number(target.searchParams.get('lid')),entryId);
+        w.observed=await inspectPage(page,target.href);
+        assert.ok(collapsedFloatSignature(w.observed),'Different geometry failure; cannot defer original predicate');
+        // Compare with actual native workflow and membership for this actor.
+        assert.ok(Number.isSafeInteger(entryId)&&entryId>0);
+        const state=JSON.parse(wp(
+          'wp_set_current_user('+Number(m.users.b)+');$e=GFAPI::get_entry('+entryId+');if(is_wp_error($e)||!is_array($e)){throw new RuntimeException("DETAIL_ENTRY");}'+
+          '$api=new Gravity_Flow_API('+form+');$step=$api->get_current_step($e);'+
+          '$args=apply_filters("gravityflow_inbox_args",array_merge(Gravity_Flow_Inbox::get_defaults(),["form_id"=>'+form+',"paging"=>["offset"=>0,"page_size"=>2001]]));$total=0;$entries=Gravity_Flow_API::get_inbox_entries($args,$total);'+
+          'if(!is_array($entries)||$total!==count($entries)){throw new RuntimeException("DETAIL_MEMBERSHIP");}echo wp_json_encode(["form_id"=>(int)$e["form_id"],"step"=>$step?$step->get_type():null,"step_id"=>$step?(int)$step->get_id():null,"member"=>in_array('+entryId+',array_map("intval",array_column($entries,"id")),true)]);'
+        ));
+        w.native_state=state;
+        assert.equal(state.form_id,form);assert.equal(state.member,true);
+        assert.ok(['approval','user_input'].includes(state.step),'Unexpected native task step');
+        const control=state.step==='approval'?
+          page.locator('.gravityflow_workflow_detail .gravityflow-action-buttons button[value="approved"]:visible'):
+          page.locator('.gravityflow_workflow_detail #gravityflow_update_button:visible');
+        assert.equal(await control.count(),1,'Native action control missing/ambiguous');
+        assert.equal(await control.isEnabled(),true);
+        await control.click({trial:true,timeout:5000});
+        w.control={step:state.step,actionable:true,trial_only:true};
+        w.continuation='FUNCTIONAL_PROBE_ADMITTED_NOT_GEOMETRY_PASS';
+        // Never inject CSS, click a simulated action, or alter vendor code.
+      }
+    }
+    function redacted(error){return redactProof(error?.message||error).slice(0,700);}
     async function openTask(root, entryId) {
-      await Promise.all([page.waitForNavigation({waitUntil:'networkidle',timeout:30000}),
-        root.locator('[data-ciq2-entry="'+entryId+'"] a[data-ciq2-detail]').click()]);
+      const link=root.locator('[data-ciq2-entry="'+entryId+'"] a[data-ciq2-detail]');
+      const expected=await link.getAttribute('href');
+      await Promise.all([page.waitForNavigation({waitUntil:'networkidle',timeout:30000}),link.click()]);
       assert.equal(Number(new URL(page.url()).searchParams.get('lid')),entryId);
-      await page.locator('.gravityflow_workflow_detail').waitFor({state:'visible',timeout:15000});
+      await requireDetail(entryId,expected,'NATIVE_ACTION_OPEN');
     }
     // The two independently persisted source pages have distinct return
     // contracts. Share the native action sequence, not the destination oracle.
@@ -798,7 +884,7 @@ try {
       witness.phase='product_return';
       await returnSurface(surface,witness,expectedQueue);
       witness.status='PASS';
-      checks.push(witness.kind);
+      recordJourneyCheck(witness.kind);
       await openTask(root,entryId);
       await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
     }
@@ -843,7 +929,7 @@ try {
           assert.deepEqual(cancel.after,cancel.before,'Native cancellation must not mutate workflow');
           assert.equal(await page.locator('[data-gpp-entry-journey-result]:visible').count(),0);
           cancel.status='PASS';
-          checks.push(cancel.kind);
+          recordJourneyCheck(cancel.kind);
           const correction={kind:'GPP22_'+surface.key+'_CORRECTION_RETURN_AND_UPDATE',status:'FAIL',phase:'revert'};
           journey.controls.push(correction);
           witness.phase='correction';
@@ -869,7 +955,7 @@ try {
           correction.phase='review_return';
           await returnSurface(surface,correction,expectedPending);
           correction.status='PASS';
-          checks.push(correction.kind);
+          recordJourneyCheck(correction.kind);
           await openTask(root,actionEntry);
           await page.locator('[data-gpp-entry-detail="ready"]').first().waitFor({state:'attached',timeout:15000});
         }
@@ -886,7 +972,7 @@ try {
         witness.phase='product_return';
         await returnSurface(surface,witness,originalQueue);
         witness.status='PASS';
-        checks.push(witness.kind);
+        recordJourneyCheck(witness.kind);
       } catch(error) {
         witness.error=redactProof(error?.message||error).slice(0,1000);
         // Record actual post-click state even if a dialog/navigation assertion
@@ -899,7 +985,18 @@ try {
       }
     }
     assert.equal(readinessPreserved,true,'Entry Detail setup must preserve previously qualified Inbox readiness without fixture recovery');
-    checks.push('GPP22_ENTRY_DETAIL_SETUP_PRESERVES_INBOX_READINESS');
+    recordJourneyCheck('GPP22_ENTRY_DETAIL_SETUP_PRESERVES_INBOX_READINESS');
+    // Keep the original geometry failures and the independent denial visible.
+    // Other native operation failures still throw at their original assertion.
+    const extraDenial=journey.controls.find(c=>c.kind==='EXPLORATION_NATIVE_DETAIL_CROSS_ACTOR_DENIAL');
+    if(extraDenial&&extraDenial.status!=='PASS')throw new Error('EXPLORATORY_NATIVE_DETAIL_DENIAL_NOT_PASSED');
+    if(geometryFailures.length){
+      assert.ok(geometryFailures.every(g=>g.continuation==='FUNCTIONAL_PROBE_ADMITTED_NOT_GEOMETRY_PASS'));
+      geometryOnlyFailure=true;
+      journey.status='FAIL';
+      journey.functional_journey_completed=true;
+      throw new Error('HISTORICAL_NATIVE_DETAIL_GEOMETRY_FAILED__FUNCTIONAL_JOURNEY_COMPLETED');
+    }
   } catch(error) {
     journey.error = redactProof(error?.message || error).slice(0, 1000);
     throw error;
@@ -912,12 +1009,19 @@ try {
   failure=String(e?.stack||e).replace(/([?&]gpp_return_proof=)[^&\s"'<>]+/g, '$1[redacted]');
   process.stderr.write(failure.slice(0,1600)+'\n');
 } finally {
+  let browserCloseError=null;
+  try { await browser.close(); } catch(error) {
+    browserCloseError=String(error?.name||'Error');
+    failure=failure||'PLAYWRIGHT_BROWSER_SHUTDOWN_FAILED';
+  }
   fs.writeFileSync(path.join(dir,'p1c-atomic-runtime.json'),JSON.stringify({
-    head:env.GPP_WU21_REPOSITORY_SHA,versions:{
-      wordpress:'6.8.3',gravityforms:'3.1.1.1',gravityflow:'3.1.0',elementor:'4.4.0'},
-    checks,private_requests:requests,private_responses:resources,pageErrors,failure
+    head:env.GPP_WU21_REPOSITORY_SHA,product_head:env.P1C_PRODUCT_HEAD||env.GPP_WU21_REPOSITORY_SHA,
+    product_tree:env.P1C_PRODUCT_TREE||null,intent:env.WU21_PACKAGE_INTENT,
+    versions:runtimeVersions,version_observation:'WP_CLI_ACTUAL_ACTIVE_HOST_CONSTANTS',
+    checks,exploratory_functional_checks:functionalChecks,historical_geometry_failures:geometryFailures,
+    geometry_only_failure:geometryOnlyFailure && !browserCloseError,
+    private_requests:requests,private_responses:resources,pageErrors,failure,browser_close_error:browserCloseError
   },null,2));
-  await browser.close();
 }
 if(failure)process.exit(1);
 console.log('P1C_AUTHENTIC_ATOMIC_NATIVE_AB_CACHE_NEGATIVE_CONTROLS_PASS');

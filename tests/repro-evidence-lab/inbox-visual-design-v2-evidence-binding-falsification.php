@@ -128,11 +128,12 @@ $browser = read_fixture_json( $source_dir . '/browser-results.json' );
 $master = master_evidence( $source_dir );
 $baseline_filename = trim( file_get_contents( $source_dir . '/evidence-path.txt' ) );
 $qualification_sha256 = hash_file( 'sha256', $qualification_path );
-assert_test( false !== $qualification_sha256, 'Unable to hash baseline qualification evidence.' );
-assert_test( 'FAIL' === ( $qualification['qualifications']['q1']['status'] ?? null ), 'Expected captured Q1 FAIL disposition was not preserved.' );
-assert_test( 'CAPTURED' === ( $qualification['qualifications']['q1']['execution_status'] ?? null ), 'Baseline Q1 capture is incomplete.' );
-assert_test( 'NOT_PROVEN' === ( $qualification['qualifications']['q2']['status'] ?? null ), 'Expected bounded Q2 NOT_PROVEN disposition was not preserved.' );
-assert_test( 'CAPTURED' === ( $qualification['qualifications']['q2']['execution_status'] ?? null ), 'Baseline Q2 capture is incomplete.' );
+assert_test( false !== $qualification_sha256, 'Unable to hash captured qualification evidence.' );
+$valid_dispositions = array( 'PASS', 'FAIL', 'NOT_PROVEN' );
+foreach ( array( 'q1', 'q2' ) as $id ) {
+    assert_test( in_array( $qualification['qualifications'][$id]['status'] ?? null, $valid_dispositions, true ), 'Captured disposition is invalid: ' . $id );
+    assert_test( 'CAPTURED' === ( $qualification['qualifications'][$id]['execution_status'] ?? null ), 'Capture is incomplete: ' . $id );
+}
 assert_test(
     hash_equals(
         hash( 'sha256', canonical_fixture_json( $qualification ) ),
@@ -197,40 +198,53 @@ try {
     set_browser_adjunct( $dir, $q );
     $results['incomplete_capture'] = run_php_check( $builder, $dir, $repository_head, false, 'qualification q1 capture incomplete' );
 
-    $dir = make_fixture( $source_dir, $temp_root, 'captured-not-proven' );
+    $dir = make_fixture( $source_dir, $temp_root, 'evidence-output-write-failure' );
+    $pointer = $dir . '/evidence-path.txt';
+    assert_test( unlink( $pointer ) && mkdir( $pointer ), 'Cannot establish output write-failure control.' );
+    $results['write_failure'] = run_php_check( $builder, $dir, $repository_head, false, 'WU21 evidence write/readback failed: evidence-path.txt' );
+
+    $dir = make_fixture( $source_dir, $temp_root, 'captured-alternate-disposition' );
     $q = read_fixture_json( $dir . '/inbox-visual-design-v2-qualification-evidence.json' );
-    $q['qualifications']['q1']['status'] = 'NOT_PROVEN';
+    $alternate_dispositions = array();
+    foreach ( array( 'q1', 'q2' ) as $id ) {
+        $current = $q['qualifications'][$id]['status'];
+        $alternate_dispositions[$id] = 'NOT_PROVEN' === $current ? 'PASS' : 'NOT_PROVEN';
+        $q['qualifications'][$id]['status'] = $alternate_dispositions[$id];
+    }
     write_fixture_json( $dir . '/inbox-visual-design-v2-qualification-evidence.json', $q );
     set_browser_adjunct( $dir, $q );
-    $not_proven_qualification_sha256 = hash_file( 'sha256', $dir . '/inbox-visual-design-v2-qualification-evidence.json' );
-    assert_test( false !== $not_proven_qualification_sha256 && $not_proven_qualification_sha256 !== $qualification_sha256, 'NOT_PROVEN qualification mutation did not change qualification SHA-256.' );
-    $results['not_proven_rebuild'] = run_php_check( $builder, $dir, $repository_head, true );
-    $not_proven_master = master_evidence( $dir );
-    $not_proven_digest = $not_proven_master['content_digest']['value'] ?? null;
-    $not_proven_filename = trim( file_get_contents( $dir . '/evidence-path.txt' ) );
-    assert_test( is_string( $not_proven_digest ) && $not_proven_digest !== $baseline_digest, 'Rebuilding CAPTURED+NOT_PROVEN evidence did not change the canonical content digest.' );
-    assert_test( $not_proven_filename !== $baseline_filename, 'Rebuilding CAPTURED+NOT_PROVEN evidence did not change the content-addressed filename.' );
-    assert_test( 'wu21-repro-evidence-' . $not_proven_digest . '.json' === $not_proven_filename, 'CAPTURED+NOT_PROVEN rebuild filename is not content-addressed by the rebuilt digest.' );
+    $alternate_qualification_sha256 = hash_file( 'sha256', $dir . '/inbox-visual-design-v2-qualification-evidence.json' );
+    assert_test( false !== $alternate_qualification_sha256 && $alternate_qualification_sha256 !== $qualification_sha256, 'Alternate disposition did not change qualification SHA-256.' );
+    $results['alternate_rebuild'] = run_php_check( $builder, $dir, $repository_head, true );
+    $alternate_master = master_evidence( $dir );
+    $alternate_digest = $alternate_master['content_digest']['value'] ?? null;
+    $alternate_filename = trim( file_get_contents( $dir . '/evidence-path.txt' ) );
+    assert_test( is_string( $alternate_digest ) && $alternate_digest !== $baseline_digest, 'Rebuilding changed CAPTURED evidence did not change the canonical content digest.' );
+    assert_test( $alternate_filename !== $baseline_filename, 'Rebuilding changed CAPTURED evidence did not change the content-addressed filename.' );
+    assert_test( 'wu21-repro-evidence-' . $alternate_digest . '.json' === $alternate_filename, 'Alternate rebuild filename is not content-addressed by the rebuilt digest.' );
     assert_test(
-        in_array( 'inbox-visual-design-v2-qualification-sha256:' . $not_proven_qualification_sha256, $not_proven_master['evidence_refs'] ?? array(), true ),
-        'CAPTURED+NOT_PROVEN rebuilt master does not bind its qualification SHA-256.'
+        in_array( 'inbox-visual-design-v2-qualification-sha256:' . $alternate_qualification_sha256, $alternate_master['evidence_refs'] ?? array(), true ),
+        'Alternate rebuilt master does not bind its qualification SHA-256.'
     );
-    assert_test_ids( $not_proven_master );
-    $results['not_proven_validation'] = run_php_check( $validator, $dir, $repository_head, true );
+    assert_test_ids( $alternate_master );
+    $results['alternate_validation'] = run_php_check( $validator, $dir, $repository_head, true );
 
     $summary = array(
         'status' => 'PASS',
         'qualification_sha256' => $qualification_sha256,
         'baseline_digest' => $baseline_digest,
         'standalone_browser_semantic_equality' => true,
-        'baseline_q1_fail_accepted' => 'FAIL' === $qualification['qualifications']['q1']['status'] && 0 === $baseline['exit_code'],
-        'baseline_q2_not_proven_accepted' => 'NOT_PROVEN' === $qualification['qualifications']['q2']['status'] && 0 === $baseline['exit_code'],
-        'captured_not_proven_accepted' => 0 === $results['not_proven_rebuild']['exit_code'] && 0 === $results['not_proven_validation']['exit_code'],
-        'not_proven_qualification_sha256' => $not_proven_qualification_sha256,
-        'not_proven_digest' => $not_proven_digest,
-        'not_proven_content_addressed_filename' => $not_proven_filename,
-        'not_proven_rebuild_digest_changed' => $not_proven_digest !== $baseline_digest,
-        'not_proven_rebuild_filename_changed' => $not_proven_filename !== $baseline_filename,
+        'output_write_failure_rejected' => 0 !== $results['write_failure']['exit_code'],
+        'observed_q1_status' => $qualification['qualifications']['q1']['status'],
+        'observed_q2_status' => $qualification['qualifications']['q2']['status'],
+        'observed_dispositions_accepted' => 0 === $baseline['exit_code'],
+        'synthetic_alternate_dispositions' => $alternate_dispositions,
+        'synthetic_alternate_accepted' => 0 === $results['alternate_rebuild']['exit_code'] && 0 === $results['alternate_validation']['exit_code'],
+        'alternate_qualification_sha256' => $alternate_qualification_sha256,
+        'alternate_digest' => $alternate_digest,
+        'alternate_content_addressed_filename' => $alternate_filename,
+        'alternate_rebuild_digest_changed' => $alternate_digest !== $baseline_digest,
+        'alternate_rebuild_filename_changed' => $alternate_filename !== $baseline_filename,
         'qualification_byte_mutation_rejected' => 0 !== $results['qualification_byte_mutation']['exit_code'],
         'browser_adjunct_divergence_rejected' => 0 !== $results['browser_adjunct_divergence']['exit_code'],
         'missing_qualification_rejected' => 0 !== $results['missing_qualification']['exit_code'],
@@ -242,7 +256,7 @@ try {
         'canonical_test_id_set_unchanged' => true,
     );
     echo json_encode( $summary, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n";
-    echo "PASS Inbox V2 qualification disposition/provenance falsification qualification_sha256={$qualification_sha256} baseline_digest={$baseline_digest} not_proven_sha256={$not_proven_qualification_sha256} not_proven_digest={$not_proven_digest}\n";
+    echo "PASS Inbox V2 qualification disposition/provenance falsification qualification_sha256={$qualification_sha256} baseline_digest={$baseline_digest} alternate_sha256={$alternate_qualification_sha256} alternate_digest={$alternate_digest}\n";
 } finally {
     remove_tree( $temp_root );
 }

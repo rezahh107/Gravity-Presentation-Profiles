@@ -1,0 +1,53 @@
+{
+  "schema_version": "1.0.0",
+  "packages": [
+    {
+      "id": "gravityforms",
+      "version": "3.1.1.1",
+      "filename": "gravityforms-3.1.1.1-owner-supplied-source-package.zip",
+      "classification": "OWNER_SUPPLIED_SOURCE_PACKAGE",
+      "size_bytes": 5300290,
+      "sha256": "542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b",
+      "source": {
+        "kind": "google_drive",
+        "file_id": "10pDROZVyqELKzSzIiJrOyEWKjxS8r22Q",
+        "provenance": "Previously Owner-approved WU21 Drive baseline; Drive metadata size and SHA-256 matched repository manifest 2026-12-03."
+      }
+    },
+    {
+      "id": "gravityflow",
+      "version": "3.1.2",
+      "filename": "gravity-flow-workflow-in-wordpress-gravitywp-single-file.zip",
+      "classification": "OWNER_SUPPLIED_THIRD_PARTY_DISTRIBUTION",
+      "size_bytes": 4208305,
+      "sha256": "98ce43da0f783c60403b250c367a75c0661c243a2bb2b725a2b5691177346967",
+      "source": {
+        "kind": "google_drive",
+        "file_id": "1wtlWBiJy4BjCKPoX18Ta5S06Tt3BZmEK",
+        "provenance": "Owner-supplied alternate, existing Drive file; metadata SHA-256 and size match attached archive, header reports 3.1.2. Distributor-labelled package; vendor authenticity not established."
+      }
+    },
+    {
+      "id": "elementor",
+      "version": "4.3.1",
+      "filename": "elementor-4.3.1-owner-supplied-source-package.zip",
+      "classification": "OWNER_SUPPLIED_SOURCE_PACKAGE",
+      "size_bytes": 23188841,
+      "sha256": "9e947ce507a6c76d22ec7c710da96b65ecc7da18703dc662a6940f5443491c8d",
+      "source": {
+        "kind": "repository"
+      }
+    },
+    {
+      "id": "elementor-pro",
+      "version": "4.3.0",
+      "filename": "elementor-pro-4.3.0-owner-supplied-modified-package.zip",
+      "classification": "OWNER_SUPPLIED_MODIFIED_PACKAGE",
+      "size_bytes": 3446055,
+      "sha256": "4745d1688b8533aed8d4bfadbfa03f5ab007bbdfc6cfe705a01a48fbdf82bbe0",
+      "source": {
+        "kind": "repository"
+      }
+    }
+  ]
+}

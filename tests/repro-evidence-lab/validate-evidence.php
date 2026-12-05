@@ -44,7 +44,9 @@ function validate_inbox_v2_qualification_provenance( $qualification, $browser, $
     req( 1 === count( $refs ), 'Canonical WU21 evidence must contain exactly one Inbox V2 qualification hash reference' );
     req( $prefix . $qualification_sha256 === $refs[0], 'Inbox V2 qualification SHA-256 binding mismatch' );
 }
-$config = rjson( $repo . '/tests/repro-evidence-lab/lab-config.json' );
+require_once __DIR__ . '/selected-package.php';
+if (gpp_package_intent() !== 'baseline') { throw new RuntimeException('Exploration is not canonical WU21 qualification.'); }
+$config = gpp_effective_lab_config($repo, rjson( $repo . '/tests/repro-evidence-lab/lab-config.json' ));
 $filename_path = $dir . '/evidence-path.txt';
 req( is_file( $filename_path ), 'Missing evidence-path.txt' );
 $filename = trim( file_get_contents( $filename_path ) );
@@ -68,6 +70,9 @@ req( is_string( $observed_php ) && 1 === preg_match( '/^8\\.2\\.[0-9]+$/D', $obs
 req( $observed_php === ( $e['environment']['php']['version'] ?? null ), 'PHP runtime evidence identity mismatch' );
 req( false !== strpos( $e['environment']['database']['reported_version'], $config['database']['version'] ), 'Database runtime version mismatch' );
 foreach ( array( 'gravity_forms', 'gravity_flow' ) as $p ) {
+    $id = $p === 'gravity_forms' ? 'gravityforms' : 'gravityflow';
+    gpp_assert_package_runtime_report($repo,$id,$runtime['plugins'][$p]);
+    gpp_assert_package_runtime_report($repo,$id,$e['packages'][$p]);
     req( $config['plugins'][$p]['version'] === $e['packages'][$p]['runtime_version'], $p . ' runtime version mismatch' );
     req( $config['plugins'][$p]['sha256'] === $e['packages'][$p]['zip_sha256'], $p . ' package hash mismatch' );
     req( $config['plugins'][$p]['size_bytes'] === $e['packages'][$p]['zip_size_bytes'], $p . ' package size mismatch' );

@@ -1,0 +1,76 @@
+diff --git a/src/SRWF/GravityFlow/Inbox2Shortcode.php b/src/SRWF/GravityFlow/Inbox2Shortcode.php
+--- a/src/SRWF/GravityFlow/Inbox2Shortcode.php
++++ b/src/SRWF/GravityFlow/Inbox2Shortcode.php
+@@ -394,12 +394,9 @@
+ }
+ 
+ private static function hostModel() {
+-    // Interim evidence boundary: only 3.1.0 has authentic semantic evidence.
+-    // Structural presence alone cannot qualify another version's authorization,
+-    // membership, masking or display contract. GPP-23 remains incomplete.
+-    if ( ! defined( 'GRAVITY_FLOW_VERSION' ) || '3.1.0' !== GRAVITY_FLOW_VERSION ) {
+-        return new \WP_Error( 'ciq2_unsupported_host_version' );
+-    }
++    // Admission starts with the actual native invocation contract. Subsequent
++    // membership, projection and route checks remain mandatory before rendering.
++    // Experimental candidate only; structural availability is not semantic proof.
+     try {
+         if ( ! self::methodSupportsCall( 'Gravity_Flow_Inbox', 'get_defaults', 0, true )
+             || ! self::methodSupportsCall( 'Gravity_Flow_API', 'get_inbox_entries', 2, true, 1 )
+diff --git a/tests/repro-evidence-lab/inbox2-installed-zip-setup.php b/tests/repro-evidence-lab/inbox2-installed-zip-setup.php
+--- a/tests/repro-evidence-lab/inbox2-installed-zip-setup.php
++++ b/tests/repro-evidence-lab/inbox2-installed-zip-setup.php
+@@ -18,8 +18,10 @@
+ $addon = \GravityPresentationProfiles\GravityForms\AddOn::get_instance();
+ $version_property = new ReflectionProperty( $addon, '_version' );
+ $assert( $expected_version === $header['version'] && $expected_version === $version_property->getValue( $addon ), 'VERSION_IDENTITY_MISMATCH' );
+-$assert( defined( 'GRAVITY_FLOW_VERSION' )
+-    && '3.1.0' === GRAVITY_FLOW_VERSION && shortcode_exists( 'gpp_inbox_2' ), 'BOOTSTRAP_OR_HOST_UNSUPPORTED' );
++$selected_flow = getenv( 'GPP_EXPERIMENT_EXPECTED_FLOW_VERSION' );
++$assert( is_string( $selected_flow ) && '' !== $selected_flow && defined( 'GRAVITY_FLOW_VERSION' )
++    && $selected_flow === GRAVITY_FLOW_VERSION && shortcode_exists( 'gpp_inbox_2' ),
++    'BOOTSTRAP_OR_SELECTED_HOST_IDENTITY_MISMATCH' );
+ $assert( ! file_exists( WPMU_PLUGIN_DIR . '/wu21-lab-plugin.php' ), 'TEST_MU_PLUGIN_STILL_PRESENT' );
+ $form_id = (int) $manifest['forms'][0]['form_id'];
+ // The shared WU21 fixture distributes 25 entries across two forms. Add only
+@@ -160,6 +162,40 @@
+     }
+ }
+ $assert( count( $expected_cells ) === count( $ids ), 'NATIVE_FINAL_CELL_ORACLE_SET_MISMATCH' );
++// Synthetic native masking control: exercise the authentic display hook and shared
++// product snapshot; never alter stored values or simulate a compatible host.
++$mask = 'WU21-MASKED-ID';
++$mask_field = (string) $alpha['national_id_field_id'];
++$mask_filter = static function ( $value, $fid, $field_id, $entry ) use ( $form_id, $mask_field, $mask ) {
++    return (int) $fid === $form_id && (string) $field_id === $mask_field ? $mask : $value;
++};
++add_filter( 'gravityflow_inbox_field_value', $mask_filter, PHP_INT_MAX, 4 );
++try {
++    $masked_native = $model->get_inbox_tasks( $task_args );
++    $snapshot = new ReflectionMethod( \GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode::class, 'snapshotRows' );
++    $masked_product = $snapshot->invoke( null, array( 'form_id' => $form_id, 'native_page_id' => $native_page ) );
++    $assert( is_array( $masked_native ) && is_array( $masked_product ) && count( $masked_native ) === 25 && count( $masked_product ) === 25, 'MASKED_MEMBERSHIP_MISMATCH' );
++    $witnesses = array();
++    foreach ( $masked_native as $row ) {
++        $id = (int) $row['id'];
++        $assert( in_array( $id, $ids, true ) && ! isset( $witnesses[ $id ] ) && $row[ $display_keys['national_id'] ] === $mask, 'NATIVE_MASK_MISMATCH' );
++        $witnesses[ $id ] = array( 'entry_id' => $id, 'native_display' => $mask );
++    }
++    foreach ( $masked_product as $row ) {
++        $id = (int) $row['id'];
++        $entry = GFAPI::get_entry( $id );
++        $assert( isset( $witnesses[ $id ] ) && ! isset( $witnesses[ $id ]['product_display'] ) && $row['cells']['national_id']['text'] === $mask, 'PRODUCT_MASK_MISMATCH' );
++        $assert( is_array( $entry ) && (string) $entry[ $mask_field ] !== $mask && (string) $entry[ $mask_field ] === $expected_cells[ $id ]['national_id'], 'MASK_CHANGED_STORED_VALUE' );
++        $witnesses[ $id ]['product_display'] = $row['cells']['national_id']['text'];
++        $witnesses[ $id ]['stored_synthetic_value_unchanged'] = true;
++    }
++    $assert( count( $witnesses ) === 25, 'MASK_WITNESS_SET_MISMATCH' );
++    $bytes = wp_json_encode( array( 'status' => 'PASS', 'scope' => 'SYNTHETIC_NATIVE_DISPLAY_HOOK_AND_SHARED_PRODUCT_SNAPSHOT_NOT_BROWSER_OR_ALL_VISIBILITY_POLICIES', 'witnesses' => array_values( $witnesses ) ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
++    $path = getenv( 'WU21_ARTIFACT_DIR' ) . '/gpp-inbox2-masking-control.json';
++    $assert( is_string( $bytes ) && file_put_contents( $path, $bytes ) === strlen( $bytes ) && file_get_contents( $path ) === $bytes, 'MASK_EVIDENCE_WRITE_FAILED' );
++} finally {
++    remove_filter( 'gravityflow_inbox_field_value', $mask_filter, PHP_INT_MAX );
++}
+ $page_id = wp_insert_post( array(
+     'post_title' => 'Installed GPP Inbox 2 ZIP smoke',
+     'post_status' => 'publish', 'post_type' => 'page',

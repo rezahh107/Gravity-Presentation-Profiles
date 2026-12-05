@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-gpp_reject_google_drive_ci_package_sources() {
+gpp_reject_unmediated_drive_package_sources() {
   local root="${1:-.}"
   local matches
   matches="$(
@@ -13,7 +13,7 @@ gpp_reject_google_drive_ci_package_sources() {
       || true
   )"
   if [[ -n "$matches" ]]; then
-    echo "Google Drive package acquisition remains in CI/runtime-owned sources:" >&2
+    echo "Unmediated Drive package acquisition bypasses selected-package verification:" >&2
     echo "$matches" >&2
     return 1
   fi
@@ -45,7 +45,11 @@ gpp_require_fixture_consumer() {
     grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$file" || { echo "$rel does not trigger on package-fixture changes." >&2; return 1; }
   fi
 
-  if [[ "$mode" == "manifest-gf-flow" ]]; then
+  if [[ "$mode" == "selected-gf-flow" ]]; then
+    grep -Fq 'selected-package.php acquire "$GITHUB_WORKSPACE" gravityforms' "$file" || { echo "$rel bypasses selected GF acquisition." >&2; return 1; }
+    grep -Fq 'selected-package.php acquire "$GITHUB_WORKSPACE" gravityflow' "$file" || { echo "$rel bypasses selected Flow acquisition." >&2; return 1; }
+    return 0
+  elif [[ "$mode" == "manifest-gf-flow" ]]; then
     grep -Fq 'manifest_value gravityforms filename' "$file" || { echo "$rel does not resolve Gravity Forms from the repository manifest." >&2; return 1; }
     grep -Fq 'manifest_value gravityflow filename' "$file" || { echo "$rel does not resolve Gravity Flow from the repository manifest." >&2; return 1; }
   else
@@ -60,14 +64,14 @@ gpp_require_fixture_consumer() {
 
 gpp_validate_ci_package_sources() {
   local root="${1:-.}"
-  gpp_reject_google_drive_ci_package_sources "$root"
+  gpp_reject_unmediated_drive_package_sources "$root"
 
   gpp_require_fixture_consumer "$root" '.github/workflows/print-utility-ux.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/wu10-entry-constrained-geometry.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/wu18-entry-detail-runtime.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/wu19-a4-print-runtime.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/srwf-registration-runtime.yml' 'gf-only'
-  gpp_require_fixture_consumer "$root" '.github/workflows/wu21-repro-evidence-lab.yml' 'gf-flow'
+  gpp_require_fixture_consumer "$root" '.github/workflows/wu21-repro-evidence-lab.yml' 'selected-gf-flow'
   gpp_require_fixture_consumer "$root" 'scripts/release/smoke-zip.sh' 'manifest-gf-flow'
 
   grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$root/.github/workflows/release.yml" || {
@@ -77,17 +81,11 @@ gpp_validate_ci_package_sources() {
 
   local config="$root/tests/repro-evidence-lab/lab-config.json"
   [[ -f "$config" ]] || { echo "Missing WU21 lab config." >&2; return 1; }
-  if grep -Eq 'drive_file_id|GOOGLE_DRIVE_PUBLIC_LINK|drive\.google\.com|drive\.usercontent\.google\.com' "$config"; then
-    echo "WU21 lab config still declares Google Drive package authority." >&2
-    return 1
-  fi
-  [[ "$(grep -Fc '"acquisition": "REPOSITORY_TRACKED_FIXTURE"' "$config")" -eq 2 ]] || {
-    echo "WU21 lab config does not truthfully record repository-tracked Gravity package acquisition." >&2
-    return 1
-  }
-
+  php "$root/tests/repro-evidence-lab/selected-package.php" version "$root" gravityforms unused >/dev/null
+  php "$root/tests/repro-evidence-lab/selected-package.php" version "$root" gravityflow unused >/dev/null
+  php "$root/tests/visual-regression/selected-package-acquisition-falsification.php"
   php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$root/tests/fixtures/wu21-packages"
-  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=7 google_drive=0 network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json"
+  echo "CI_PACKAGE_SOURCE_STAGE1_PASS selected_consumers=1 legacy_consumers=6 unmediated_drive=0 network_fallback=0 migration=INCOMPLETE"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

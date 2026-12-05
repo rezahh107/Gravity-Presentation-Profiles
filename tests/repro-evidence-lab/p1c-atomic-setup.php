@@ -132,6 +132,14 @@ foreach ($users as $actor=>$uid) {
 }
 $assert(count($oracle['a']['a'])===25 && count($oracle['b']['b'])===3
     && !$oracle['a']['b'] && !$oracle['b']['a'], 'INDEPENDENT_NATIVE_AB_ISOLATION');
+// Bind each actor/form membership to exact independent synthetic assignment facts.
+foreach ($users as $actor=>$uid) {
+    foreach ($forms as $key=>$fid) {
+        $expected=$actor===$key ? $entry_ids[$key] : array();
+        sort($expected,SORT_NUMERIC);
+        $assert($oracle[$actor][$key]===$expected,'INDEPENDENT_NATIVE_AB_EXACT_IDENTITY');
+    }
+}
 $assert($fifo_a !== $oracle['a']['a'], 'FIFO_ORACLE_MUST_DIFFER_FROM_SORTED_ENTRY_IDS');
 // Extend the existing WU21 Native Task Model comparison to this Atomic fixture.
 wp_set_current_user($users['a']);

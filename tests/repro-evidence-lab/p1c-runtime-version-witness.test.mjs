@@ -1,0 +1,12 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {verifyObservedVersions as verify} from './p1c-runtime-version-witness.mjs';
+const base={wordpress:'6.8.3',gravityforms:'3.1.1.1',gravityflow:'3.1.0',elementor:'4.4.0'};
+const alt={...base,gravityflow:'3.1.2'};
+test('baseline observed identity',()=>assert.deepEqual(verify(base,base),base));
+test('alternate observed identity is not rewritten as baseline',()=>assert.deepEqual(verify(alt,alt),alt));
+test('alternate observed with stale expected version rejected',()=>assert.throws(()=>verify(alt,base),/gravityflow/));
+test('baseline observed with alternate expected version rejected',()=>assert.throws(()=>verify(base,alt),/gravityflow/));
+test('missing expected identity fails closed',()=>assert.throws(()=>verify(alt,{...alt,gravityflow:undefined}),/Missing expected/));
+test('empty expected identity fails closed',()=>assert.throws(()=>verify(alt,{...alt,gravityflow:''}),/Empty expected/));
+test('wrong dependency version rejected',()=>assert.throws(()=>verify({...alt,elementor:'4.3.1'},alt),/elementor/));
