@@ -215,6 +215,11 @@ try {
     set_browser_adjunct( $dir, $q );
     $alternate_qualification_sha256 = hash_file( 'sha256', $dir . '/inbox-visual-design-v2-qualification-evidence.json' );
     assert_test( false !== $alternate_qualification_sha256 && $alternate_qualification_sha256 !== $qualification_sha256, 'Alternate disposition did not change qualification SHA-256.' );
+    // This is a deliberately modified disposable fixture, not a runtime capture.
+    // Keep the synthetic standalone Q records coherent with the changed aggregate.
+    foreach ( array( 'q1', 'q2' ) as $id ) {
+        write_fixture_json( $dir . '/inbox-visual-design-v2-' . $id . '.json', $q['qualifications'][$id] );
+    }
     $results['alternate_rebuild'] = run_php_check( $builder, $dir, $repository_head, true );
     $alternate_master = master_evidence( $dir );
     $alternate_digest = $alternate_master['content_digest']['value'] ?? null;
@@ -228,6 +233,48 @@ try {
     );
     assert_test_ids( $alternate_master );
     $results['alternate_validation'] = run_php_check( $validator, $dir, $repository_head, true );
+
+    // D07/D08: negative controls use only isolated copies of the synthetic-data run.
+    $dir = make_fixture( $source_dir, $temp_root, 'missing-raw-php' );
+    assert_test( unlink( $dir . '/php-results.json' ), 'Cannot establish missing raw control.' );
+    $results['missing_raw_php'] = run_php_check( $validator, $dir, $repository_head, false, 'Missing required evidence input' );
+
+    $dir = make_fixture( $source_dir, $temp_root, 'contradictory-raw-php' );
+    $p = read_fixture_json( $dir . '/php-results.json' );
+    $p['results'][0]['status'] = 'FAIL';
+    write_fixture_json( $dir . '/php-results.json', $p );
+    $results['contradictory_raw_php'] = run_php_check( $validator, $dir, $repository_head, false, 'Raw PHP/browser records diverge' );
+
+    $dir = make_fixture( $source_dir, $temp_root, 'foreign-raw-run' );
+    $p = read_fixture_json( $dir . '/php-results.json' );
+    $p['provenance']['run']['run_id'] .= '1';
+    write_fixture_json( $dir . '/php-results.json', $p );
+    $results['foreign_raw_run_builder'] = run_php_check( $builder, $dir, $repository_head, false, 'record mismatch: php-results.json' );
+    $results['foreign_raw_run_validator'] = run_php_check( $validator, $dir, $repository_head, false, 'record mismatch: php-results.json' );
+
+    $dir = make_fixture( $source_dir, $temp_root, 'foreign-q4-attempt' );
+    $q4 = read_fixture_json( $dir . '/inbox-visual-design-v2-q4.json' );
+    $q4['provenance']['run']['run_attempt'] .= '1';
+    write_fixture_json( $dir . '/inbox-visual-design-v2-q4.json', $q4 );
+    $results['foreign_q4_attempt'] = run_php_check( $validator, $dir, $repository_head, false, 'record mismatch: inbox-visual-design-v2-q4.json' );
+
+    $dir = make_fixture( $source_dir, $temp_root, 'same-version-foreign-package-provenance' );
+    $b = read_fixture_json( $dir . '/browser-results.json' );
+    $actual_zip = $b['provenance']['run']['packages']['gravity_flow']['zip_sha256'];
+    $b['provenance']['run']['packages']['gravity_flow']['zip_sha256'] = str_repeat( '0', 64 ) === $actual_zip ? str_repeat( '1', 64 ) : str_repeat( '0', 64 );
+    write_fixture_json( $dir . '/browser-results.json', $b );
+    $results['same_version_foreign_package'] = run_php_check( $validator, $dir, $repository_head, false, 'record mismatch: browser-results.json' );
+
+    $dir = make_fixture( $source_dir, $temp_root, 'raw-byte-drift' );
+    assert_test( 1 === file_put_contents( $dir . '/php-results.json', ' ', FILE_APPEND ), 'Cannot establish byte drift control.' );
+    $results['raw_byte_drift'] = run_php_check( $validator, $dir, $repository_head, false, 'master raw hash mismatch: php-results.json-sha256:' );
+
+    $dir = make_fixture( $source_dir, $temp_root, 'foreign-master-attempt' );
+    $m = master_evidence( $dir );
+    $m['workflow']['run_attempt'] .= '1';
+    $pointer = trim( file_get_contents( $dir . '/evidence-path.txt' ) );
+    write_fixture_json( $dir . '/' . $pointer, $m );
+    $results['foreign_master_attempt'] = run_php_check( $validator, $dir, $repository_head, false, 'master workflow mismatch: run_attempt' );
 
     $summary = array(
         'status' => 'PASS',
@@ -253,6 +300,14 @@ try {
         'invalid_disposition_rejected_by_builder' => 0 !== $results['invalid_disposition_builder']['exit_code'],
         'invalid_disposition_rejected_by_validator' => 0 !== $results['invalid_disposition_validator']['exit_code'],
         'incomplete_capture_rejected_by_builder' => 0 !== $results['incomplete_capture']['exit_code'],
+        'missing_raw_php_rejected' => 0 !== $results['missing_raw_php']['exit_code'],
+        'contradictory_raw_php_rejected' => 0 !== $results['contradictory_raw_php']['exit_code'],
+        'foreign_raw_run_rejected_by_builder' => 0 !== $results['foreign_raw_run_builder']['exit_code'],
+        'foreign_raw_run_rejected_by_validator' => 0 !== $results['foreign_raw_run_validator']['exit_code'],
+        'foreign_q4_attempt_rejected' => 0 !== $results['foreign_q4_attempt']['exit_code'],
+        'same_version_foreign_package_rejected' => 0 !== $results['same_version_foreign_package']['exit_code'],
+        'raw_byte_drift_rejected' => 0 !== $results['raw_byte_drift']['exit_code'],
+        'foreign_master_attempt_rejected' => 0 !== $results['foreign_master_attempt']['exit_code'],
         'canonical_test_id_set_unchanged' => true,
     );
     echo json_encode( $summary, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n";

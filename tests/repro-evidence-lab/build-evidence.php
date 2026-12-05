@@ -3,6 +3,7 @@ $repo = dirname( __DIR__, 2 );
 $artifact_dir = getenv( 'WU21_ARTIFACT_DIR' );
 if ( ! $artifact_dir ) { fwrite( STDERR, "WU21_ARTIFACT_DIR required\n" ); exit( 1 ); }
 require_once __DIR__ . '/visual-diagnostics-manifest.php';
+require_once __DIR__ . '/run-evidence-identity.php';
 function read_json( $path ) {
     if ( ! is_file( $path ) ) { throw new RuntimeException( 'Missing required evidence input: ' . $path ); }
     $data = json_decode( file_get_contents( $path ), true );
@@ -101,6 +102,7 @@ $qualification_path = $artifact_dir . '/inbox-visual-design-v2-qualification-evi
 $qualification = read_json( $qualification_path );
 $repository_head = getenv( 'GPP_WU21_REPOSITORY_SHA' );
 require_inbox_v2_qualification_provenance( $qualification, $browser, $runtime, $repository_head );
+$raw_refs = wu21_bound_raw_refs( $artifact_dir, $runtime, $php, $browser, $qualification );
 $qualification_sha256 = hash_file( 'sha256', $qualification_path );
 if ( false === $qualification_sha256 ) {
     throw new RuntimeException( 'Unable to hash Inbox V2 qualification evidence.' );
@@ -202,6 +204,7 @@ $evidence = array(
         'gravity-forms-package-sha256:' . $config['plugins']['gravity_forms']['sha256']
     ),
 );
+$evidence['evidence_refs'] = array_merge( $evidence['evidence_refs'], $raw_refs );
 $without_digest = $evidence;
 $canonical = canonical_json( $without_digest );
 if ( false === $canonical ) { throw new RuntimeException( 'Cannot encode canonical WU21 evidence.' ); }

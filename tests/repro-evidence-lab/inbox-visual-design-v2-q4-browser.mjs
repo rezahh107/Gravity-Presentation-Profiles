@@ -8,7 +8,9 @@ import { q4QualificationRequiresNonzeroExit } from './inbox-visual-design-v2-q4-
 import './inbox-native-pager-state-falsification.mjs';
 import './inbox-visual-design-v2-q4-status-gate-falsification.mjs';
 
+import { captureRunIdentity, producerIdentity } from './run-evidence-identity.mjs';
 assertEnv();
+const runIdentity = captureRunIdentity();
 const fixture = JSON.parse(fs.readFileSync(path.join(artifactDir, 'fixture-manifest.json'), 'utf8'));
 const syntheticEntryIds = new Set((fixture.entry_ids || []).map(Number));
 const browser = await chromium.launch({ headless: true });
@@ -228,7 +230,7 @@ try {
     failed = true;
     out = { ...out, execution_status: 'ERROR', restore_error: String(error?.stack || error).slice(0, 12000) };
   }
-  fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q4.json'), JSON.stringify(out, null, 2) + '\n');
+  fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q4.json'), JSON.stringify({ ...out, provenance: producerIdentity(runIdentity, 'inbox-visual-design-v2-q4.json') }, null, 2) + '\n');
   fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q4-polling.json'), JSON.stringify(polls, null, 2) + '\n');
   await browser.close();
 }

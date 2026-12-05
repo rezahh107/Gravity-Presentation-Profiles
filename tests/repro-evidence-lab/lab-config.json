@@ -31,7 +31,7 @@
     "sha256": "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c"
   },
   "package_profile": "drive-baseline.json",
-  "pull_request_package_intent": "exploration",
+  "pull_request_package_intent": "baseline",
   "exploration_profile": "drive-flow-3.1.2.json",
   "plugins": {
     "gravity_forms": {

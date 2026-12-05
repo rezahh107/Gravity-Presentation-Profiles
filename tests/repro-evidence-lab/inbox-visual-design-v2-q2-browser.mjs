@@ -4,7 +4,9 @@ import path from 'node:path';
 import { artifactDir, inboxUrl, assertEnv, login, waitForGrid, focusVisible, openByEnter, scrollState } from './inbox-visual-design-v2-browser-lib.mjs';
 import { evaluateQ2Qualification } from './inbox-visual-design-v2-contract-evaluation.mjs';
 
+import { captureRunIdentity, producerIdentity } from './run-evidence-identity.mjs';
 assertEnv();
+const runIdentity = captureRunIdentity();
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
@@ -134,7 +136,7 @@ try {
   out = { ...out, execution_status: 'ERROR', error: String(error?.stack || error).slice(0, 12000) };
   await page.screenshot({ path: path.join(artifactDir, 'inbox-visual-design-v2-q2-error.png'), fullPage: true }).catch(() => {});
 } finally {
-  fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q2.json'), JSON.stringify(out, null, 2) + '\n');
+  fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q2.json'), JSON.stringify({ ...out, provenance: producerIdentity(runIdentity, 'inbox-visual-design-v2-q2.json') }, null, 2) + '\n');
   await browser.close();
 }
 if (failed) process.exit(1);

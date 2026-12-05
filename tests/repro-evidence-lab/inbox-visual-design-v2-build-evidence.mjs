@@ -2,13 +2,18 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { captureRunIdentity, producerIdentity, assertProducerIdentity } from './run-evidence-identity.mjs';
 const dir = process.env.WU21_ARTIFACT_DIR;
+const runIdentity = captureRunIdentity();
 if (!dir) throw new Error('WU21_ARTIFACT_DIR required.');
 const read = name => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
 const setup = read('inbox-visual-design-v2-qualification-setup.json');
 const q1 = read('inbox-visual-design-v2-q1.json');
 const q2 = read('inbox-visual-design-v2-q2.json');
 const q4 = read('inbox-visual-design-v2-q4.json');
+for (const [id, record] of Object.entries({q1,q2,q4})) {
+  assertProducerIdentity(record, runIdentity, 'inbox-visual-design-v2-' + id + '.json');
+}
 if ([q1,q2,q4].some(q => q.execution_status !== 'CAPTURED')) throw new Error('Qualification browser capture incomplete.');
 await import('./inbox-visual-design-v2-contract-falsification.mjs');
 
@@ -50,6 +55,7 @@ const evidence = {
     provenance_rule: 'exact_head is git rev-parse HEAD from the checkout already asserted by the workflow; github_event_sha is retained separately because pull_request events may expose a temporary merge ref SHA.',
   },
   runtime: setup.runtime,
+  provenance: producerIdentity(runIdentity, 'inbox-visual-design-v2-qualification-evidence.json'),
   synthetic_data: setup.data_class,
   qualifications: { q1, q2, q4 },
   inbox_host_aligned_five_column: hostAlignedFiveColumn,

@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { artifactDir, inboxUrl, assertEnv, control, login, waitForGrid, rowIds, waitForRow, nativeSearch, openByEnter, focusVisible } from './inbox-visual-design-v2-browser-lib.mjs';
 
+import { captureRunIdentity, producerIdentity } from './run-evidence-identity.mjs';
 assertEnv();
+const runIdentity = captureRunIdentity();
 const setup = JSON.parse(fs.readFileSync(path.join(artifactDir, 'inbox-visual-design-v2-qualification-setup.json'), 'utf8'));
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -167,7 +169,7 @@ try {
   out = { ...out, execution_status: 'ERROR', errors };
   await page.screenshot({ path: path.join(artifactDir, 'inbox-visual-design-v2-q1-error.png'), fullPage: true }).catch(() => {});
 } finally {
-  fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q1.json'), JSON.stringify(out, null, 2) + '\n');
+  fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q1.json'), JSON.stringify({ ...out, provenance: producerIdentity(runIdentity, 'inbox-visual-design-v2-q1.json') }, null, 2) + '\n');
   fs.writeFileSync(path.join(artifactDir, 'inbox-visual-design-v2-q1-polling.json'), JSON.stringify(polls, null, 2) + '\n');
   await browser.close();
 }

@@ -11,6 +11,8 @@ use GravityPresentationProfiles\SRWF\GravityFlow\InboxPresentationAdapter;
 use GravityPresentationProfiles\SRWF\GravityFlow\InboxRuntimeEvidence;
 
 $artifact_dir = getenv( 'WU21_ARTIFACT_DIR' );
+require_once __DIR__ . '/run-evidence-identity.php';
+$wu21_run_identity = wu21_capture_run_identity( $artifact_dir );
 $flow_source = getenv( 'WU21_GRAVITYFLOW_SOURCE' );
 $manifest = get_option( 'gpp_wu21_fixture_manifest' );
 $GLOBALS['wu21_results'] = array();
@@ -263,6 +265,8 @@ wu21_test( 'WU21-PHP-017', 'fixture manifest and entries are synthetic non-PII',
     return array( 'data_class' => $manifest['data_class'], 'entry_count' => count( $manifest['entry_records'] ) );
 } );
 
-file_put_contents( trailingslashit( $artifact_dir ) . 'php-results.json', wp_json_encode( array( 'suite' => 'WU21 authentic Native-First Inbox host/runtime path', 'results' => $GLOBALS['wu21_results'] ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n" );
+$bytes = json_encode( array( 'suite' => 'WU21 authentic Native-First Inbox host/runtime path', 'results' => $GLOBALS['wu21_results'], 'provenance' => wu21_producer_identity( $wu21_run_identity, 'php-results.json' ) ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) . "\n";
+$result_path = trailingslashit( $artifact_dir ) . 'php-results.json';
+wu21_identity_require( file_put_contents( $result_path, $bytes ) === strlen( $bytes ) && file_get_contents( $result_path ) === $bytes, 'PHP results write/readback failed' );
 foreach ( $GLOBALS['wu21_results'] as $result ) echo $result['status'] . ' ' . $result['id'] . ' ' . $result['name'] . PHP_EOL;
 foreach ( $GLOBALS['wu21_results'] as $result ) if ( 'PASS' !== $result['status'] ) exit( 1 );

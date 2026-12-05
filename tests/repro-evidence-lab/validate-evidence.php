@@ -2,10 +2,31 @@
 $repo = dirname( __DIR__, 2 );
 $dir = getenv( 'WU21_ARTIFACT_DIR' );
 require_once __DIR__ . '/visual-diagnostics-manifest.php';
+require_once __DIR__ . '/run-evidence-identity.php';
 function rjson( $p ) { if ( ! is_file( $p ) ) throw new RuntimeException( 'Missing required evidence input: ' . $p ); $d = json_decode( file_get_contents( $p ), true ); if ( ! is_array( $d ) ) throw new RuntimeException( 'Invalid JSON ' . $p ); return $d; }
 function canon( $v ) { if ( ! is_array( $v ) ) return $v; $list=array_keys($v)===range(0,count($v)-1); if($list)return array_map('canon',$v); ksort($v,SORT_STRING); foreach($v as $k=>$x)$v[$k]=canon($x); return $v; }
 function cj( $v ) { return json_encode( canon( $v ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ); }
 function req( $c, $m ) { if ( ! $c ) throw new RuntimeException( $m ); }
+function validate_raw_test_records( $php, $browser, $master ) {
+    // Reconcile exactly the two raw suites consumed by build-evidence.php.
+    // Master digest validation alone cannot detect contradictory raw records.
+    foreach ( array( 'PHP' => array( $php, 17 ), 'BROWSER' => array( $browser, 7 ) ) as $suite => $input ) {
+        $records = $input[0]['results'] ?? null;
+        req( is_array( $records ) && array_is_list( $records ), 'Invalid raw ' . $suite . ' results list' );
+        $ids = array();
+        foreach ( $records as $record ) {
+            req( is_array( $record ) && is_string( $record['id'] ?? null ), 'Invalid raw ' . $suite . ' test identity' );
+            $ids[] = $record['id'];
+        }
+        $expected = array_map( function ( $i ) use ( $suite ) { return sprintf( 'WU21-%s-%03d', $suite, $i ); }, range( 1, $input[1] ) );
+        sort( $ids, SORT_STRING );
+        req( $ids === $expected, 'Raw ' . $suite . ' test ID set mismatch' );
+    }
+    req( is_array( $master['tests'] ?? null ) && array_is_list( $master['tests'] ), 'Invalid master tests list' );
+    $raw = cj( array_merge( $php['results'], $browser['results'] ) );
+    $canonical = cj( $master['tests'] );
+    req( is_string( $raw ) && is_string( $canonical ) && $raw === $canonical, 'Raw PHP/browser records diverge from canonical WU21 tests' );
+}
 function validate_inbox_v2_qualification_capture( $qualification ) {
     req( 'gpp.inbox_visual_design_v2.qualification_batch_1_evidence' === ( $qualification['artifact_type'] ?? null ), 'Inbox V2 qualification artifact_type mismatch' );
     req( '1.0.0' === ( $qualification['schema_version'] ?? null ), 'Inbox V2 qualification schema mismatch' );
@@ -53,11 +74,15 @@ $filename = trim( file_get_contents( $filename_path ) );
 $e = rjson( $dir . '/' . $filename );
 $runtime = rjson( $dir . '/runtime.json' );
 $browser = rjson( $dir . '/browser-results.json' );
+$php = rjson( $dir . '/php-results.json' );
+validate_raw_test_records( $php, $browser, $e );
 $qualification_path = $dir . '/inbox-visual-design-v2-qualification-evidence.json';
 $qualification = rjson( $qualification_path );
 $qualification_sha256 = hash_file( 'sha256', $qualification_path );
 req( false !== $qualification_sha256, 'Unable to hash Inbox V2 qualification evidence' );
 validate_inbox_v2_qualification_provenance( $qualification, $browser, $runtime, $e, getenv( 'GPP_WU21_REPOSITORY_SHA' ), $qualification_sha256 );
+$raw_refs = wu21_bound_raw_refs( $dir, $runtime, $php, $browser, $qualification );
+wu21_assert_master_run_identity( $e, $runtime, $raw_refs );
 req( 'gpp.reproducible_simulation_evidence' === $e['artifact_type'], 'artifact_type mismatch' );
 req( '1.1.0' === ( $e['schema_version'] ?? null ), 'Evidence schema mismatch' );
 req( 'REPRODUCIBLE_SIMULATION' === $e['environment_class'], 'environment_class mismatch' );

@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { captureRunIdentity, assertProducerIdentity } from './run-evidence-identity.mjs';
 
 const baseUrl = process.env.WU21_BASE_URL || 'http://127.0.0.1:8080';
 const artifactDir = process.env.WU21_ARTIFACT_DIR;
@@ -94,6 +95,8 @@ async function captureManualRefreshPresentation(page, control, width) {
 }
 
 const browserResults = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+const runIdentity = captureRunIdentity();
+assertProducerIdentity(browserResults, runIdentity, 'browser-results.json');
 if (!Array.isArray(browserResults.results)) throw new Error('WU21 browser results are missing before manual refresh test.');
 if (browserResults.results.some(item => item.id === 'WU21-BROWSER-007')) throw new Error('WU21-BROWSER-007 already exists.');
 
@@ -313,6 +316,7 @@ try {
   await browser.close();
 }
 
+assertProducerIdentity(browserResults, captureRunIdentity(), 'browser-results.json');
 browserResults.results.push(result);
 browserResults.manual_inbox_refresh_network = network.slice(-200);
 fs.writeFileSync(resultFile, JSON.stringify(browserResults, null, 2) + '\n');

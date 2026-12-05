@@ -5,7 +5,9 @@ import path from 'node:path';
 import { runWu17BrowserTests } from './wu17-browser-tests.mjs';
 
 const baseUrl = process.env.WU21_BASE_URL || 'http://127.0.0.1:8080';
+import { captureRunIdentity, producerIdentity } from './run-evidence-identity.mjs';
 const artifactDir = process.env.WU21_ARTIFACT_DIR;
+const runIdentity = captureRunIdentity();
 const wpPath = process.env.WU21_WP_PATH;
 const wpCli = process.env.WU21_WP_CLI;
 const repoRoot = process.env.GITHUB_WORKSPACE;
@@ -296,7 +298,7 @@ try {
     fs.writeFileSync(path.join(artifactDir, 'browser-diagnostics.json'), JSON.stringify({ diagnostic: await pageSnapshot(page) }, null, 2) + '\n');
   }
   fs.writeFileSync(path.join(artifactDir, 'polling-network-diagnostics.json'), JSON.stringify(pollingDiagnostics, null, 2) + '\n');
-  fs.writeFileSync(path.join(artifactDir, 'browser-results.json'), JSON.stringify({ suite: 'WU21 Native-First Inbox browser/runtime', results }, null, 2) + '\n');
+  fs.writeFileSync(path.join(artifactDir, 'browser-results.json'), JSON.stringify({ suite: 'WU21 Native-First Inbox browser/runtime', results, provenance: producerIdentity(runIdentity, 'browser-results.json') }, null, 2) + '\n');
   await browser.close();
 }
 
