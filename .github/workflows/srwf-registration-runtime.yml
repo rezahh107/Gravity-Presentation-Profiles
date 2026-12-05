@@ -6,6 +6,11 @@ on:
     paths:
       - '.github/workflows/srwf-registration-runtime.yml'
       - 'tests/fixtures/wu21-packages/**'
+      - 'tests/repro-evidence-lab/lab-config.json'
+      - 'tests/repro-evidence-lab/selected-package.php'
+      - 'tests/repro-evidence-lab/verify-selected-install.py'
+      - 'tests/repro-evidence-lab/selected-consumer-packages.sh'
+      - 'tests/repro-evidence-lab/capture-selected-consumer-runtime.php'
       - 'tests/run.php'
       - 'gravity-presentation-profiles.php'
       - 'src/**'
@@ -39,10 +44,8 @@ jobs:
       SRWF_WP_PATH: /tmp/srwf-wordpress
       SRWF_ARTIFACT_DIR: /tmp/srwf-artifacts
       SRWF_PACKAGE_DIR: /tmp/srwf-packages
-      SRWF_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
-      SRWF_GF_ZIP: /tmp/srwf-packages/gravityforms-3.1.1.1-owner-supplied-source-package.zip
-      SRWF_GF_SHA256: 542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b
-      SRWF_GF_SIZE: '5300290'
+      # Existing qualification is deliberately baseline; source bytes come from the selected profile.
+      WU21_PACKAGE_INTENT: baseline
       SRWF_PGR_SHA: a92a09cd5ef21456c56d95726e325b545d893592
       SRWF_WP_CLI: /tmp/wp-cli.phar
       SRWF_BASE_URL: http://127.0.0.1:8080
@@ -128,17 +131,11 @@ jobs:
 
           test "$(php "$SRWF_WP_CLI" core version --path="$SRWF_WP_PATH")" = "6.8.3"
 
-      - name: Verify repository-owned Gravity package and authentic runtime products
+      - name: Verify selected Gravity Forms package and authentic runtime products
         shell: bash
         run: |
           set -euo pipefail
-          fixture_root="$GITHUB_WORKSPACE/$SRWF_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
-          cp "$fixture_root/gravityforms-3.1.1.1-owner-supplied-source-package.zip" "$SRWF_GF_ZIP"
-          test "$(stat -c '%s' "$SRWF_GF_ZIP")" = "$SRWF_GF_SIZE"
-          echo "$SRWF_GF_SHA256  $SRWF_GF_ZIP" | sha256sum -c -
-          unzip -q "$SRWF_GF_ZIP" -d "$SRWF_WP_PATH/wp-content/plugins"
-          grep -q '^Version: 3\.1\.1\.1$' "$SRWF_WP_PATH/wp-content/plugins/gravityforms/gravityforms.php"
+          bash tests/repro-evidence-lab/selected-consumer-packages.sh install "$GITHUB_WORKSPACE" "$SRWF_WP_PATH" "$SRWF_WP_CLI" "$SRWF_PACKAGE_DIR" "$SRWF_ARTIFACT_DIR" gravityforms
 
           git clone --filter=blob:none --no-tags https://github.com/rezahh107/PersianGravity.git "$SRWF_WP_PATH/wp-content/plugins/persian-gravityforms"
           git -C "$SRWF_WP_PATH/wp-content/plugins/persian-gravityforms" checkout --detach "$SRWF_PGR_SHA"
@@ -184,7 +181,7 @@ jobs:
           PHP
           php "$SRWF_WP_CLI" theme activate gpp-srwf-runtime --path="$SRWF_WP_PATH"
           php "$SRWF_WP_CLI" plugin activate gravityforms persian-gravityforms gravity-presentation-profiles --path="$SRWF_WP_PATH"
-          test "$(php "$SRWF_WP_CLI" plugin get gravityforms --field=version --path="$SRWF_WP_PATH")" = "3.1.1.1"
+          bash tests/repro-evidence-lab/selected-consumer-packages.sh capture "$GITHUB_WORKSPACE" "$SRWF_WP_PATH" "$SRWF_WP_CLI" "$SRWF_PACKAGE_DIR" "$SRWF_ARTIFACT_DIR" gravityforms
           test "$(php "$SRWF_WP_CLI" plugin get persian-gravityforms --field=version --path="$SRWF_WP_PATH")" = "4.2.0"
 
           SRWF_URL_EVIDENCE_PATH="$SRWF_ARTIFACT_DIR/url-authority.json" \

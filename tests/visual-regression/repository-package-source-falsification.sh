@@ -28,4 +28,20 @@ if gpp_reject_package_network_fallback_file "$tmp/scripts/network-fallback.sh" >
   exit 1
 fi
 
-echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS unmediated_drive_injection_rejected=true network_fallback_rejected=true migrated_consumers_verified=true"
+# Verify the selected GF-only caller cannot silently consume Flow, omit its
+# runtime witness, omit explicit intent, or stop triggering on helper changes.
+rel='.github/workflows/srwf-registration-runtime.yml'
+for mutation in missing-capture wrong-subset missing-intent missing-helper-trigger; do
+  cp "$root/$rel" "$tmp/$rel"
+  case "$mutation" in
+    missing-capture) sed -i '/selected-consumer-packages.sh capture /d' "$tmp/$rel";;
+    wrong-subset) sed -i '/selected-consumer-packages.sh install /s/gravityforms$/gravityforms gravityflow/' "$tmp/$rel";;
+    missing-intent) sed -i '/WU21_PACKAGE_INTENT: baseline/d' "$tmp/$rel";;
+    missing-helper-trigger) sed -i "\|^      - 'tests/repro-evidence-lab/selected-consumer-packages.sh'|d" "$tmp/$rel";;
+  esac
+  if gpp_require_selected_consumer "$tmp" "$rel" gf-only >/dev/null 2>&1; then
+    echo "Selected consumer mutation unexpectedly passed: $mutation" >&2
+    exit 1
+  fi
+done
+echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS unmediated_drive_injection_rejected=true network_fallback_rejected=true selected_caller_negative_controls=4 migrated_consumers_verified=true"

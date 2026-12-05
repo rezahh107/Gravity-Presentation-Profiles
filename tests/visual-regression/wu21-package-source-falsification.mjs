@@ -17,6 +17,8 @@ const expected={
 assert.equal(manifest.schema_version,'1.0.0');
 assert.deepEqual(manifest.packages.map(p=>p.id),Object.keys(expected));
 
+const presentHistoricalIds=[];
+const absentHistoricalIds=[];
 for(const pkg of manifest.packages){
   assert.deepEqual(
     {version:pkg.version,filename:pkg.filename,classification:pkg.classification,size_bytes:pkg.size_bytes,sha256:pkg.sha256},
@@ -24,12 +26,23 @@ for(const pkg of manifest.packages){
     `manifest identity drift for ${pkg.id}`
   );
   const file=path.join(root,pkg.filename);
-  assert.equal(fs.statSync(file).size,pkg.size_bytes,`size mismatch for ${pkg.id}`);
+  // This is historical metadata/integrity inspection, not acquisition for a
+  // selected job. Absent unused archives are not a current runtime failure.
+  let stat;
+  try { stat=fs.lstatSync(file); }
+  catch(error) {
+    if(error.code!=='ENOENT')throw error;
+    absentHistoricalIds.push(pkg.id);
+    continue;
+  }
+  assert.ok(stat.isFile()&&!stat.isSymbolicLink(),`invalid historical archive ${pkg.id}`);
+  presentHistoricalIds.push(pkg.id);
+  assert.equal(stat.size,pkg.size_bytes,`size mismatch for ${pkg.id}`);
   assert.equal(crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),pkg.sha256,`SHA-256 mismatch for ${pkg.id}`);
 }
 
-const verify=dir=>spawnSync('php',['tests/repro-evidence-lab/verify-wu21-package-fixtures.php',dir],{encoding:'utf8'});
-assert.equal(verify(root).status,0,'repository package fixtures must validate');
+const verify=(dir,ids=[])=>spawnSync('php',['tests/repro-evidence-lab/verify-wu21-package-fixtures.php',dir,...ids],{encoding:'utf8'});
+if(presentHistoricalIds.length)assert.equal(verify(root,presentHistoricalIds).status,0,'present historical archives must validate');
 
 const workflow=fs.readFileSync('.github/workflows/wu21-repro-evidence-lab.yml','utf8');
 assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'WU21 must use verified shared acquisition, not direct Drive URLs');
@@ -63,4 +76,4 @@ fs.writeFileSync(path.join(tmp,'c.zip'),Buffer.from('corrupt-bytes'));
 assert.notEqual(verify(tmp).status,0,'corrupted package must fail closed');
 fs.rmSync(tmp,{recursive:true,force:true});
 
-console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS repository_bytes_verified=true unmediated_drive_rejected=true missing_fails=true corrupt_fails=true no_network_fallback=true');
+console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS historical_metadata_verified=true present_archive_ids='+JSON.stringify(presentHistoricalIds)+' absent_unused_archive_ids='+JSON.stringify(absentHistoricalIds)+' unmediated_drive_rejected=true missing_required_fails=true corrupt_fails=true no_network_fallback=true');
