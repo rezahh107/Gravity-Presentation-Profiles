@@ -1,0 +1,69 @@
+diff --git a/tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs b/tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs
+--- a/tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs
++++ b/tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs
+@@ -5,7 +5,8 @@
+ import {chromium} from 'playwright';
+ import {independentBrowser,context as nativeContext,tab,transition,holdReadResponses,
+   inboxView,selectSecondPage,poll} from './p1c-native-browser.mjs';
+-import {retainedWhilePending} from './p1c-lifecycle-oracle.mjs';
++import {retainedWhilePending} from './p1c-lifecycle-oracle.mjs';
++import {compareDetail} from './pr191-detail-host-probe.mjs';
+ import {failureEvidence,preserveFailures,stagedFailure} from './p1c-browser-teardown.mjs';
+ 
+ const env = process.env;
+@@ -28,7 +29,8 @@
+ const browser = await chromium.launch({headless: true});
+ const report = {status: 'FAIL', fixtureVersion: fixture.version, installedVersion: null, checks};
+ const errors = [], assets = [], failedRequests = [];
+-let primaryExecutionError;
++let primaryExecutionError;
++let deferredNativeDetailFailure;
+ try {
+   const context = await browser.newContext({viewport: {width: 390, height: 844}});
+   const probeUrl = new URL(env.GPP_INBOX2_HTTP_PROBE_URL);
+@@ -588,10 +590,24 @@
+   assert.ok(received.includes(Number(native.searchParams.get('lid'))));
+   await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.locator('a[data-ciq2-detail]').first().click()]);
+   assert.equal(new URL(page.url()).searchParams.get('view'), 'entry');
+-  await page.locator('.gravityflow_workflow_detail').waitFor({timeout: 15000});
+-  const detailText = await page.locator('.gravityflow_workflow_detail').innerText();
+-  assert.doesNotMatch(detailText, /You don't have permission to view this entry\./);
+-  checks.push('authentic_native_entry_detail_renderer_and_navigation');
++  // Retain the historical assertion and its failure, but exercise independent
++  // downstream checks after observing the genuine native route.
++  try { await page.locator('.gravityflow_workflow_detail').waitFor({timeout: 15000}); }
++  catch(error) {
++    if(error.name!=='TimeoutError'||await page.locator('.gravityflow_workflow_detail').count()!==1)throw error;
++    deferredNativeDetailFailure=error;
++  }
++  const detailText = await page.locator('.gravityflow_workflow_detail').innerText();
++  assert.doesNotMatch(detailText, /You don't have permission to view this entry\./);
++  if(!deferredNativeDetailFailure) {
++    checks.push('authentic_native_entry_detail_renderer_and_navigation');
++  } else {
++    report.detail_original_assertion='FAIL';
++    report.detail_discriminator=await compareDetail({page,context,wp,probeUrl,validatedHttp,detail,env});
++    report.detail_original_failure_preserved=true;
++    // Do NOT add the failed historical predicate to checks. The diagnostic
++    // style is removed and the real host state restored before continuing.
++  }
+ 
+   await page.goBack({waitUntil: 'domcontentloaded'});
+   await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'current');
+@@ -673,10 +689,12 @@
+   checks.push('second_actor_exact_native_list_authorization_parity');
+   assert.deepEqual(errors, []);
+   checks.push('no_page_javascript_exceptions');
+-  report.status = 'PASS';
+-} catch (error) {
+-  primaryExecutionError=error;
+-  report.error = String(error?.stack || error);
++  if(deferredNativeDetailFailure)throw deferredNativeDetailFailure;
++  report.status = 'PASS';
++} catch (error) {
++  primaryExecutionError=error;
++  if(deferredNativeDetailFailure)report.detail_original_failure=failureEvidence(deferredNativeDetailFailure);
++  report.error = String(error?.stack || error);
+   report.failure_evidence = failureEvidence(error);
+   console.error('GPP_INBOX2_FAILURE_DIAGNOSTICS ' + JSON.stringify({
+     head: env.GPP_WU21_REPOSITORY_SHA || null,

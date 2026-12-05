@@ -41,11 +41,24 @@ git worktree add --detach "$source_dir" "$head"
 patch="$root/tests/repro-evidence-lab/pr191-capability-candidate.patch"
 git -C "$source_dir" apply --check "$patch"
 git -C "$source_dir" apply "$patch"
-[[ "$(git -C "$source_dir" diff --name-only)" == $'src/SRWF/GravityFlow/Inbox2Shortcode.php\ntests/repro-evidence-lab/inbox2-installed-zip-setup.php' ]]
+diagnostic_patch="$root/tests/repro-evidence-lab/pr191-detail-consumer-diagnostic.patch"
+git -C "$source_dir" apply --check "$diagnostic_patch"
+git -C "$source_dir" apply "$diagnostic_patch"
+[[ "$(git -C "$source_dir" diff --name-only)" == $'src/SRWF/GravityFlow/Inbox2Shortcode.php\ntests/repro-evidence-lab/inbox2-installed-zip-browser.mjs\ntests/repro-evidence-lab/inbox2-installed-zip-setup.php' ]]
 php -l "$source_dir/src/SRWF/GravityFlow/Inbox2Shortcode.php"
 php -l "$source_dir/tests/repro-evidence-lab/inbox2-installed-zip-setup.php"
 git -C "$source_dir" diff --check
-git -C "$source_dir" add src/SRWF/GravityFlow/Inbox2Shortcode.php tests/repro-evidence-lab/inbox2-installed-zip-setup.php
+for helper in pr191-detail-discriminator.mjs pr191-detail-discriminator.test.mjs pr191-detail-host-probe.mjs; do
+  test ! -e "$source_dir/tests/repro-evidence-lab/$helper"
+  cp "$root/tests/repro-evidence-lab/$helper" "$source_dir/tests/repro-evidence-lab/$helper"
+  node --check "$source_dir/tests/repro-evidence-lab/$helper"
+done
+test "$(git -C "$source_dir" hash-object tests/repro-evidence-lab/pr191-detail-discriminator.mjs)" = 59c46a90acdfe04e91473a9532dfe4977e904f04
+node --check "$source_dir/tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs"
+node --test "$source_dir/tests/repro-evidence-lab/pr191-detail-discriminator.test.mjs"
+git -C "$source_dir" add src/SRWF/GravityFlow/Inbox2Shortcode.php tests/repro-evidence-lab/inbox2-installed-zip-setup.php tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs tests/repro-evidence-lab/pr191-detail-discriminator.mjs tests/repro-evidence-lab/pr191-detail-discriminator.test.mjs tests/repro-evidence-lab/pr191-detail-host-probe.mjs
+[[ "$(git -C "$source_dir" diff --cached --name-only)" == $'src/SRWF/GravityFlow/Inbox2Shortcode.php\ntests/repro-evidence-lab/inbox2-installed-zip-browser.mjs\ntests/repro-evidence-lab/inbox2-installed-zip-setup.php\ntests/repro-evidence-lab/pr191-detail-discriminator.mjs\ntests/repro-evidence-lab/pr191-detail-discriminator.test.mjs\ntests/repro-evidence-lab/pr191-detail-host-probe.mjs' ]]
+git -C "$source_dir" diff --cached --check
 tree="$(git -C "$source_dir" write-tree)"
 candidate="$(printf '%s\n' 'Disposable GPP-23 capability discriminator; not a PR or release' | git -C "$source_dir" -c user.name='GPP disposable lab' -c user.email='lab@example.invalid' commit-tree "$tree" -p "$head")"
 git -C "$source_dir" checkout --detach "$candidate"
@@ -56,8 +69,9 @@ flow="$(jq -er --arg head "$GPP_WU21_REPOSITORY_SHA" --arg run "$GITHUB_RUN_ID" 
 [[ -n "$flow" ]]
 cp "$runtime" "$report/host-runtime.json"
 cp "$patch" "$report/candidate.patch"
+cp "$diagnostic_patch" "$report/detail-consumer-diagnostic.patch"
 printf 'lab_head=%s\nproduct_base=%s\ncandidate_commit=%s\ncandidate_tree=%s\nflow_version=%s\nflow_sha256=%s\ngf_sha256=%s\nrun_id=%s\nrun_attempt=%s\nintent=exploration_only\n' "$GPP_WU21_REPOSITORY_SHA" "$head" "$candidate" "$tree" "$flow" "$WU21_FLOW_SHA256" "$WU21_GF_SHA256" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$report/identity.txt"
-sha256sum "$patch" "$source_dir/src/SRWF/GravityFlow/Inbox2Shortcode.php" "$source_dir/tests/repro-evidence-lab/inbox2-installed-zip-setup.php" "$source_dir/tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs" > "$report/source-sha256.txt"
+sha256sum "$patch" "$source_dir/src/SRWF/GravityFlow/Inbox2Shortcode.php" "$source_dir/tests/repro-evidence-lab/inbox2-installed-zip-setup.php" "$source_dir/tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs" "$diagnostic_patch" "$source_dir/tests/repro-evidence-lab/pr191-detail-discriminator.mjs" "$source_dir/tests/repro-evidence-lab/pr191-detail-discriminator.test.mjs" "$source_dir/tests/repro-evidence-lab/pr191-detail-host-probe.mjs" > "$report/source-sha256.txt"
 ln -s "$root/node_modules" "$source_dir/node_modules"
 # Existing native browser cases and exact-current-guard probe have completed before this step.
 changed=1

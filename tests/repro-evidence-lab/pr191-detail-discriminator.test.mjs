@@ -1,0 +1,16 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {collapsedFloatSignature as sig,classifyComparison as classify,assertNativeRoute as route} from './pr191-detail-discriminator.mjs';
+const zero={width:400,height:0,display:'block',visibility:'visible',float:'none',after_clear:'none'};
+const pos={...zero,height:150};
+const g={root_count:1,root:zero,poststuff:zero,postbody:zero,content:{...pos,float:'left'},sidebar:{...pos,float:'right'},columns2:true,ancestors:[{display:'block',visibility:'visible'}],denied:false,setup:false};
+const fixed={...g,root:pos,poststuff:pos,postbody:pos};
+test('specific collapsed float geometry',()=>assert.equal(sig(g),true));
+for(const [name,v] of Object.entries({denied:{denied:true},wizard:{setup:true},duplicate:{root_count:2},oneColumn:{columns2:false},hiddenAncestor:{ancestors:[{display:'none',visibility:'visible'}]},noFloat:{content:pos,sidebar:pos},alreadyCleared:{poststuff:{...zero,after_clear:'both'}},visibleRoot:{root:pos}}))test('reject '+name,()=>assert.equal(sig({...g,...v}),false));
+test('native-only and active collapse with reversible fix',()=>assert.equal(classify(g,g,{with_rule:fixed,removed_rule:g}),'HOST_FLOAT_COLLAPSE_AND_REVERSIBLE_CSS_CAUSE_OBSERVED'));
+test('GPP-only collapse is rival',()=>assert.equal(classify(g,fixed,{with_rule:fixed,removed_rule:g}),'RIVAL_OR_DIFFERENT_GEOMETRY'));
+test('no native-only observation',()=>assert.equal(classify(g,null,null),'INSUFFICIENT_OBSERVATION'));
+test('no reversible effect',()=>assert.equal(classify(g,g,{with_rule:g,removed_rule:g}),'HOST_COLLAPSE_OBSERVED_CSS_CAUSE_NOT_PROVEN'));
+const url='http://127.0.0.1:8080/wu21-inbox/?page=gravityflow-inbox&view=entry&id=1&lid=3';
+test('native route permits unrelated return hint',()=>route(url+'&gpp_return_page=4',url));
+for(const other of [url.replace('lid=3','lid=4'),url.replace('127.0.0.1','example.invalid'),url.replace('view=entry','view=inbox'),url.replace('wu21-inbox','elsewhere')])test('reject route mismatch',()=>assert.throws(()=>route(other,url)));
