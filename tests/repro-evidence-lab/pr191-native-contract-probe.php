@@ -57,7 +57,7 @@ try {
                 $taskArgs=['form_id'=>$fid,'paging'=>['offset'=>0,'page_size'=>2001],'is_shortcode'=>true,'context_key'=>'','detail_base_url'=>add_query_arg(['page'=>'gravityflow-inbox','view'=>'entry'],get_permalink($nativePage))];
                 $defs=$model->get_table_header_defs($taskArgs); $tasks=$model->get_inbox_tasks($taskArgs);
                 $check(is_array($defs)&&is_array($tasks)&&$ids($tasks)===$wanted,'Task Model membership differs from independent seed');
-                $details=['expected_ids'=>$wanted,'public_ids'=>$ids($public),'task_ids'=>$ids($tasks),'cells_checked'=>0,'step_ids_checked'=>0];
+                $details=['expected_ids'=>$wanted,'public_ids'=>$ids($public),'task_ids'=>$ids($tasks),'cells_checked'=>0,'step_ids_checked'=>0,'synthetic_cell_witnesses'=>[],'synthetic_step_witnesses'=>[]];
                 if ($actor==='viewer') return $details;
                 $contract=\GravityPresentationProfiles\SRWF\GravityFlow\InboxTableHeaderPresentation::initialGeometryContract(['form_id'=>$fid]);
                 $check(is_array($contract)&&count($contract['column_ids']??[])===5,'Five-column binding unavailable');
@@ -72,7 +72,9 @@ try {
                     $values=['student_name'=>$record['student_name'],'national_id'=>$record['national_id'],'school_grade'=>$record['school'].' — '.$record['grade_group']];
                     foreach ($keys as $semantic=>$key) {
                         $check(isset($task[$key]) && is_scalar($task[$key]),'Missing native display cell: '.$semantic);
-                        $check($norm((string)$task[$key])===$norm($values[$semantic]),'Independent synthetic cell mismatch: '.$semantic.' entry '.$id);
+                        $observed=$norm((string)$task[$key]); $wantedCell=$norm($values[$semantic]);
+                        $check($observed===$wantedCell,'Independent synthetic cell mismatch: '.$semantic.' entry '.$id);
+                        $details['synthetic_cell_witnesses'][]=['entry_id'=>$id,'semantic'=>$semantic,'expected'=>$wantedCell,'observed'=>$observed];
                         $details['cells_checked']++;
                     }
                     $url=wp_parse_url($task['url_entry']??''); $base=wp_parse_url(get_permalink($nativePage));
@@ -81,6 +83,7 @@ try {
                     $entry=GFAPI::get_entry($id); $check(is_array($entry)&&(int)$entry['form_id']===$fid&&$entry['date_created']===$record['date_created'],'Actual entry identity or chronology mismatch');
                     $step=(new Gravity_Flow_API($fid))->get_current_step($entry);
                     $check($step&&(int)$step->get_id()===(int)$record['step_id'],'Native workflow step mismatch'); $details['step_ids_checked']++;
+                    $details['synthetic_step_witnesses'][]=['entry_id'=>$id,'expected_step_id'=>(int)$record['step_id'],'observed_step_id'=>(int)$step->get_id(),'expected_date_created'=>$record['date_created'],'observed_date_created'=>$entry['date_created']];
                 }
                 return $details;
             });
