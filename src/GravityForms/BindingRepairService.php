@@ -10,17 +10,20 @@ use GravityPresentationProfiles\Core\Lifecycle\RepairBindingEvidenceGate;
 use GravityPresentationProfiles\Core\Lifecycle\StateStore;
 use GravityPresentationProfiles\Core\Lifecycle\WordPressOptionStateStore;
 use GravityPresentationProfiles\Core\Portable\EnvironmentBindingSet;
+use GravityPresentationProfiles\SRWF\GravityFlow\InboxRuntimeReadinessService;
 use GravityPresentationProfiles\SRWF\GravityFlow\PrintDossierValueResolver;
 
 final class BindingRepairService {
     private $binding_store;
     private $evidence_store;
+    private $evidence_state_store;
     private $inventory;
     private $fallback_refs;
 
     public function __construct( StateStore $binding_store, StateStore $evidence_store, GravityFormsFieldInventory $inventory, $fallback_refs = array() ) {
         $this->binding_store = $binding_store;
         $this->evidence_store = new AdminBindingEvidenceStore( $evidence_store );
+        $this->evidence_state_store = $evidence_store;
         $this->inventory = $inventory;
         $this->fallback_refs = is_array( $fallback_refs ) ? $fallback_refs : array();
     }
@@ -316,13 +319,15 @@ final class BindingRepairService {
         if ( ! in_array( $ref, $next['provenance']['evidence_refs'], true ) ) {
             $next['provenance']['evidence_refs'][] = $ref;
         }
+        $binding_refs = array();
+        $next = $this->requalifyRetainedInboxAvailability( $artifact, $next, $binding_refs );
         EnvironmentBindingSet::validate( $next );
 
         $gate = new RepairBindingEvidenceGate(
             $this->evidence_store,
             $next,
             $artifact,
-            new EvidenceReferenceGate( $this->fallback_refs )
+            new EvidenceReferenceGate( array_merge( $this->fallback_refs, $binding_refs ) )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
         $lifecycle->import( $next );
@@ -417,13 +422,15 @@ final class BindingRepairService {
         if ( null !== $ref && ! in_array( $ref, $next['provenance']['evidence_refs'], true ) ) {
             $next['provenance']['evidence_refs'][] = $ref;
         }
+        $binding_refs = array();
+        $next = $this->requalifyRetainedInboxAvailability( $artifact, $next, $binding_refs );
         EnvironmentBindingSet::validate( $next );
 
         $gate = new RepairBindingEvidenceGate(
             $this->evidence_store,
             $next,
             $artifact,
-            new EvidenceReferenceGate( $this->fallback_refs )
+            new EvidenceReferenceGate( array_merge( $this->fallback_refs, $binding_refs ) )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
         $lifecycle->import( $next );
@@ -490,6 +497,24 @@ final class BindingRepairService {
             'binding_set_id' => $target['binding_set_id'],
             'binding_set_version' => $target['binding_set_version'],
         );
+    }
+
+    /**
+     * Print-only transitions share the immutable binding with Inbox. Renew only
+     * source-bound availability that the existing Inbox qualifier can re-prove
+     * on this exact successor, and admit its newly qualified host binding refs.
+     */
+    private function requalifyRetainedInboxAvailability( $previous, $candidate, &$binding_refs ) {
+        $readiness = new InboxRuntimeReadinessService(
+            $this->binding_store, $this->evidence_state_store, $this->inventory
+        );
+        $candidate = $readiness->requalifyRetainedAvailability( $previous, $candidate, $binding_refs );
+        foreach ( $binding_refs as $ref ) {
+            if ( ! in_array( $ref, $candidate['provenance']['evidence_refs'], true ) ) {
+                $candidate['provenance']['evidence_refs'][] = $ref;
+            }
+        }
+        return $candidate;
     }
 
     private function snapshot() {

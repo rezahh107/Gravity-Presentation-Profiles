@@ -28,11 +28,17 @@ Autoloader::register();
 
 final class Pr4MemoryStateStore implements StateStore {
     private $state = null;
+    public $before_commit = null;
     public function load() { return $this->state; }
     public function commit( $expected_revision, $next_state ) {
         $revision = is_array( $this->state ) && isset( $this->state['revision'] ) ? $this->state['revision'] : 0;
         if ( $revision !== $expected_revision ) {
             return false;
+        }
+        if ( is_callable( $this->before_commit ) ) {
+            $callback = $this->before_commit;
+            $this->before_commit = null;
+            $callback();
         }
         $this->state = $next_state;
         return true;
@@ -446,5 +452,144 @@ gpp_assert_same( array( $gpp18_after_clear, $gpp18_clear_artifact ), pr4_active_
 gpp_assert_same( $print_before, $visual->resolve( 'print.dossier' ), 'GPP18: Print profile activation is unchanged.' );
 gpp_assert_same( $inbox_activation, $visual->resolve( 'gravity_flow.inbox' ), 'GPP18: Inbox profile activation is unchanged.' );
 gpp_assert_true( $gpp18_confirm_decision['ready'] && $gpp18_clear_decision['ready'], 'GPP18: Print-only confirm and clear must preserve previously qualified Inbox readiness without Setup.' );
+
+
+// GPP-18: Entry Detail structural and stable-source decisions on actual
+// persisted successors. This is not a request-local authorization witness.
+$gpp18_detail_profile = null;
+foreach ( $successor['surface_profiles'] as $gpp18_surface ) {
+    if ( 'gravity_flow.entry_detail' === $gpp18_surface['surface'] ) {
+        $gpp18_detail_profile = $gpp18_surface;
+        break;
+    }
+}
+gpp_assert_true( is_array( $gpp18_detail_profile ), 'GPP18: existing Entry Detail profile selected.' );
+foreach ( array( $gpp18_before_artifact, $gpp18_confirm_artifact, $gpp18_clear_artifact ) as $gpp18_artifact ) {
+    $gpp18_detail_model = new \GravityPresentationProfiles\SRWF\GravityFlow\EntryDetailPresentationModel(
+        $gpp18_detail_profile, array( $gpp18_artifact ), $successor['semantic_slots']
+    );
+    $gpp18_detail_decision = $gpp18_detail_model->presentationReadiness( $gpp18_entry, array() );
+    gpp_assert_true( $gpp18_detail_decision['ready'], 'GPP18: Entry Detail structural admission remains ready.' );
+    gpp_assert_same( $gpp18_artifact['binding_set_version'], $gpp18_detail_decision['binding_set_version'], 'GPP18: Entry Detail selects the actual successor.' );
+    foreach ( array( 'entry.created_at' => array( 'type' => 'gravity_forms.entry_meta', 'meta_key' => 'date_created' ), 'workflow.current_step' => array( 'type' => 'gravity_flow.state', 'state_key' => 'current_step' ), 'workflow.status' => array( 'type' => 'gravity_flow.state', 'state_key' => 'status' ) ) as $gpp18_slot => $gpp18_source ) {
+        $gpp18_resolved = $gpp18_detail_model->resolve( $gpp18_entry, $gpp18_slot );
+        gpp_assert_true( $gpp18_resolved['resolved'], 'GPP18: stable Entry Detail source remains resolved: ' . $gpp18_slot );
+        gpp_assert_same( \GravityPresentationProfiles\Core\Portable\CanonicalJson::encode( $gpp18_source ), \GravityPresentationProfiles\Core\Portable\CanonicalJson::encode( $gpp18_resolved['source_ref'] ), 'GPP18: stable Entry Detail source identity unchanged.' );
+    }
+}
+echo "GPP18_ENTRY_DETAIL_PRESERVATION_PASS\n";
+
+// Stale requests and an interleaved management activation must fail closed.
+$gpp18_state_before_stale = $binding_store->load();
+$gpp18_evidence_before_stale = $evidence_store->load();
+foreach ( array( 'confirmPrintOption', 'clearPrintOption' ) as $gpp18_method ) {
+    $gpp18_stale_request = $gpp18_request( $gpp18_before );
+    if ( 'confirmPrintOption' === $gpp18_method ) {
+        $gpp18_stale_request['host_raw_value'] = 'F-01';
+    }
+    try {
+        $repair->{$gpp18_method}( $gpp18_stale_request );
+        gpp_fail( 'GPP18: stale Print management request was accepted.' );
+    } catch ( \GravityPresentationProfiles\Core\Lifecycle\LifecycleException $exception ) {
+        gpp_assert_same( 'repair_activation_changed', $exception->reasonCode(), 'GPP18: stale Print request fails closed.' );
+    }
+}
+gpp_assert_same( $gpp18_state_before_stale, $binding_store->load(), 'GPP18: stale requests cannot change binding state.' );
+gpp_assert_same( $gpp18_evidence_before_stale, $evidence_store->load(), 'GPP18: stale requests cannot record confirmation evidence.' );
+
+$evidence_store->before_commit = static function () use ( $repair, $gpp18_request, $gpp18_before_clear, $gpp18_after_clear ) {
+    $target = $gpp18_request( $gpp18_before_clear );
+    $repair->rollback( array(
+        'context_key' => $target['context_key'],
+        'binding_set_id' => $target['binding_set_id'],
+        'binding_set_version' => $target['binding_set_version'],
+        'expected_binding_set_id' => $gpp18_after_clear['binding_set_id'],
+        'expected_binding_set_version' => $gpp18_after_clear['binding_set_version'],
+    ) );
+};
+try {
+    $repair->confirmPrintOption( $gpp18_request( $gpp18_after_clear ) + array( 'host_raw_value' => 'F-01' ) );
+    gpp_fail( 'GPP18: concurrent activation was overwritten.' );
+} catch ( \GravityPresentationProfiles\Core\Lifecycle\LifecycleException $exception ) {
+    gpp_assert_same( 'stale_binding_management_action', $exception->reasonCode(), 'GPP18: final activation CAS rejects interleaving change.' );
+}
+list( $gpp18_race_active, $gpp18_race_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( $gpp18_before_clear, $gpp18_race_active, 'GPP18: concurrent authoritative activation survives.' );
+gpp_assert_same( $gpp18_before_clear_artifact, $gpp18_race_artifact, 'GPP18: concurrent immutable artifact survives.' );
+gpp_assert_true( $gpp18_decision( $gpp18_race_artifact )['ready'], 'GPP18: concurrent previously qualified Inbox remains ready.' );
+echo "GPP18_ACTIVATION_CONFLICT_PASS\n";
+
+// Both branches of clearPrintOption: remove one of multiple mappings, then
+// the last. Expected canonical/raw values come from the synthetic host facts.
+$gpp18_male = array_replace( $gpp18_request( $gpp18_race_active ), array( 'canonical_option' => 'male', 'host_raw_value' => 'M-02' ) );
+$repair->confirmPrintOption( $gpp18_male );
+list( $gpp18_two_active, $gpp18_two_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( array( 'female' => 'F-01', 'male' => 'M-02' ), $gpp18_print_map( $gpp18_two_artifact ), 'GPP18: both explicit Print choices persisted.' );
+gpp_assert_true( $gpp18_decision( $gpp18_two_artifact )['ready'], 'GPP18: second option preserves Inbox.' );
+$repair->clearPrintOption( array_replace( $gpp18_request( $gpp18_two_active ), array( 'canonical_option' => 'male' ) ) );
+list( $gpp18_partial_active, $gpp18_partial_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $gpp18_partial_artifact ), 'GPP18: partial removal preserves the other mapping.' );
+gpp_assert_true( $gpp18_decision( $gpp18_partial_artifact )['ready'], 'GPP18: partial removal preserves Inbox.' );
+$repair->clearPrintOption( $gpp18_request( $gpp18_partial_active ) );
+list( $gpp18_empty_active, $gpp18_empty_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( array(), $gpp18_print_map( $gpp18_empty_artifact ), 'GPP18: last removal clears mapping.' );
+gpp_assert_true( $gpp18_decision( $gpp18_empty_artifact )['ready'], 'GPP18: last removal preserves Inbox.' );
+echo "GPP18_PARTIAL_AND_LAST_REMOVAL_PASS\n";
+
+$gpp18_claim_for = static function ( $artifact, $slot ) {
+    foreach ( $artifact['runtime_claims'] as $claim ) {
+        if ( 'availability' === $claim['claim'] && $slot === $claim['semantic_slot_key'] ) {
+            return $claim;
+        }
+    }
+    gpp_fail( 'GPP18: expected availability claim missing for ' . $slot );
+};
+$gpp18_resolve = static function ( $artifact, $slot ) use ( $profile, $successor, $gpp18_entry ) {
+    $model = new InboxPresentationModel( $profile, array( $artifact ), $successor['semantic_slots'] );
+    return $model->resolve( $gpp18_entry, $slot );
+};
+$gpp18_assert_unproven = static function ( $artifact, $slot ) use ( $gpp18_claim_for, $gpp18_resolve ) {
+    $claim = $gpp18_claim_for( $artifact, $slot );
+    gpp_assert_same( 'NOT_PROVEN', $claim['evidence_state'], 'GPP18: source must remain unproven: ' . $slot );
+    gpp_assert_same( array(), $claim['evidence_refs'], 'GPP18: unproven source gains no references.' );
+    gpp_assert_true( ! $gpp18_resolve( $artifact, $slot )['resolved'], 'GPP18: unproven source fails closed at consumer.' );
+};
+
+// Missing previously qualified source through actual Print service.
+$gpp18_saved_form = GFAPI::$form;
+try {
+    GFAPI::$form['fields'] = array_values( array_filter( GFAPI::$form['fields'], static function ( $field ) { return 7 !== (int) $field->id; } ) );
+    $repair->confirmPrintOption( $gpp18_request( $gpp18_empty_active ) + array( 'host_raw_value' => 'F-01' ) );
+    list( $gpp18_missing_active, $gpp18_missing_artifact ) = pr4_active_binding( $binding_store, $context );
+    gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $gpp18_missing_artifact ), 'GPP18: valid Print mapping remains effective.' );
+    $gpp18_assert_unproven( $gpp18_missing_artifact, 'student.national_id' );
+    gpp_assert_true( ! $gpp18_decision( $gpp18_missing_artifact )['ready'], 'GPP18: missing required source fails closed.' );
+    gpp_assert_true( $gpp18_resolve( $gpp18_missing_artifact, 'student.photo' )['resolved'], 'GPP18: unrelated valid source still proven.' );
+} finally {
+    GFAPI::$form = $gpp18_saved_form;
+}
+
+// Mere reappearance must not silently renew previously unproven evidence.
+$repair->clearPrintOption( $gpp18_request( $gpp18_missing_active ) );
+list( $gpp18_unproven_active, $gpp18_unproven_artifact ) = pr4_active_binding( $binding_store, $context );
+$gpp18_assert_unproven( $gpp18_unproven_artifact, 'student.national_id' );
+gpp_assert_true( ! $gpp18_decision( $gpp18_unproven_artifact )['ready'], 'GPP18: unproven source still fails closed.' );
+$gpp18_explicit = $inbox->initialize( array( 'form_id' => 77 ) );
+gpp_assert_same( InboxSetupService::STATUS_COMPLETED, $gpp18_explicit['status'], 'GPP18: explicit qualification remains available.' );
+list( $gpp18_restored_active, $gpp18_restored_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_true( $gpp18_decision( $gpp18_restored_artifact )['ready'], 'GPP18: explicit qualification after actual restoration reestablishes readiness.' );
+echo "GPP18_MISSING_AND_PREVIOUSLY_UNPROVEN_PASS\n";
+
+// A real remap leaves old-version refs stale and the changed field unproven.
+pr4_map_field( $repair, $binding_store, $context, 'student.national_id', 4 );
+list( $gpp18_remap_active, $gpp18_remap_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_true( ! $gpp18_decision( $gpp18_remap_artifact )['ready'], 'GPP18: remap precondition has stale Inbox evidence.' );
+$repair->confirmPrintOption( $gpp18_request( $gpp18_remap_active ) + array( 'host_raw_value' => 'F-01' ) );
+list( $gpp18_stale_active, $gpp18_stale_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $gpp18_stale_artifact ), 'GPP18: valid Print operation persists after remap.' );
+gpp_assert_true( ! $gpp18_decision( $gpp18_stale_artifact )['ready'], 'GPP18: stale evidence must not be renewed by Print.' );
+gpp_assert_true( ! $gpp18_resolve( $gpp18_stale_artifact, 'student.photo' )['resolved'], 'GPP18: copied old-version reference has no admission power.' );
+$gpp18_assert_unproven( $gpp18_stale_artifact, 'student.national_id' );
+echo "GPP18_STALE_AND_CHANGED_SOURCE_PASS\n";
 
 echo "INBOX_PRODUCTION_ACTIVATION_PASS\n";
