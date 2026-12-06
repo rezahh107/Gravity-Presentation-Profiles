@@ -90,8 +90,11 @@ GFAPI::$form = array(
         new Pr4Field( 5, 'Grade / group' ),
         new Pr4Field( 6, 'School' ),
         new Pr4Field( 7, 'National ID replacement' ),
+        new Pr4Field( 8, 'Synthetic gender', 'radio' ),
     ),
 );
+
+GFAPI::$form['fields'][7]->choices = array( array( 'text' => 'Synthetic F', 'value' => 'F-01' ), array( 'text' => 'Synthetic M', 'value' => 'M-02' ) );
 
 function pr4_operations_service( $visual_store, $binding_store ) {
     return new OperationsSetupService(
@@ -183,6 +186,7 @@ foreach ( array(
     'student.national_id' => 4,
     'education.grade_group' => 5,
     'school.name' => 6,
+    'student.gender' => 8,
 ) as $slot => $field_id ) {
     $result = pr4_map_field( $repair, $binding_store, $context, $slot, $field_id );
     gpp_assert_same( 'REPAIRED_AND_ACTIVATED', $result['status'], 'Required mapped field must move through the existing repair lifecycle: ' . $slot );
@@ -371,5 +375,76 @@ $conflict_after = ( new BindingSetLifecycle( $conflict_binding_store, new Eviden
 gpp_assert_same( $conflict_before, $conflict_after, 'Conflict preflight must not mutate EnvironmentBindingSet state.' );
 
 gpp_assert_same( '1.0.0', $print_before['package_version'], 'PR4 must not silently migrate existing Print activation.' );
+
+// GPP-18: Print-only successor transitions must preserve previously qualified Inbox.
+// This case uses the existing synthetic host and real GPP lifecycle/service/model.
+$gpp18_entry = array( 'id' => 9001, 'form_id' => 77 );
+$gpp18_print_profile = null;
+foreach ( $legacy_package['surface_profiles'] as $gpp18_profile ) {
+    if ( 'print.dossier' === $gpp18_profile['surface'] ) {
+        $gpp18_print_profile = $gpp18_profile;
+        break;
+    }
+}
+gpp_assert_true( is_array( $gpp18_print_profile ), 'GPP18: existing Print profile must be selected.' );
+$gpp18_request = static function ( $active ) use ( $binding_store, $context ) {
+    $lifecycle = new BindingSetLifecycle( $binding_store, new EvidenceReferenceGate( array() ) );
+    return array(
+        'context_key' => $lifecycle->contextKey( $context ),
+        'binding_set_id' => $active['binding_set_id'],
+        'binding_set_version' => $active['binding_set_version'],
+        'semantic_slot_key' => 'student.gender',
+        'canonical_option' => 'female',
+    );
+};
+$gpp18_decision = static function ( $artifact ) use ( $profile, $successor, $gpp18_entry ) {
+    $model = new InboxPresentationModel( $profile, array( $artifact ), $successor['semantic_slots'] );
+    return $model->presentationReadiness( $gpp18_entry );
+};
+$gpp18_print_map = static function ( $artifact ) use ( $gpp18_print_profile, $legacy_package, $gpp18_entry ) {
+    $model = new \GravityPresentationProfiles\SRWF\GravityFlow\PrintDossierPresentationModel(
+        $gpp18_print_profile, array( $artifact ), $legacy_package['semantic_slots']
+    );
+    return $model->printOptionMap( $gpp18_entry, 'student.gender' );
+};
+list( $gpp18_before, $gpp18_before_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_true( $gpp18_decision( $gpp18_before_artifact )['ready'], 'GPP18: precondition requires qualified Inbox.' );
+gpp_assert_same( array(), $gpp18_print_map( $gpp18_before_artifact ), 'GPP18: initial gender Print mapping is empty.' );
+$gpp18_confirm = $repair->confirmPrintOption( $gpp18_request( $gpp18_before ) + array( 'host_raw_value' => 'F-01' ) );
+list( $gpp18_after_confirm, $gpp18_confirm_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( 'PRINT_OPTION_CONFIRMED', $gpp18_confirm['status'], 'GPP18: confirm through production service.' );
+gpp_assert_same( $gpp18_before['binding_set_id'], $gpp18_after_confirm['binding_set_id'], 'GPP18: confirm preserves binding identity.' );
+gpp_assert_true( $gpp18_before['binding_set_version'] !== $gpp18_after_confirm['binding_set_version'], 'GPP18: confirmation creates an immutable successor.' );
+gpp_assert_same( $gpp18_confirm['binding_set_version'], $gpp18_after_confirm['binding_set_version'], 'GPP18: confirm active persisted successor.' );
+gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $gpp18_confirm_artifact ), 'GPP18: Print consumer reads the confirmed canonical mapping.' );
+$gpp18_confirm_decision = $gpp18_decision( $gpp18_confirm_artifact );
+echo 'GPP18_CONFIRM_WITNESS ' . json_encode( array( 'before' => $gpp18_before, 'after' => $gpp18_after_confirm, 'print_map' => $gpp18_print_map( $gpp18_confirm_artifact ), 'inbox' => $gpp18_confirm_decision ) ) . PHP_EOL;
+$gpp18_repeat = $repair->confirmPrintOption( $gpp18_request( $gpp18_after_confirm ) + array( 'host_raw_value' => 'F-01' ) );
+gpp_assert_same( 'UNCHANGED', $gpp18_repeat['status'], 'GPP18: repeated confirmation is a no-op.' );
+gpp_assert_same( array( $gpp18_after_confirm, $gpp18_confirm_artifact ), pr4_active_binding( $binding_store, $context ), 'GPP18: no-op leaves exact active artifact unchanged.' );
+// Isolate removal from a confirmation failure on the unmodified base. This
+// explicit setup is test-fixture recovery only; the fixed path never needs it.
+if ( ! $gpp18_confirm_decision['ready'] ) {
+    $gpp18_fixture_setup = $inbox->initialize( array( 'form_id' => 77 ) );
+    gpp_assert_same( InboxSetupService::STATUS_COMPLETED, $gpp18_fixture_setup['status'], 'GPP18: restore fixture before independent clear case.' );
+}
+list( $gpp18_before_clear, $gpp18_before_clear_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_true( $gpp18_decision( $gpp18_before_clear_artifact )['ready'], 'GPP18: clear precondition requires qualified Inbox.' );
+gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $gpp18_before_clear_artifact ), 'GPP18: clear precondition requires confirmed mapping.' );
+$gpp18_clear = $repair->clearPrintOption( $gpp18_request( $gpp18_before_clear ) );
+list( $gpp18_after_clear, $gpp18_clear_artifact ) = pr4_active_binding( $binding_store, $context );
+gpp_assert_same( 'PRINT_OPTION_CLEARED', $gpp18_clear['status'], 'GPP18: clear through production service.' );
+gpp_assert_same( $gpp18_before_clear['binding_set_id'], $gpp18_after_clear['binding_set_id'], 'GPP18: clear preserves binding identity.' );
+gpp_assert_true( $gpp18_before_clear['binding_set_version'] !== $gpp18_after_clear['binding_set_version'], 'GPP18: clearing creates an immutable successor.' );
+gpp_assert_same( $gpp18_clear['binding_set_version'], $gpp18_after_clear['binding_set_version'], 'GPP18: clear active persisted successor.' );
+gpp_assert_same( array(), $gpp18_print_map( $gpp18_clear_artifact ), 'GPP18: Print consumer reads no confirmed mapping after removal.' );
+$gpp18_clear_decision = $gpp18_decision( $gpp18_clear_artifact );
+echo 'GPP18_CLEAR_WITNESS ' . json_encode( array( 'before' => $gpp18_before_clear, 'after' => $gpp18_after_clear, 'print_map' => $gpp18_print_map( $gpp18_clear_artifact ), 'inbox' => $gpp18_clear_decision ) ) . PHP_EOL;
+$gpp18_repeat_clear = $repair->clearPrintOption( $gpp18_request( $gpp18_after_clear ) );
+gpp_assert_same( 'UNCHANGED', $gpp18_repeat_clear['status'], 'GPP18: repeated clear is a no-op.' );
+gpp_assert_same( array( $gpp18_after_clear, $gpp18_clear_artifact ), pr4_active_binding( $binding_store, $context ), 'GPP18: repeated clear preserves exact artifact.' );
+gpp_assert_same( $print_before, $visual->resolve( 'print.dossier' ), 'GPP18: Print profile activation is unchanged.' );
+gpp_assert_same( $inbox_activation, $visual->resolve( 'gravity_flow.inbox' ), 'GPP18: Inbox profile activation is unchanged.' );
+gpp_assert_true( $gpp18_confirm_decision['ready'] && $gpp18_clear_decision['ready'], 'GPP18: Print-only confirm and clear must preserve previously qualified Inbox readiness without Setup.' );
 
 echo "INBOX_PRODUCTION_ACTIVATION_PASS\n";
