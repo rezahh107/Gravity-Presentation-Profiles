@@ -60,7 +60,13 @@ final class Pr4Field {
 
 final class GFAPI {
     public static $form;
+    public static $form_reads = 0;
+    public static $throw_on_form_read = null;
     public static function get_form( $form_id ) {
+        self::$form_reads++;
+        if ( self::$form_reads === self::$throw_on_form_read ) {
+            throw new \RuntimeException( 'Synthetic host read failure.' );
+        }
         return (int) $form_id === (int) self::$form['id'] ? self::$form : false;
     }
     public static function get_field( $form, $field_id ) {
@@ -416,7 +422,14 @@ $gpp18_print_map = static function ( $artifact ) use ( $gpp18_print_profile, $le
 list( $gpp18_before, $gpp18_before_artifact ) = pr4_active_binding( $binding_store, $context );
 gpp_assert_true( $gpp18_decision( $gpp18_before_artifact )['ready'], 'GPP18: precondition requires qualified Inbox.' );
 gpp_assert_same( array(), $gpp18_print_map( $gpp18_before_artifact ), 'GPP18: initial gender Print mapping is empty.' );
-$gpp18_confirm = $repair->confirmPrintOption( $gpp18_request( $gpp18_before ) + array( 'host_raw_value' => 'F-01' ) );
+$gpp18_reads = GFAPI::$form_reads;
+GFAPI::$throw_on_form_read = $gpp18_reads + 2;
+try {
+    $gpp18_confirm = $repair->confirmPrintOption( $gpp18_request( $gpp18_before ) + array( 'host_raw_value' => 'F-01' ) );
+} finally {
+    GFAPI::$throw_on_form_read = null;
+}
+gpp_assert_same( $gpp18_reads + 1, GFAPI::$form_reads, 'GPP18: Confirm uses one actual form observation for Print and retained Inbox.' );
 list( $gpp18_after_confirm, $gpp18_confirm_artifact ) = pr4_active_binding( $binding_store, $context );
 gpp_assert_same( 'PRINT_OPTION_CONFIRMED', $gpp18_confirm['status'], 'GPP18: confirm through production service.' );
 gpp_assert_same( $gpp18_before['binding_set_id'], $gpp18_after_confirm['binding_set_id'], 'GPP18: confirm preserves binding identity.' );
@@ -452,6 +465,38 @@ gpp_assert_same( array( $gpp18_after_clear, $gpp18_clear_artifact ), pr4_active_
 gpp_assert_same( $print_before, $visual->resolve( 'print.dossier' ), 'GPP18: Print profile activation is unchanged.' );
 gpp_assert_same( $inbox_activation, $visual->resolve( 'gravity_flow.inbox' ), 'GPP18: Inbox profile activation is unchanged.' );
 gpp_assert_true( $gpp18_confirm_decision['ready'] && $gpp18_clear_decision['ready'], 'GPP18: Print-only confirm and clear must preserve previously qualified Inbox readiness without Setup.' );
+
+// Use isolated stores so the existing regression sequence is unchanged.
+$gpp18_growth_binding = new Pr4MemoryStateStore();
+$gpp18_growth_evidence = new Pr4MemoryStateStore();
+gpp_assert_true( $gpp18_growth_binding->commit( 0, $binding_store->load() ), 'GPP18: copy binding fixture.' );
+gpp_assert_true( $gpp18_growth_evidence->commit( 0, $evidence_store->load() ), 'GPP18: copy evidence fixture.' );
+$gpp18_growth_repair = new BindingRepairService( $gpp18_growth_binding, $gpp18_growth_evidence, new GravityFormsFieldInventory() );
+$gpp18_growth_lifecycle = new BindingSetLifecycle( $gpp18_growth_binding, new EvidenceReferenceGate( array() ) );
+$gpp18_growth_origin = $gpp18_growth_lifecycle->export( $gpp18_after_clear['binding_set_id'], $gpp18_after_clear['binding_set_version'] );
+$gpp18_inbox_refs = static function ( $artifact ) {
+    return array_values( array_filter( $artifact['provenance']['evidence_refs'], static function ( $ref ) {
+        return is_string( $ref ) && ( 0 === strpos( $ref, 'gpp-inbox-availability:' ) || 0 === strpos( $ref, 'gpp-inbox-host-source:' ) );
+    } ) );
+};
+$gpp18_growth_bound = count( $gpp18_inbox_refs( $gpp18_clear_artifact ) );
+$gpp18_growth_bytes = strlen( serialize( $gpp18_growth_binding->load() ) );
+$gpp18_growth_active = $gpp18_after_clear;
+$gpp18_growth_artifact = $gpp18_clear_artifact;
+for ( $gpp18_i = 0; $gpp18_i < 100; $gpp18_i++ ) {
+    $gpp18_growth_request = $gpp18_request( $gpp18_growth_active );
+    if ( 0 === $gpp18_i % 2 ) {
+        $gpp18_growth_repair->confirmPrintOption( $gpp18_growth_request + array( 'host_raw_value' => 'F-01' ) );
+    } else {
+        $gpp18_growth_repair->clearPrintOption( $gpp18_growth_request );
+    }
+    list( $gpp18_growth_active, $gpp18_growth_artifact ) = pr4_active_binding( $gpp18_growth_binding, $context );
+    gpp_assert_true( $gpp18_decision( $gpp18_growth_artifact )['ready'], 'GPP18: growth sequence preserves current exact Inbox proof.' );
+    gpp_assert_true( count( $gpp18_inbox_refs( $gpp18_growth_artifact ) ) <= $gpp18_growth_bound, 'GPP18: superseded Inbox provenance does not accumulate.' );
+    gpp_assert_same( 0 === $gpp18_i % 2 ? array( 'female' => 'F-01' ) : array(), $gpp18_print_map( $gpp18_growth_artifact ), 'GPP18: growth sequence Print mapping.' );
+}
+gpp_assert_same( $gpp18_growth_origin, $gpp18_growth_lifecycle->export( $gpp18_after_clear['binding_set_id'], $gpp18_after_clear['binding_set_version'] ), 'GPP18: original immutable version remains exportable byte-for-byte.' );
+echo 'GPP18_GROWTH_WITNESS ' . json_encode( array( 'edits' => 100, 'before_bytes' => $gpp18_growth_bytes, 'after_bytes' => strlen( serialize( $gpp18_growth_binding->load() ) ), 'before_inbox_refs' => $gpp18_growth_bound, 'after_inbox_refs' => count( $gpp18_inbox_refs( $gpp18_growth_artifact ) ) ) . PHP_EOL;
 
 
 // GPP-18: Entry Detail structural and stable-source decisions on actual

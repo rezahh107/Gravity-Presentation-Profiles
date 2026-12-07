@@ -320,7 +320,8 @@ final class BindingRepairService {
             $next['provenance']['evidence_refs'][] = $ref;
         }
         $binding_refs = array();
-        $next = $this->requalifyRetainedInboxAvailability( $artifact, $next, $binding_refs );
+        // Use the same actual form observation for Print and retained Inbox.
+        $next = $this->requalifyRetainedInboxAvailability( $artifact, $next, $binding_refs, $inventory );
         EnvironmentBindingSet::validate( $next );
 
         $gate = new RepairBindingEvidenceGate(
@@ -504,11 +505,11 @@ final class BindingRepairService {
      * source-bound availability that the existing Inbox qualifier can re-prove
      * on this exact successor, and admit its newly qualified host binding refs.
      */
-    private function requalifyRetainedInboxAvailability( $previous, $candidate, &$binding_refs ) {
+    private function requalifyRetainedInboxAvailability( $previous, $candidate, &$binding_refs, ?array $observed_inventory = null ) {
         $readiness = new InboxRuntimeReadinessService(
             $this->binding_store, $this->evidence_state_store, $this->inventory
         );
-        $candidate = $readiness->requalifyRetainedAvailability( $previous, $candidate, $binding_refs );
+        $candidate = $readiness->requalifyRetainedAvailability( $previous, $candidate, $binding_refs, $observed_inventory );
         foreach ( $binding_refs as $ref ) {
             if ( ! in_array( $ref, $candidate['provenance']['evidence_refs'], true ) ) {
                 $candidate['provenance']['evidence_refs'][] = $ref;
