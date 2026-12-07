@@ -450,6 +450,20 @@ if ( ! $gpp18_confirm_decision['ready'] ) {
 list( $gpp18_before_clear, $gpp18_before_clear_artifact ) = pr4_active_binding( $binding_store, $context );
 gpp_assert_true( $gpp18_decision( $gpp18_before_clear_artifact )['ready'], 'GPP18: clear precondition requires qualified Inbox.' );
 gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $gpp18_before_clear_artifact ), 'GPP18: clear precondition requires confirmed mapping.' );
+$gpp18_before_failed_clear = $binding_store->load();
+$gpp18_before_failed_clear_evidence = $evidence_store->load();
+GFAPI::$throw_on_form_read = GFAPI::$form_reads + 1;
+$gpp18_clear_failed = false;
+try {
+    $repair->clearPrintOption( $gpp18_request( $gpp18_before_clear ) );
+} catch ( \GravityPresentationProfiles\Core\Lifecycle\LifecycleException $exception ) {
+    $gpp18_clear_failed = 'inbox_retained_availability_host_unavailable' === $exception->reasonCode();
+} finally {
+    GFAPI::$throw_on_form_read = null;
+}
+gpp_assert_true( $gpp18_clear_failed, 'GPP18: unexpected host failure does not report successful Clear.' );
+gpp_assert_same( $gpp18_before_failed_clear, $binding_store->load(), 'GPP18: failed Clear does not change binding state.' );
+gpp_assert_same( $gpp18_before_failed_clear_evidence, $evidence_store->load(), 'GPP18: failed Clear does not change confirmation evidence.' );
 $gpp18_clear = $repair->clearPrintOption( $gpp18_request( $gpp18_before_clear ) );
 list( $gpp18_after_clear, $gpp18_clear_artifact ) = pr4_active_binding( $binding_store, $context );
 gpp_assert_same( 'PRINT_OPTION_CLEARED', $gpp18_clear['status'], 'GPP18: clear through production service.' );
@@ -496,7 +510,7 @@ for ( $gpp18_i = 0; $gpp18_i < 100; $gpp18_i++ ) {
     gpp_assert_same( 0 === $gpp18_i % 2 ? array( 'female' => 'F-01' ) : array(), $gpp18_print_map( $gpp18_growth_artifact ), 'GPP18: growth sequence Print mapping.' );
 }
 gpp_assert_same( $gpp18_growth_origin, $gpp18_growth_lifecycle->export( $gpp18_after_clear['binding_set_id'], $gpp18_after_clear['binding_set_version'] ), 'GPP18: original immutable version remains exportable byte-for-byte.' );
-echo 'GPP18_GROWTH_WITNESS ' . json_encode( array( 'edits' => 100, 'before_bytes' => $gpp18_growth_bytes, 'after_bytes' => strlen( serialize( $gpp18_growth_binding->load() ) ), 'before_inbox_refs' => $gpp18_growth_bound, 'after_inbox_refs' => count( $gpp18_inbox_refs( $gpp18_growth_artifact ) ) ) . PHP_EOL;
+echo 'GPP18_GROWTH_WITNESS ' . json_encode( array( 'edits' => 100, 'before_bytes' => $gpp18_growth_bytes, 'after_bytes' => strlen( serialize( $gpp18_growth_binding->load() ) ), 'before_inbox_refs' => $gpp18_growth_bound, 'after_inbox_refs' => count( $gpp18_inbox_refs( $gpp18_growth_artifact ) ) ) ) . PHP_EOL;
 
 
 // GPP-18: Entry Detail structural and stable-source decisions on actual
