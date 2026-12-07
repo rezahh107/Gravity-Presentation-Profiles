@@ -289,4 +289,43 @@ gpp_assert_true( false === strpos( $diagnostic_json, 'Student Name' ), 'Diagnost
 gpp_assert_true( false === strpos( $diagnostic_json, 'fields' ), 'Diagnostics projection must exclude the host field inventory.' );
 gpp_assert_true( false === strpos( $diagnostic_json, 'SECRET-PERSON-VALUE' ), 'Diagnostics projection must remain non-PII.' );
 
+// The diagnostic projection must not turn a historical PROVEN label into
+// evidence for a different immutable version, or equate mapping with readiness.
+$scope_store = new GppBindingHealthMemoryStore();
+$scope_lifecycle = new BindingSetLifecycle( $scope_store, new EvidenceReferenceGate( array( 'unit:initial' ) ) );
+$scope_artifact = gpp_bh_binding();
+$scope_ref = \GravityPresentationProfiles\SRWF\GravityFlow\InboxRuntimeEvidence::availabilityRef(
+    $scope_artifact, 'student.full_name', $scope_artifact['bindings'][0]['source_ref']
+);
+$scope_artifact['runtime_claims'][0]['evidence_refs'] = array( $scope_ref );
+$scope_artifact['provenance']['evidence_refs'][] = $scope_ref;
+$scope_service = new BindingHealthService( $scope_lifecycle, $visual, $inventory_reader, $evaluator );
+$scope_activate = static function ( $artifact ) use ( $scope_lifecycle ) {
+    $scope_lifecycle->import( $artifact );
+    $scope_lifecycle->activate( array(
+        'context' => $artifact['context'],
+        'binding_set_id' => $artifact['binding_set_id'],
+        'binding_set_version' => $artifact['binding_set_version'],
+    ) );
+};
+$scope_activate( $scope_artifact );
+$scope_original = $scope_lifecycle->export( $scope_artifact['binding_set_id'], '1.0.0' );
+$scope_fact = gpp_bh_fact( $scope_service->diagnosticFacts()['contexts'][0]['facts'], 'student.full_name' );
+gpp_assert_same( 'matches_active_artifact', $scope_fact['runtime_claims'][0]['inbox_reference_state'], 'Exact reference matches only the identified active artifact.' );
+gpp_assert_same( 'active_artifact_reference_only', $scope_fact['runtime_claims'][0]['evidence_scope'], 'Matching reference does not prove live readiness.' );
+$scope_next = $scope_artifact;
+$scope_next['binding_set_version'] = '1.0.1';
+$scope_activate( $scope_next );
+$scope_fact = gpp_bh_fact( $scope_service->diagnosticFacts()['contexts'][0]['facts'], 'student.full_name' );
+gpp_assert_same( 'PROVEN', $scope_fact['runtime_claims'][0]['evidence_state'], 'Historical label remains truthful and immutable.' );
+gpp_assert_same( 'no_matching_reference', $scope_fact['runtime_claims'][0]['inbox_reference_state'], 'Copied prior reference is not current exact evidence.' );
+gpp_assert_same( $scope_original, $scope_lifecycle->export( $scope_artifact['binding_set_id'], '1.0.0' ), 'Diagnostic reads preserve history byte-for-byte.' );
+gpp_assert_true( false === strpos( json_encode( $scope_service->diagnosticFacts() ), $scope_ref ), 'Diagnostic projection omits raw evidence refs.' );
+$scope_next['binding_set_version'] = '1.0.2';
+$scope_next['runtime_claims'][0]['evidence_state'] = 'NOT_PROVEN';
+$scope_next['runtime_claims'][0]['evidence_refs'] = array();
+$scope_activate( $scope_next );
+$scope_fact = gpp_bh_fact( $scope_service->diagnosticFacts()['contexts'][0]['facts'], 'student.full_name' );
+gpp_assert_same( 'not_proven', $scope_fact['runtime_claims'][0]['inbox_reference_state'], 'Unproven claims receive no current proof.' );
+
 echo "BINDING_HEALTH_MANAGEMENT_TESTS_PASS\n";

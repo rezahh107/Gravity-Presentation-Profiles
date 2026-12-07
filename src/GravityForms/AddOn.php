@@ -819,6 +819,7 @@ final class AddOn extends \GFAddOn {
             return;
         }
 
+        echo '<p>' . esc_html__( 'Mapping health describes the configured source, not live surface readiness or entry permission. Stored runtime claims are historical; matching an active artifact reference is not a live availability check.', 'gravity-presentation-profiles' ) . '</p>';
         foreach ( $health['contexts'] as $context ) {
             $form_name = ! empty( $context['form_title'] ) ? $context['form_title'] : sprintf( __( 'Form %s', 'gravity-presentation-profiles' ), $context['form_id'] );
             echo '<h4>' . esc_html( $form_name ) . '</h4>';
@@ -826,7 +827,7 @@ final class AddOn extends \GFAddOn {
             echo '<table class="widefat striped" data-gpp-binding-management><thead><tr>';
             echo '<th>' . esc_html__( 'Canonical meaning', 'gravity-presentation-profiles' ) . '</th>';
             echo '<th>' . esc_html__( 'Current host source', 'gravity-presentation-profiles' ) . '</th>';
-            echo '<th>' . esc_html__( 'Health', 'gravity-presentation-profiles' ) . '</th>';
+            echo '<th>' . esc_html__( 'Mapping health', 'gravity-presentation-profiles' ) . '</th>';
             echo '<th>' . esc_html__( 'Mapping', 'gravity-presentation-profiles' ) . '</th>';
             echo '</tr></thead><tbody>';
             foreach ( $context['facts'] as $fact ) {
@@ -837,6 +838,15 @@ final class AddOn extends \GFAddOn {
                 echo '<td><strong>' . esc_html( $this->bindingHealthLabel( $fact['status'] ) ) . '</strong>';
                 if ( ! empty( $fact['reason'] ) ) {
                     echo '<br><small><code>' . esc_html( $fact['reason'] ) . '</code></small>';
+                }
+                foreach ( $fact['runtime_claims'] as $claim ) {
+                    echo '<br><small>' . esc_html__( 'Stored runtime claim:', 'gravity-presentation-profiles' ) . ' <code>'
+                        . esc_html( $claim['claim'] . ' / ' . $claim['evidence_state'] ) . '</code>';
+                    if ( 'active_artifact_reference_only' === $claim['evidence_scope'] ) {
+                        echo ' — ' . esc_html__( 'Inbox reference:', 'gravity-presentation-profiles' ) . ' <code>'
+                            . esc_html( $claim['inbox_reference_state'] ) . '</code>';
+                    }
+                    echo '</small>';
                 }
                 echo '</td><td>' . $this->bindingManagementMarkup( $context, $fact ) . '</td></tr>';
             }
