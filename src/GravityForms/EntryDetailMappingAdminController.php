@@ -72,6 +72,7 @@ final class EntryDetailMappingAdminController {
                 'context_key' => $context['context_key'],
                 'binding_set_id' => $context['binding_set_id'],
                 'binding_set_version' => $context['binding_set_version'],
+                'binding_revision' => $context['binding_revision'],
             )
         );
         $prefix = 'gpp_entry_detail_context[' . $token . ']';
@@ -94,6 +95,7 @@ final class EntryDetailMappingAdminController {
         echo '<input type="hidden" name="' . esc_attr( $prefix . '[context_key]' ) . '" value="' . esc_attr( $context['context_key'] ) . '">';
         echo '<input type="hidden" name="' . esc_attr( $prefix . '[binding_set_id]' ) . '" value="' . esc_attr( $context['binding_set_id'] ) . '">';
         echo '<input type="hidden" name="' . esc_attr( $prefix . '[binding_set_version]' ) . '" value="' . esc_attr( $context['binding_set_version'] ) . '">';
+        echo '<input type="hidden" name="' . esc_attr( $prefix . '[binding_revision]' ) . '" value="' . esc_attr( $context['binding_revision'] ) . '">';
         echo '<input type="hidden" name="' . esc_attr( $prefix . '[package_id]' ) . '" value="' . esc_attr( $profile['package_id'] ) . '">';
         echo '<input type="hidden" name="' . esc_attr( $prefix . '[package_version]' ) . '" value="' . esc_attr( $profile['package_version'] ) . '">';
         echo '<input type="hidden" name="' . esc_attr( $prefix . '[profile_id]' ) . '" value="' . esc_attr( $profile['profile_id'] ) . '">';
@@ -228,7 +230,8 @@ final class EntryDetailMappingAdminController {
                     'binding_set_id' => $expected['binding_set_id'],
                     'binding_set_version' => $expected['binding_set_version'],
                     'mappings' => $mappings,
-                )
+                ),
+                $expected['binding_revision']
             );
         } catch ( LifecycleException $exception ) {
             wp_die( esc_html( $exception->getMessage() ), esc_html__( 'Entry Detail mapping change rejected', 'gravity-presentation-profiles' ), array( 'response' => 409 ) );
@@ -270,7 +273,7 @@ final class EntryDetailMappingAdminController {
     }
 
     private static function submittedIdentity( $submitted ) {
-        $keys = array( 'context_key', 'binding_set_id', 'binding_set_version', 'package_id', 'package_version', 'profile_id' );
+        $keys = array( 'context_key', 'binding_set_id', 'binding_set_version', 'binding_revision', 'package_id', 'package_version', 'profile_id' );
         $result = array();
         foreach ( $keys as $key ) {
             if ( ! isset( $submitted[ $key ] ) || ! is_scalar( $submitted[ $key ] ) ) {
@@ -281,17 +284,21 @@ final class EntryDetailMappingAdminController {
                 throw new LifecycleException( 'entry_detail_mapping_invalid_submission', 'Entry Detail mapping identity is incomplete. Refresh and try again.' );
             }
         }
+        if ( ! ctype_digit( $result['binding_revision'] ) || (string) (int) $result['binding_revision'] !== $result['binding_revision'] ) {
+            throw new LifecycleException( 'entry_detail_mapping_invalid_submission', 'Entry Detail binding revision is invalid. Refresh and try again.' );
+        }
+        $result['binding_revision'] = (int) $result['binding_revision'];
         return $result;
     }
 
     private static function contextToken( $identity ) {
-        foreach ( array( 'context_key', 'binding_set_id', 'binding_set_version' ) as $key ) {
+        foreach ( array( 'context_key', 'binding_set_id', 'binding_set_version', 'binding_revision' ) as $key ) {
             if ( ! isset( $identity[ $key ] ) || ! is_scalar( $identity[ $key ] ) ) {
                 return '';
             }
         }
         return substr(
-            hash( 'sha256', implode( '|', array( (string) $identity['context_key'], (string) $identity['binding_set_id'], (string) $identity['binding_set_version'] ) ) ),
+            hash( 'sha256', implode( '|', array( (string) $identity['context_key'], (string) $identity['binding_set_id'], (string) $identity['binding_set_version'], (string) $identity['binding_revision'] ) ) ),
             0,
             24
         );
@@ -310,7 +317,7 @@ final class EntryDetailMappingAdminController {
             if ( $context['context_key'] !== $expected['context_key'] ) {
                 continue;
             }
-            if ( $context['binding_set_id'] !== $expected['binding_set_id'] || $context['binding_set_version'] !== $expected['binding_set_version'] ) {
+            if ( $context['binding_set_id'] !== $expected['binding_set_id'] || $context['binding_set_version'] !== $expected['binding_set_version'] || $context['binding_revision'] !== $expected['binding_revision'] ) {
                 throw new LifecycleException( 'entry_detail_mapping_context_changed', 'The active EnvironmentBindingSet changed after this page loaded. Reload before saving mappings.' );
             }
             return $context;

@@ -354,7 +354,8 @@ final class AddOn extends \GFAddOn {
                             'binding_set_version' => $action['binding_set_version'],
                             'semantic_slot_key' => $action['semantic_slot_key'],
                             'field_id' => $action['field_id'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 } else {
                     $this->bindingRepairService()->unmapField(
@@ -363,7 +364,8 @@ final class AddOn extends \GFAddOn {
                             'binding_set_id' => $action['binding_set_id'],
                             'binding_set_version' => $action['binding_set_version'],
                             'semantic_slot_key' => $action['semantic_slot_key'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 }
                 return;
@@ -383,7 +385,8 @@ final class AddOn extends \GFAddOn {
                             'semantic_slot_key' => $action['semantic_slot_key'],
                             'canonical_option' => $action['canonical_option'],
                             'host_raw_value' => $action['host_raw_value'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 } else {
                     $this->bindingRepairService()->clearPrintOption(
@@ -393,7 +396,8 @@ final class AddOn extends \GFAddOn {
                             'binding_set_version' => $action['binding_set_version'],
                             'semantic_slot_key' => $action['semantic_slot_key'],
                             'canonical_option' => $action['canonical_option'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 }
                 return;
@@ -407,7 +411,8 @@ final class AddOn extends \GFAddOn {
                         'binding_set_version' => $action['binding_set_version'],
                         'expected_binding_set_id' => $action['expected_binding_set_id'],
                         'expected_binding_set_version' => $action['expected_binding_set_version'],
-                    )
+                    ),
+                    $action['binding_revision']
                 );
                 return;
             }
@@ -878,6 +883,7 @@ final class AddOn extends \GFAddOn {
             'context_key' => $context['context_key'],
             'binding_set_id' => $context['binding_set_id'],
             'binding_set_version' => $context['binding_set_version'],
+            'binding_revision' => $context['binding_revision'],
             'semantic_slot_key' => $fact['semantic_slot_key'],
         );
         $unmap = array_merge( array( 'action' => 'unmap' ), $common );
@@ -933,6 +939,7 @@ final class AddOn extends \GFAddOn {
             'context_key' => $context['context_key'],
             'binding_set_id' => $context['binding_set_id'],
             'binding_set_version' => $context['binding_set_version'],
+            'binding_revision' => $context['binding_revision'],
             'semantic_slot_key' => $slot,
         );
 
@@ -1343,6 +1350,7 @@ final class AddOn extends \GFAddOn {
                             'binding_set_version' => $rollback['binding_set_version'],
                             'expected_binding_set_id' => $rollback['expected_binding_set_id'],
                             'expected_binding_set_version' => $rollback['expected_binding_set_version'],
+                            'binding_revision' => $rollback['binding_revision'],
                         )
                     ),
                 );
@@ -1389,6 +1397,10 @@ final class AddOn extends \GFAddOn {
 
         $actual = array_keys( $payload );
         $expected = $expected_by_action[ $payload['action'] ];
+        $expected[] = 'binding_revision';
+        if ( ! isset( $payload['binding_revision'] ) || ! is_int( $payload['binding_revision'] ) || $payload['binding_revision'] < 0 ) {
+            return null;
+        }
         sort( $actual, SORT_STRING );
         sort( $expected, SORT_STRING );
         return $actual === $expected ? $payload : null;
@@ -1399,9 +1411,9 @@ final class AddOn extends \GFAddOn {
             return '';
         }
         if ( in_array( $action['action'], array( 'repair', 'unmap' ), true ) ) {
-            $parts = array( 'mapping', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['semantic_slot_key'] );
+            $parts = array( 'mapping', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['binding_revision'], $action['semantic_slot_key'] );
         } elseif ( in_array( $action['action'], array( 'print_option', 'clear_print_option' ), true ) ) {
-            $parts = array( 'print', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['semantic_slot_key'], $action['canonical_option'] );
+            $parts = array( 'print', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['binding_revision'], $action['semantic_slot_key'], $action['canonical_option'] );
         } else {
             return '';
         }

@@ -98,6 +98,7 @@ final class GppPr2RenderedHealth {
                     'context_key' => 'pr2-context',
                     'binding_set_id' => 'pr2.delta',
                     'binding_set_version' => '1.0.1',
+                    'binding_revision' => 42,
                     'form_id' => 77,
                     'form_title' => 'SRWF Registration',
                     'fields' => $this->inventory['fields'],

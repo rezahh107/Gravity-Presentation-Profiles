@@ -36,13 +36,14 @@ final class BindingRepairService {
         );
     }
 
-    public function repairField( $request ) {
+    public function repairField( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array( 'context_key', 'binding_set_id', 'binding_set_version', 'semantic_slot_key', 'field_id' ),
             'binding repair request'
         );
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $current_binding = $this->bindingForSlot( $artifact, $request['semantic_slot_key'] );
@@ -115,9 +116,9 @@ final class BindingRepairService {
             new EvidenceReferenceGate( $this->fallback_refs )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
+        $lifecycle->import( $next, $snapshot['revision'] );
         $this->evidence_store->recordConfirmation( $next, $request['semantic_slot_key'], $new_source );
-        $this->activateNext( $lifecycle, $next, $request );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'REPAIRED_AND_ACTIVATED',
@@ -133,7 +134,7 @@ final class BindingRepairService {
      * binding in the immutable artifact. This never guesses or substitutes a
      * replacement source.
      */
-    public function unmapField( $request ) {
+    public function unmapField( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array( 'context_key', 'binding_set_id', 'binding_set_version', 'semantic_slot_key' ),
@@ -141,6 +142,7 @@ final class BindingRepairService {
         );
 
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $current_binding = $this->bindingForSlot( $artifact, $request['semantic_slot_key'] );
@@ -185,8 +187,8 @@ final class BindingRepairService {
             new EvidenceReferenceGate( $this->fallback_refs )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
-        $this->activateNext( $lifecycle, $next, $request );
+        $lifecycle->import( $next, $snapshot['revision'] );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'UNMAPPED_AND_ACTIVATED',
@@ -209,7 +211,7 @@ final class BindingRepairService {
      * the administrator confirms a value the form actually defines rather than
      * typing one. Nothing is inferred from a choice label.
      */
-    public function confirmPrintOption( $request ) {
+    public function confirmPrintOption( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array(
@@ -225,6 +227,7 @@ final class BindingRepairService {
         $this->requireCanonicalPrintOption( $request['semantic_slot_key'], $request['canonical_option'] );
 
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current  = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $source = $this->boundFieldSource( $artifact, $request['semantic_slot_key'] );
@@ -331,9 +334,9 @@ final class BindingRepairService {
             new EvidenceReferenceGate( array_merge( $this->fallback_refs, $binding_refs ) )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
+        $lifecycle->import( $next, $snapshot['revision'] );
         $this->evidence_store->recordConfirmation( $next, $request['semantic_slot_key'], $source, $discriminator );
-        $this->activateNext( $lifecycle, $next, $request );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'PRINT_OPTION_CONFIRMED',
@@ -350,7 +353,7 @@ final class BindingRepairService {
      * Other confirmed canonical options remain explicit and are re-evidenced as
      * the resulting map for the new immutable binding-set version.
      */
-    public function clearPrintOption( $request ) {
+    public function clearPrintOption( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array( 'context_key', 'binding_set_id', 'binding_set_version', 'semantic_slot_key', 'canonical_option' ),
@@ -359,6 +362,7 @@ final class BindingRepairService {
         $this->requireCanonicalPrintOption( $request['semantic_slot_key'], $request['canonical_option'] );
 
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $source = $this->boundFieldSource( $artifact, $request['semantic_slot_key'] );
@@ -434,11 +438,11 @@ final class BindingRepairService {
             new EvidenceReferenceGate( array_merge( $this->fallback_refs, $binding_refs ) )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
+        $lifecycle->import( $next, $snapshot['revision'] );
         if ( null !== $ref ) {
             $this->evidence_store->recordConfirmation( $next, $request['semantic_slot_key'], $source, $discriminator );
         }
-        $this->activateNext( $lifecycle, $next, $request );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'PRINT_OPTION_CLEARED',
@@ -450,7 +454,7 @@ final class BindingRepairService {
         );
     }
 
-    public function rollback( $request ) {
+    public function rollback( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array(
@@ -463,6 +467,7 @@ final class BindingRepairService {
             'binding rollback request'
         );
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         if ( empty( $snapshot['activations'][ $request['context_key'] ] ) ) {
             throw new LifecycleException( 'rollback_context_inactive', 'The binding context is not active.' );
         }
@@ -490,7 +495,8 @@ final class BindingRepairService {
                     'binding_set_id' => $request['expected_binding_set_id'],
                     'binding_set_version' => $request['expected_binding_set_version'],
                 ),
-            )
+            ),
+            $snapshot['revision']
         );
 
         return array(
@@ -613,7 +619,7 @@ final class BindingRepairService {
         }
     }
 
-    private function activateNext( BindingSetLifecycle $lifecycle, $next, $request ) {
+    private function activateNext( BindingSetLifecycle $lifecycle, $next, $request, $expected_revision ) {
         $lifecycle->activateIfCurrent(
             array(
                 'context' => $next['context'],
@@ -623,7 +629,8 @@ final class BindingRepairService {
                     'binding_set_id' => $request['binding_set_id'],
                     'binding_set_version' => $request['binding_set_version'],
                 ),
-            )
+            ),
+            $expected_revision
         );
     }
 

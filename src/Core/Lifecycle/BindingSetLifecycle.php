@@ -20,7 +20,7 @@ final class BindingSetLifecycle {
         $this->evidence_gate = $evidence_gate;
     }
 
-    public function import( $artifact ) {
+    public function import( $artifact, ?int $expected_revision = null ) {
         try {
             EnvironmentBindingSet::validate( $artifact );
             $canonical = json_decode( EnvironmentBindingSet::canonicalJson( $artifact ), true );
@@ -32,6 +32,7 @@ final class BindingSetLifecycle {
         $binding_set_id = $canonical['binding_set_id'];
         $version        = $canonical['binding_set_version'];
         $state          = $this->loadState();
+        self::requireRevision( $state, $expected_revision );
 
         if ( isset( $state['installed'][ $binding_set_id ][ $version ] ) ) {
             $existing = $state['installed'][ $binding_set_id ][ $version ];
@@ -133,16 +134,16 @@ final class BindingSetLifecycle {
         return $this->changeActivation( $request, 'BINDING_ACTIVATE' );
     }
 
-    public function activateIfCurrent( $request ) {
-        return $this->changeActivation( $request, 'BINDING_ACTIVATE', true );
+    public function activateIfCurrent( $request, ?int $expected_revision = null ) {
+        return $this->changeActivation( $request, 'BINDING_ACTIVATE', true, $expected_revision );
     }
 
     public function rollback( $request ) {
         return $this->changeActivation( $request, 'BINDING_ROLLBACK' );
     }
 
-    public function rollbackIfCurrent( $request ) {
-        return $this->changeActivation( $request, 'BINDING_ROLLBACK', true );
+    public function rollbackIfCurrent( $request, ?int $expected_revision = null ) {
+        return $this->changeActivation( $request, 'BINDING_ROLLBACK', true, $expected_revision );
     }
 
     public function deactivate( $request ) {
@@ -237,7 +238,7 @@ final class BindingSetLifecycle {
         }
     }
 
-    private function changeActivation( $request, $event, $require_expected_current = false ) {
+    private function changeActivation( $request, $event, $require_expected_current = false, ?int $expected_revision = null ) {
         $expected_keys = array( 'context', 'binding_set_id', 'binding_set_version' );
         if ( $require_expected_current ) {
             $expected_keys[] = 'expected_current_activation';
@@ -248,6 +249,7 @@ final class BindingSetLifecycle {
         $binding_set_version = $request['binding_set_version'];
         $context_key         = $this->contextKey( $request['context'] );
         $state               = $this->loadState();
+        self::requireRevision( $state, $expected_revision );
 
         if ( $require_expected_current ) {
             $this->requireExpectedCurrentActivation( $state, $context_key, $request['expected_current_activation'] );
@@ -305,6 +307,18 @@ final class BindingSetLifecycle {
         $this->commitState( $state );
 
         return $state['activations'][ $context_key ];
+    }
+
+    // Identity alone cannot distinguish a version reactivated after rollback.
+    // The persisted monotonic revision covers the whole lifecycle state, so
+    // unrelated changes may conservatively require a settings refresh.
+    public static function requireRevision( $state, ?int $expected_revision ) {
+        if ( null !== $expected_revision && $state['revision'] !== $expected_revision ) {
+            throw new LifecycleException(
+                'stale_binding_management_action',
+                'Binding settings changed after this action was prepared. Refresh the page and try again.'
+            );
+        }
     }
 
     private function requireExpectedCurrentActivation( $state, $context_key, $expected ) {

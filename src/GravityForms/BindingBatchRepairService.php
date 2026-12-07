@@ -43,7 +43,7 @@ final class BindingBatchRepairService {
         );
     }
 
-    public function repairFields( $request ) {
+    public function repairFields( $request, ?int $expected_revision = null ) {
         $this->requireExactKeys(
             $request,
             array( 'context_key', 'binding_set_id', 'binding_set_version', 'mappings' ),
@@ -54,6 +54,7 @@ final class BindingBatchRepairService {
         }
 
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current  = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $form_id  = $artifact['context']['form_source_ref']['form_id'];
@@ -155,7 +156,7 @@ final class BindingBatchRepairService {
             new EvidenceReferenceGate( $this->fallback_refs )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
+        $lifecycle->import( $next, $snapshot['revision'] );
         foreach ( $confirmations as $slot_key => $confirmation ) {
             $this->evidence_store->recordConfirmation( $next, $slot_key, $confirmation['source_ref'] );
         }
@@ -168,7 +169,8 @@ final class BindingBatchRepairService {
                     'binding_set_id' => $request['binding_set_id'],
                     'binding_set_version' => $request['binding_set_version'],
                 ),
-            )
+            ),
+            $snapshot['revision'] + 1
         );
 
         return array(

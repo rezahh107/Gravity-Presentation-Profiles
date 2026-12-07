@@ -91,6 +91,7 @@ final class EntryDetailMappingService {
                 'context_key' => $context_key,
                 'binding_set_id' => $id,
                 'binding_set_version' => $version,
+                'binding_revision' => $state['revision'],
                 'form_id' => $form_id,
                 'form_title' => isset( $inventory['form_title'] ) ? $inventory['form_title'] : null,
                 'form_exists' => ! empty( $inventory['form_exists'] ),

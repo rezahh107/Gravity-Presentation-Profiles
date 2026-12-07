@@ -204,6 +204,7 @@ $binding_lifecycle->import( $v1 );
 $binding_lifecycle->import( $v2 );
 $binding_lifecycle->activate( gpp_cas_activation_request( $v1 ) );
 $context_key = $binding_lifecycle->contextKey( $v1['context'] );
+$old_management_revision = $binding_lifecycle->snapshot()['revision'];
 $evidence_store->before_commit = static function () use ( $binding_store, $v2 ) {
     $concurrent = new BindingSetLifecycle( $binding_store, new EvidenceReferenceGate( array( 'unit:cas' ) ) );
     $concurrent->activate( gpp_cas_activation_request( $v2 ) );
@@ -296,6 +297,24 @@ $repair->rollback(
 $post_positive_rollback = ( new BindingSetLifecycle( $binding_store, new EvidenceReferenceGate( array() ) ) )->snapshot();
 gpp_assert_same( '1.0.0', $post_positive_rollback['activations'][ $context_key ]['binding_set_version'], 'A fresh rollback generated against the still-current activation must reactivate the exact target.' );
 echo "BINDING_POSITIVE_ROLLBACK_CONTROL_PASS\n";
+$old_request = array(
+    'context_key' => $context_key,
+    'binding_set_id' => 'cas.bindings',
+    'binding_set_version' => '1.0.0',
+    'semantic_slot_key' => 'student.full_name',
+    'field_id' => 3,
+);
+$old_evidence = $evidence_store->load();
+gpp_cas_expect_reason(
+    'stale_binding_management_action',
+    static function () use ( $repair, $old_request, $old_management_revision ) {
+        $repair->repairField( $old_request, $old_management_revision );
+    },
+    'A prior management observation remains stale even after the same immutable version is restored.'
+);
+gpp_assert_same( $post_positive_rollback, $binding_store->load(), 'Stale revision is rejected before any binding mutation.' );
+gpp_assert_same( $old_evidence, $evidence_store->load(), 'Stale revision is rejected before recording evidence.' );
+echo "BINDING_MANAGEMENT_REVISION_CONTROL_PASS\n";
 
 // Positive repair control after rollback. The stale repair left 1.0.1 inert, so
 // the deterministic next immutable patch is 1.0.2.
@@ -306,7 +325,8 @@ $result = $repair->repairField(
         'binding_set_version' => '1.0.0',
         'semantic_slot_key' => 'student.full_name',
         'field_id' => 3,
-    )
+    ),
+    $post_positive_rollback['revision']
 );
 gpp_assert_same( '1.0.2', $result['binding_set_version'], 'Fresh repair must skip the already-installed inert stale candidate and create the next immutable patch version.' );
 $post_positive_repair = ( new BindingSetLifecycle( $binding_store, new EvidenceReferenceGate( array() ) ) )->snapshot();

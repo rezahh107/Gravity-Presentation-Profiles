@@ -61,6 +61,7 @@ final class BindingHealthService {
                 'context_key' => $context_key,
                 'binding_set_id' => $id,
                 'binding_set_version' => $version,
+                'binding_revision' => $binding_state['revision'],
                 'form_id' => $form_id,
                 'form_title' => $inventory['form_title'],
                 'fields' => $inventory['fields'],
@@ -339,6 +340,7 @@ final class BindingHealthService {
                 'binding_set_version' => $version,
                 'expected_binding_set_id' => $current['binding_set_id'],
                 'expected_binding_set_version' => $current['binding_set_version'],
+                'binding_revision' => $state['revision'],
                 'form_id' => $form_id,
                 'form_title' => $inventory['form_title'],
             );
