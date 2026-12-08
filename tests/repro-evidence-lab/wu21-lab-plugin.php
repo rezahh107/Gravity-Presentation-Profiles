@@ -267,16 +267,15 @@ if ( isset( $_GET['page'] ) && 'gf_settings' === $_GET['page'] ) {
     );
 }
 
-// GPP18: an armed, single synthetic host-observation exception inside an actual
-// authorized settings POST. This is a laboratory fault model, not an actual
-// outage, no product state injection and no replacement of the GF API.
-// Public host seam: https://docs.gravityforms.com/gform_form_post_get_meta/
-add_filter( 'gform_form_post_get_meta', static function ( $form ) {
+// GPP18: model a read failure at the inventory's native read boundary.
+// No production runtime fault flag or hook: only the disposable MU adapter
+// composes the real repair service for this one authorized settings POST.
+add_action( 'admin_init', static function () {
     if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! is_admin()
         || 'gf_settings' !== ( $_GET['page'] ?? '' )
         || 'gravity-presentation-profiles' !== ( $_GET['subview'] ?? '' )
         || ! isset( $_POST['gpp_binding_row_action'] )
-        || ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( '127.0.0.1', 'localhost' ), true ) ) return $form;
+        || ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( '127.0.0.1', 'localhost' ), true ) ) return;
     $fault = get_option( 'gpp18_wu21_host_fault', false );
     $manifest = get_option( 'gpp_wu21_fixture_manifest', false );
     if ( ! is_array( $fault ) || 0 !== $fault['hit'] || ! is_array( $manifest )
@@ -284,20 +283,36 @@ add_filter( 'gform_form_post_get_meta', static function ( $form ) {
         || ! is_array( get_option( 'gpp18_wu21_connected_host_backup', false ) )
         || (int) $fault['form_id'] !== (int) $manifest['forms'][0]['form_id']
         || (int) $fault['user_id'] !== (int) $manifest['operator']['id']
-        || get_current_user_id() !== (int) $fault['user_id']
-        || ! is_array( $form ) || (int) ( $form['id'] ?? 0 ) !== (int) $fault['form_id'] ) return $form;
-    $inventory = false;
-    $repair = false;
-    $native_api = false;
-    foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 32 ) as $frame ) {
-        $class = $frame['class'] ?? '';
-        $method = $frame['function'] ?? '';
-        if ( 'GravityPresentationProfiles\\GravityForms\\GravityFormsFieldInventory' === $class && 'load' === $method ) $inventory = true;
-        if ( 'GravityPresentationProfiles\\GravityForms\\BindingRepairService' === $class && $fault['action'] === $method ) $repair = true;
-        if ( 'GFAPI' === $class && 'get_form' === $method ) $native_api = true;
-    }
-    if ( ! $inventory || ! $repair || ! $native_api ) return $form;
-    $fault['hit'] = 1;
-    if ( ! update_option( 'gpp18_wu21_host_fault', $fault, false ) ) throw new RuntimeException( 'GPP18 test fault witness could not be stored.' );
-    throw new RuntimeException( 'GPP18_SYNTHETIC_HOST_READ_EXCEPTION' );
-}, 999, 1 );
+        || get_current_user_id() !== (int) $fault['user_id'] ) return;
+    $inventory = new \GravityPresentationProfiles\GravityForms\GravityFormsFieldInventory(
+        static function ( $form_id ) use ( $fault ) {
+            $form = \GFAPI::get_form( $form_id );
+            $operation = false;
+            foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 24 ) as $frame ) {
+                if ( 'GravityPresentationProfiles\\GravityForms\\BindingRepairService' === ( $frame['class'] ?? '' )
+                    && $fault['action'] === ( $frame['function'] ?? '' ) ) $operation = true;
+            }
+            if ( ! $operation || (int) $form_id !== (int) $fault['form_id'] || 1 === $fault['hit'] ) return $form;
+            if ( ! is_array( $form ) || (int) ( $form['id'] ?? 0 ) !== (int) $form_id ) {
+                throw new RuntimeException( 'GPP18 native read precondition not established.' );
+            }
+            $observed = get_option( 'gpp18_wu21_host_fault', false );
+            if ( ! is_array( $observed ) || 0 !== $observed['hit'] ) return $form;
+            $observed['hit'] = 1;
+            $observed['native_read_observed'] = true;
+            $observed['model'] = 'inventory_read_boundary_exception';
+            if ( ! update_option( 'gpp18_wu21_host_fault', $observed, false ) ) throw new RuntimeException( 'GPP18 test fault witness could not be stored.' );
+            throw new RuntimeException( 'GPP18_SYNTHETIC_HOST_READ_EXCEPTION' );
+        }
+    );
+    $service = new \GravityPresentationProfiles\GravityForms\BindingRepairService(
+        new \GravityPresentationProfiles\Core\Lifecycle\WordPressOptionStateStore( \GravityPresentationProfiles\Core\Lifecycle\BindingSetLifecycle::OPTION_NAME ),
+        new \GravityPresentationProfiles\Core\Lifecycle\WordPressOptionStateStore( \GravityPresentationProfiles\Core\Lifecycle\AdminBindingEvidenceStore::OPTION_NAME ),
+        $inventory
+    );
+    // The test-only adapter replaces the request-local dependency, not the
+    // service logic, host form data, persisted authority or settings callback.
+    $addon = \GravityPresentationProfiles\GravityForms\AddOn::get_instance();
+    $property = new ReflectionProperty( $addon, 'binding_repair_service' );
+    $property->setValue( $addon, $service );
+}, 0 );

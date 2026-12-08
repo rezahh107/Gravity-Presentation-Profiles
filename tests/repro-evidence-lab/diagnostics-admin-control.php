@@ -253,7 +253,8 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp1
             else delete_user_meta( $user_id, 'locale' );
             if ( false !== get_option( $fault_key, false ) ) throw new RuntimeException( 'Synthetic fault could not be disarmed.' );
             gpp_diag_json( array( 'status' => 'disarmed', 'hit' => $fault['hit'], 'action' => $fault['action'],
-                'locale' => $fault['locale'], 'unchanged' => $fingerprints() === $fault['fingerprints'] ) );
+                'locale' => $fault['locale'], 'unchanged' => $fingerprints() === $fault['fingerprints'],
+                'native_read_observed' => $fault['native_read_observed'] ?? false, 'model' => $fault['model'] ?? null ) );
             return;
         }
         if ( false !== $fault || ! is_file( WPMU_PLUGIN_DIR . '/wu21-lab-plugin.php' ) ) throw new RuntimeException( 'Synthetic host fault already armed or lab observer unavailable.' );

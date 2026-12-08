@@ -154,7 +154,7 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
         proof = {message:expectedMessage, locale:armed.locale};
       } finally {
         const witness = control('gpp18-fault-disarm');
-        if (witness.status!=='disarmed' || witness.hit!==1 || !witness.unchanged) throw new Error('Host fault was not observed on exact real service path or altered authoritative stores: '+JSON.stringify(witness));
+        if (witness.status!=='disarmed' || witness.hit!==1 || !witness.unchanged || witness.native_read_observed!==true || witness.model!=='inventory_read_boundary_exception') throw new Error('Host fault was not observed on exact real service path or altered authoritative stores: '+JSON.stringify(witness));
         if (proof) proof.witness = witness;
       }
       const after = control('gpp18-observe');
@@ -182,33 +182,49 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
     assertStage(baseline, {}, null);
     stages.push({stage:'baseline', persisted:baseline, browser:await observeConnectedBrowser(page, fixture, false, baseUrl, installedFixture, viewerPage, baseline)});
     await page.goto(settingsUrl, {waitUntil:'networkidle'});
-    if (!installedFixture) {
-      hostFaults.push(await rejectHostRead('confirm','raw: GPP18-F-01',"The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.",baseline));
-      await page.goto(settingsUrl,{waitUntil:'networkidle'});
-    }
     const confirmMs = await submitPrintChoice(page, fixture, 'raw: GPP18-F-01');
     const confirmed = control('gpp18-observe');
     assertStage(confirmed, {female:fixture.raw}, baseline);
     stages.push({stage:'confirmed', persisted:confirmed, browser:await observeConnectedBrowser(page, fixture, true, baseUrl, installedFixture, viewerPage, confirmed), admin_roundtrip_ms:confirmMs});
     await page.goto(settingsUrl, {waitUntil:'networkidle'});
-    if (!installedFixture) {
-      hostFaults.push(await rejectHostRead('clear','تأیید نشده',"خواندن فرم تنظیم‌شده برای حفظ آمادگی Inbox ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. فرم را بررسی کنید و پس از در دسترس شدن میزبان دوباره تلاش کنید.",confirmed));
-      await page.goto(settingsUrl,{waitUntil:'networkidle'});
-    }
     const clearMs = await submitPrintChoice(page, fixture, 'Not confirmed');
     const cleared = control('gpp18-observe');
     assertStage(cleared, {}, confirmed);
     stages.push({stage:'cleared', persisted:cleared, browser:await observeConnectedBrowser(page, fixture, false, baseUrl, installedFixture, viewerPage, cleared), admin_roundtrip_ms:clearMs});
     if (!installedFixture) {
-      growth = control('gpp18-growth');
-      if (growth.status !== 'PASS') throw new Error('Bounded actual option persistence workload did not pass.');
-      console.log('GPP18_DB_GROWTH_PASS', JSON.stringify(growth));
+      // The independent storage and admin fault controls must both be attempted;
+      // a fault-model setup failure must not hide the storage result.
+      const independentFailures = [];
+      try {
+        growth = control('gpp18-growth');
+        if (growth.status !== 'PASS') throw new Error('Bounded actual option persistence workload did not pass.');
+        console.log('GPP18_DB_GROWTH_PASS', JSON.stringify(growth));
+      } catch (error) {
+        independentFailures.push('growth: '+String(error?.stack || error));
+      }
+      try {
+        hostFaults.push(await rejectHostRead('confirm','raw: GPP18-F-01',"The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.",cleared));
+        await page.goto(settingsUrl,{waitUntil:'networkidle'});
+        await submitPrintChoice(page,fixture,'raw: GPP18-F-01');
+        const retryConfirmed = control('gpp18-observe');
+        assertStage(retryConfirmed,{female:fixture.raw},cleared);
+        await observeConnectedBrowser(page,fixture,true,baseUrl,null,null,retryConfirmed);
+        hostFaults.push(await rejectHostRead('clear','تأیید نشده',"خواندن فرم تنظیم‌شده برای حفظ آمادگی Inbox ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. فرم را بررسی کنید و پس از در دسترس شدن میزبان دوباره تلاش کنید.",retryConfirmed));
+        await page.goto(settingsUrl,{waitUntil:'networkidle'});
+        await submitPrintChoice(page,fixture,'Not confirmed');
+        const retryCleared = control('gpp18-observe');
+        assertStage(retryCleared,{},retryConfirmed);
+        await observeConnectedBrowser(page,fixture,false,baseUrl,null,null,retryCleared);
+        console.log('GPP18_ADMIN_HOST_FAULT_RECOVERY_PASS',JSON.stringify(hostFaults));
+      } catch (error) {
+        independentFailures.push('host fault: '+String(error?.stack || error));
+      }
+      if (independentFailures.length) throw new Error(independentFailures.join('\n'));
     }
   } finally {
     const cleanup = control('gpp18-restore');
     if (fixture && cleanup.status!=='restored') throw new Error('Connected fixture restoration not observed.');
   }
-  if (!installedFixture) console.log('GPP18_ADMIN_HOST_FAULT_RECOVERY_PASS', JSON.stringify(hostFaults));
   console.log(installedFixture ? 'GPP18_CONNECTED_INSTALLED_ZIP_PASS' : 'GPP18_CONNECTED_ADMIN_PRINT_INBOX_PASS', JSON.stringify(stages.map(s=>({stage:s.stage,active:s.persisted.active,ready:s.persisted.readiness.ready,print:s.browser,option_bytes:s.persisted.option_bytes}))));
   return {source_linked_wordpress:!installedFixture, exact_installed_zip:!!installedFixture, stages, growth, host_faults:hostFaults, setup_between_edits:false, fixture_restored:true};
 
