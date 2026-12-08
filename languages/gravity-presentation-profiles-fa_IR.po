@@ -586,3 +586,9 @@ msgstr "راه‌اندازی جزئیات پرونده برای %s کامل ش�
 
 msgid "This confirms configuration only. Gravity Flow still decides who may access or act on each entry. Check Mapping & Binding Health for unresolved mappings."
 msgstr "این پیام فقط تأیید تنظیمات است. مجوز مشاهده یا اقدام روی هر پرونده همچنان با Gravity Flow است. برای نگاشت‌های حل‌نشده، بخش «نگاشت و سلامت اتصال» را بررسی کنید."
+
+msgid "The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry."
+msgstr "خواندن مطمئن فرم متصل ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. Gravity Forms را بررسی کنید و دوباره تلاش کنید."
+
+msgid "The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available."
+msgstr "خواندن فرم تنظیم‌شده برای حفظ آمادگی Inbox ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. فرم را بررسی کنید و پس از در دسترس شدن میزبان دوباره تلاش کنید."

@@ -74,5 +74,7 @@ foreach ( array( 'Declarative Profile Packages', 'Profile Package JSON', 'Produc
 }
 gpp_assert_same( 'ذخیره یک‌باره نگاشت‌های جزئیات پرونده', $entries['Save Entry Detail mappings'], 'Owner-approved Persian save wording must survive migration to native gettext.' );
 gpp_assert_true( strpos( $entries[''], 'charset=UTF-8' ) !== false, 'MO must declare UTF-8.' );
+gpp_assert_same( 'خواندن مطمئن فرم متصل ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. Gravity Forms را بررسی کنید و دوباره تلاش کنید.', $entries['The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.'] ?? null, 'Confirm host-observation failure has exact actionable Persian translation.' );
+gpp_assert_same( 'خواندن فرم تنظیم‌شده برای حفظ آمادگی Inbox ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. فرم را بررسی کنید و پس از در دسترس شدن میزبان دوباره تلاش کنید.', $entries['The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available.'] ?? null, 'Clear host-observation failure has exact actionable Persian translation.' );
 
 echo "IN_PLUGIN_HELP_LOCALIZATION_PASS\n";

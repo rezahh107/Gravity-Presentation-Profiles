@@ -131,6 +131,7 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
   const stages = [];
   let fixture = null;
   let growth = null;
+  const hostFaults = [];
   try {
     fixture = control(installedFixture ? 'gpp18-prepare-installed' : 'gpp18-prepare');
     await page.goto(settingsUrl, {waitUntil:'networkidle'});
@@ -141,6 +142,28 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
     // Print operation nor any observation may invoke Setup again.
     control('gpp18-qualify');
     const baseline = control('gpp18-observe');
+    const rejectHostRead = async (action, label, expectedMessage, before) => {
+      let proof;
+      try {
+        const armed = control('gpp18-fault-arm-'+action);
+        if (armed.status!=='armed') throw new Error('Host fault was not armed.');
+        await page.goto(settingsUrl,{waitUntil:'networkidle'});
+        await submitPrintChoice(page,fixture,label);
+        const body = await page.locator('body').innerText();
+        if (!body.includes(expectedMessage) || body.includes('GPP18_SYNTHETIC_HOST_READ_EXCEPTION')) throw new Error('Actionable localized host-read failure not visible or synthetic internals leaked.');
+        proof = {message:expectedMessage, locale:armed.locale};
+      } finally {
+        const witness = control('gpp18-fault-disarm');
+        if (witness.status!=='disarmed' || witness.hit!==1 || !witness.unchanged) throw new Error('Host fault was not observed on exact real service path or altered authoritative stores: '+JSON.stringify(witness));
+        if (proof) proof.witness = witness;
+      }
+      const after = control('gpp18-observe');
+      for (const k of ['active','revision','artifact_hash','readiness','required_refs','print_map','operator_ids','viewer_ids','visual_activations','original_hash','step_id']) {
+        if (JSON.stringify(after[k])!==JSON.stringify(before[k])) throw new Error('Host fault changed authoritative fact: '+k);
+      }
+      proof.consumer = await observeConnectedBrowser(page,fixture,action==='clear',baseUrl,null,null,after);
+      return proof;
+    };
     const assertStage = (observed, expected, previous) => {
       if (!observed.readiness?.ready || Object.keys(observed.required_refs).length !== 8
           || Object.values(observed.required_refs).some(x=>x!==true)) throw new Error('Connected current exact Inbox evidence is not ready.');
@@ -159,11 +182,19 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
     assertStage(baseline, {}, null);
     stages.push({stage:'baseline', persisted:baseline, browser:await observeConnectedBrowser(page, fixture, false, baseUrl, installedFixture, viewerPage, baseline)});
     await page.goto(settingsUrl, {waitUntil:'networkidle'});
+    if (!installedFixture) {
+      hostFaults.push(await rejectHostRead('confirm','raw: GPP18-F-01',"The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.",baseline));
+      await page.goto(settingsUrl,{waitUntil:'networkidle'});
+    }
     const confirmMs = await submitPrintChoice(page, fixture, 'raw: GPP18-F-01');
     const confirmed = control('gpp18-observe');
     assertStage(confirmed, {female:fixture.raw}, baseline);
     stages.push({stage:'confirmed', persisted:confirmed, browser:await observeConnectedBrowser(page, fixture, true, baseUrl, installedFixture, viewerPage, confirmed), admin_roundtrip_ms:confirmMs});
     await page.goto(settingsUrl, {waitUntil:'networkidle'});
+    if (!installedFixture) {
+      hostFaults.push(await rejectHostRead('clear','تأیید نشده',"خواندن فرم تنظیم‌شده برای حفظ آمادگی Inbox ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. فرم را بررسی کنید و پس از در دسترس شدن میزبان دوباره تلاش کنید.",confirmed));
+      await page.goto(settingsUrl,{waitUntil:'networkidle'});
+    }
     const clearMs = await submitPrintChoice(page, fixture, 'Not confirmed');
     const cleared = control('gpp18-observe');
     assertStage(cleared, {}, confirmed);
@@ -177,7 +208,8 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
     const cleanup = control('gpp18-restore');
     if (fixture && cleanup.status!=='restored') throw new Error('Connected fixture restoration not observed.');
   }
+  if (!installedFixture) console.log('GPP18_ADMIN_HOST_FAULT_RECOVERY_PASS', JSON.stringify(hostFaults));
   console.log(installedFixture ? 'GPP18_CONNECTED_INSTALLED_ZIP_PASS' : 'GPP18_CONNECTED_ADMIN_PRINT_INBOX_PASS', JSON.stringify(stages.map(s=>({stage:s.stage,active:s.persisted.active,ready:s.persisted.readiness.ready,print:s.browser,option_bytes:s.persisted.option_bytes}))));
-  return {source_linked_wordpress:!installedFixture, exact_installed_zip:!!installedFixture, stages, growth, setup_between_edits:false, fixture_restored:true};
+  return {source_linked_wordpress:!installedFixture, exact_installed_zip:!!installedFixture, stages, growth, host_faults:hostFaults, setup_between_edits:false, fixture_restored:true};
 
 }

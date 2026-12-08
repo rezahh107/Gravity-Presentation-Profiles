@@ -419,7 +419,15 @@ final class AddOn extends \GFAddOn {
 
             $this->setSettingsFieldError( $field, __( 'The selected binding management action is not supported.', 'gravity-presentation-profiles' ) );
         } catch ( LifecycleException $exception ) {
-            $this->setSettingsFieldError( $field, $exception->getMessage() );
+            // Translate the two admitted host-observation failures at the
+            // administrator boundary, not arbitrary internal exceptions.
+            $message = $exception->getMessage();
+            if ( 'print_option_host_observation_failed' === $exception->reasonCode() ) {
+                $message = __( 'The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.', 'gravity-presentation-profiles' );
+            } elseif ( 'inbox_retained_availability_host_unavailable' === $exception->reasonCode() ) {
+                $message = __( 'The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available.', 'gravity-presentation-profiles' );
+            }
+            $this->setSettingsFieldError( $field, $message );
         } catch ( \Throwable $exception ) {
             $this->setSettingsFieldError( $field, __( 'Binding management failed before the active mapping could be changed.', 'gravity-presentation-profiles' ) );
         }

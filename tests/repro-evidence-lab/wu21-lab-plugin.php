@@ -266,3 +266,38 @@ if ( isset( $_GET['page'] ) && 'gf_settings' === $_GET['page'] ) {
         5
     );
 }
+
+// GPP18: an armed, single synthetic host-observation exception inside an actual
+// authorized settings POST. This is a laboratory fault model, not an actual
+// outage, no product state injection and no replacement of the GF API.
+// Public host seam: https://docs.gravityforms.com/gform_form_post_get_meta/
+add_filter( 'gform_form_post_get_meta', static function ( $form ) {
+    if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! is_admin()
+        || 'gf_settings' !== ( $_GET['page'] ?? '' )
+        || 'gravity-presentation-profiles' !== ( $_GET['subview'] ?? '' )
+        || ! isset( $_POST['gpp_binding_row_action'] )
+        || ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( '127.0.0.1', 'localhost' ), true ) ) return $form;
+    $fault = get_option( 'gpp18_wu21_host_fault', false );
+    $manifest = get_option( 'gpp_wu21_fixture_manifest', false );
+    if ( ! is_array( $fault ) || 0 !== $fault['hit'] || ! is_array( $manifest )
+        || 'SYNTHETIC_NON_PII' !== ( $manifest['data_class'] ?? null )
+        || ! is_array( get_option( 'gpp18_wu21_connected_host_backup', false ) )
+        || (int) $fault['form_id'] !== (int) $manifest['forms'][0]['form_id']
+        || (int) $fault['user_id'] !== (int) $manifest['operator']['id']
+        || get_current_user_id() !== (int) $fault['user_id']
+        || ! is_array( $form ) || (int) ( $form['id'] ?? 0 ) !== (int) $fault['form_id'] ) return $form;
+    $inventory = false;
+    $repair = false;
+    $native_api = false;
+    foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 32 ) as $frame ) {
+        $class = $frame['class'] ?? '';
+        $method = $frame['function'] ?? '';
+        if ( 'GravityPresentationProfiles\\GravityForms\\GravityFormsFieldInventory' === $class && 'load' === $method ) $inventory = true;
+        if ( 'GravityPresentationProfiles\\GravityForms\\BindingRepairService' === $class && $fault['action'] === $method ) $repair = true;
+        if ( 'GFAPI' === $class && 'get_form' === $method ) $native_api = true;
+    }
+    if ( ! $inventory || ! $repair || ! $native_api ) return $form;
+    $fault['hit'] = 1;
+    if ( ! update_option( 'gpp18_wu21_host_fault', $fault, false ) ) throw new RuntimeException( 'GPP18 test fault witness could not be stored.' );
+    throw new RuntimeException( 'GPP18_SYNTHETIC_HOST_READ_EXCEPTION' );
+}, 999, 1 );

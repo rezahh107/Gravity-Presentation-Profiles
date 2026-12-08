@@ -126,7 +126,7 @@ if ( 'health' === $action ) {
 // GPP-18: connected evidence uses the same existing disposable WU21 host
 // and its genuine admin settings form. Only synthetic host data is prepared;
 // authoritative GPP changes use the existing product lifecycle.
-if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp18-qualify', 'gpp18-observe', 'gpp18-growth', 'gpp18-restore' ), true ) ) {
+if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp18-qualify', 'gpp18-observe', 'gpp18-growth', 'gpp18-fault-arm-confirm', 'gpp18-fault-arm-clear', 'gpp18-fault-disarm', 'gpp18-restore' ), true ) ) {
     if ( 'SYNTHETIC_NON_PII' !== $manifest['data_class'] || ! getenv( 'WU21_ARTIFACT_DIR' )
         || ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( '127.0.0.1', 'localhost' ), true ) ) {
         throw new RuntimeException( 'Connected GPP18 evidence requires the disposable WU21 fixture.' );
@@ -234,6 +234,40 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp1
         return;
     }
     if ( ! is_array( $backup ) ) throw new RuntimeException( 'Connected fixture was not prepared.' );
+    if ( in_array( $action, array( 'gpp18-fault-arm-confirm', 'gpp18-fault-arm-clear', 'gpp18-fault-disarm' ), true ) ) {
+        // Test-only fault fixture; actual product state remains read-only here.
+        $fault_key = 'gpp18_wu21_host_fault';
+        $fault = get_option( $fault_key, false );
+        $user_id = (int) $manifest['operator']['id'];
+        $fingerprints = static function () use ( $reader, $visual ) {
+            return array(
+                'binding' => hash( 'sha256', serialize( $reader->snapshot() ) ),
+                'evidence' => hash( 'sha256', serialize( get_option( \GravityPresentationProfiles\Core\Lifecycle\AdminBindingEvidenceStore::OPTION_NAME ) ) ),
+                'visual' => hash( 'sha256', serialize( $visual->snapshot() ) ),
+            );
+        };
+        if ( 'gpp18-fault-disarm' === $action ) {
+            if ( false === $fault ) { gpp_diag_json( array( 'status' => 'not_armed' ) ); return; }
+            delete_option( $fault_key );
+            if ( $fault['had_locale'] ) update_user_meta( $user_id, 'locale', $fault['old_locale'] );
+            else delete_user_meta( $user_id, 'locale' );
+            if ( false !== get_option( $fault_key, false ) ) throw new RuntimeException( 'Synthetic fault could not be disarmed.' );
+            gpp_diag_json( array( 'status' => 'disarmed', 'hit' => $fault['hit'], 'action' => $fault['action'],
+                'locale' => $fault['locale'], 'unchanged' => $fingerprints() === $fault['fingerprints'] ) );
+            return;
+        }
+        if ( false !== $fault || ! is_file( WPMU_PLUGIN_DIR . '/wu21-lab-plugin.php' ) ) throw new RuntimeException( 'Synthetic host fault already armed or lab observer unavailable.' );
+        $confirm = 'gpp18-fault-arm-confirm' === $action;
+        $locale = $confirm ? 'en_US' : 'fa_IR';
+        $fault = array( 'form_id' => $fid, 'user_id' => $user_id, 'action' => $confirm ? 'confirmPrintOption' : 'clearPrintOption',
+            'locale' => $locale, 'hit' => 0, 'fingerprints' => $fingerprints(),
+            'had_locale' => metadata_exists( 'user', $user_id, 'locale' ), 'old_locale' => get_user_meta( $user_id, 'locale', true ) );
+        if ( ! add_option( $fault_key, $fault, '', false ) ) throw new RuntimeException( 'Synthetic fault could not be armed.' );
+        update_user_meta( $user_id, 'locale', $locale );
+        if ( get_user_locale( $user_id ) !== $locale ) throw new RuntimeException( 'Synthetic fault locale setup failed.' );
+        gpp_diag_json( array( 'status' => 'armed', 'locale' => $locale ) );
+        return;
+    }
     if ( 'gpp18-qualify' === $action ) {
         $backup['prequalification'] = $active;
         if ( ! update_option( $backup_key, $backup, false ) ) throw new RuntimeException( 'Cannot record actual prequalification identity.' );
