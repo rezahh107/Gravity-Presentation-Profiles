@@ -78,6 +78,11 @@ function assertStaleFixture(bundle, formId) {
   if (matchingFacts.length !== 1 || fact.status !== 'stale_source_missing' || Number(fact.source?.field_id) !== 11) {
     throw new Error('Expected removed-field binding health does not match the stale fixture.');
   }
+  const claim = fact.runtime_claims?.find(c=>c.claim==='availability');
+  if (claim?.evidence_state!=='PROVEN' || claim.evidence_scope!=='active_artifact_reference_only'
+      || claim.inbox_reference_state!=='matches_active_artifact') {
+    throw new Error('Historical exact reference must be distinguished from the observed missing source.');
+  }
 }
 
 function assertTraceConsistency(trace) {
@@ -106,6 +111,14 @@ const wrongHealth = JSON.parse(JSON.stringify(bundle));
 const staleContext = wrongHealth.observed.binding_health.contexts.find(context => Number(context.form_id) === Number(staleFormId));
 staleContext.facts.find(fact => fact.semantic_slot_key === 'student.national_id').status = 'healthy';
 assertRejected(value => assertStaleFixture(value, staleFormId), wrongHealth, 'Incorrect stale health was accepted.');
+const falseScope = JSON.parse(JSON.stringify(bundle));
+const staleClaim = falseScope.observed.binding_health.contexts.find(context => Number(context.form_id) === Number(staleFormId))
+  .facts.find(fact => fact.semantic_slot_key === 'student.national_id').runtime_claims.find(c=>c.claim==='availability');
+staleClaim.evidence_scope = 'live_readiness';
+assertRejected(value => assertStaleFixture(value, staleFormId), falseScope, 'Fabricated live-readiness scope was accepted.');
+staleClaim.evidence_scope = 'active_artifact_reference_only';
+staleClaim.inbox_reference_state = 'no_matching_reference';
+assertRejected(value => assertStaleFixture(value, staleFormId), falseScope, 'Incorrect reference state was accepted.');
 assertRejected(assertTraceConsistency, { status: 'FAIL', events: inbox.events }, 'Contradictory trace status was accepted.');
 
 const validation = {
