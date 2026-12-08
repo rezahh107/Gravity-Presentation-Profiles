@@ -126,7 +126,7 @@ if ( 'health' === $action ) {
 // GPP-18: connected evidence uses the same existing disposable WU21 host
 // and its genuine admin settings form. Only synthetic host data is prepared;
 // authoritative GPP changes use the existing product lifecycle.
-if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-qualify', 'gpp18-observe', 'gpp18-restore' ), true ) ) {
+if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp18-qualify', 'gpp18-observe', 'gpp18-restore' ), true ) ) {
     if ( 'SYNTHETIC_NON_PII' !== $manifest['data_class'] || ! getenv( 'WU21_ARTIFACT_DIR' )
         || ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( '127.0.0.1', 'localhost' ), true ) ) {
         throw new RuntimeException( 'Connected GPP18 evidence requires the disposable WU21 fixture.' );
@@ -152,7 +152,7 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-qualify', 'gpp18-observe'
         sort( $ids, SORT_NUMERIC );
         return $ids;
     };
-    if ( 'gpp18-prepare' === $action ) {
+    if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed' ), true ) ) {
         if ( false !== $backup ) throw new RuntimeException( 'Connected synthetic form backup already exists.' );
         $original = $state['installed'][ $active['binding_set_id'] ][ $active['binding_set_version'] ];
         $eligible = false;
@@ -174,6 +174,17 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-qualify', 'gpp18-observe'
                 $eid = (int) $record['entry_id'];
                 break;
             }
+        }
+        if ( 'gpp18-prepare-installed' === $action ) {
+            $installed = json_decode( file_get_contents( getenv( 'WU21_ARTIFACT_DIR' ) . '/gpp-inbox2-installed-fixture.json' ), true );
+            $root = WP_PLUGIN_DIR . '/gravity-presentation-profiles';
+            if ( is_link( $root ) || ! is_array( $installed ) || $fid !== (int) $installed['form_id']
+                || 'SETUP_PASS' !== $installed['status'] || $installed['version'] !== getenv( 'GPP_INBOX2_EXPECTED_VERSION' ) ) {
+                throw new RuntimeException( 'Connected installed package precondition mismatch.' );
+            }
+            $allowed = array_values( array_intersect( $member_ids, array_map( 'intval', $installed['expected_native_ids'] ) ) );
+            if ( ! $allowed ) throw new RuntimeException( 'Connected installed synthetic member unavailable.' );
+            $eid = max( $allowed );
         }
         if ( ! $eid ) throw new RuntimeException( 'Connected synthetic assigned entry unavailable.' );
         $max = 0;
