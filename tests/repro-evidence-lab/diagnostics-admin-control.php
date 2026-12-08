@@ -156,7 +156,8 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-qualify', 'gpp18-observe'
         if ( false !== $backup ) throw new RuntimeException( 'Connected synthetic form backup already exists.' );
         $original = $state['installed'][ $active['binding_set_id'] ][ $active['binding_set_version'] ];
         $eligible = false;
-        foreach ( $state['audit'] as $audit ) {
+        // Reserve room for the bounded preparation/confirm/clear audit events.
+        foreach ( array_slice( $state['audit'], -180 ) as $audit ) {
             if ( 'ACTIVATED' === ( $audit['outcome'] ?? null ) && $key === ( $audit['context_key'] ?? null )
                 && $active['binding_set_id'] === ( $audit['binding_set_id'] ?? null )
                 && $active['binding_set_version'] === ( $audit['binding_set_version'] ?? null )

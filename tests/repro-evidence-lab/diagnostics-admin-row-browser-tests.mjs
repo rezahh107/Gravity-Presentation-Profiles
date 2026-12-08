@@ -319,8 +319,9 @@ try {
     }
     await test('GPP18-CONNECTED-ADMIN-001', 'actual admin Print confirmation and removal retain same-installation persisted Inbox and native task', async () => {
       const stages = [];
-      const fixture = control('gpp18-prepare');
+      let fixture = null;
       try {
+        fixture = control('gpp18-prepare');
         await page.goto(settingsUrl, {waitUntil:'networkidle'});
         const mapping = await findRowMappingAction(page, fixture.form_title, 'student.gender', [`Field ${fixture.field_id}`, 'GPP18 Synthetic Gender']);
         if (!mapping) throw new Error('Connected synthetic gender source not offered by real settings.');
@@ -358,7 +359,7 @@ try {
         stages.push({stage:'cleared', persisted:cleared, browser:await observeConnectedBrowser(page, fixture, false), admin_roundtrip_ms:clearMs});
       } finally {
         const cleanup = control('gpp18-restore');
-        if (cleanup.status!=='restored') throw new Error('Connected fixture restoration not observed.');
+        if (fixture && cleanup.status!=='restored') throw new Error('Connected fixture restoration not observed.');
       }
       console.log('GPP18_CONNECTED_ADMIN_PRINT_INBOX_PASS', JSON.stringify(stages.map(s=>({stage:s.stage,active:s.persisted.active,ready:s.persisted.readiness.ready,print:s.browser,option_bytes:s.persisted.option_bytes}))));
       return {source_linked_wordpress:true, exact_installed_zip:false, stages, setup_between_edits:false, fixture_restored:true};
