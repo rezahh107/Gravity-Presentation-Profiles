@@ -232,7 +232,11 @@ final class BindingRepairService {
         $artifact = $current['artifact'];
         $source = $this->boundFieldSource( $artifact, $request['semantic_slot_key'] );
 
-        $inventory = $this->inventory->load( $artifact['context']['form_source_ref']['form_id'] );
+        try {
+            $inventory = $this->inventory->load( $artifact['context']['form_source_ref']['form_id'], true );
+        } catch ( \Throwable $exception ) {
+            throw new LifecycleException( 'print_option_host_observation_failed', 'The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.' );
+        }
         if ( empty( $inventory['form_exists'] ) ) {
             throw new LifecycleException( 'repair_form_missing', 'The bound Gravity Forms form no longer exists.' );
         }

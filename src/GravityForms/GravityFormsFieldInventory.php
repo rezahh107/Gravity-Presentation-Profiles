@@ -3,14 +3,29 @@
 namespace GravityPresentationProfiles\GravityForms;
 
 final class GravityFormsFieldInventory {
-    public function load( $form_id ) {
+    public function load( $form_id, $require_definitive_observation = false ) {
         if ( ! class_exists( 'GFAPI' ) || ! method_exists( 'GFAPI', 'get_form' ) ) {
+            if ( $require_definitive_observation ) {
+                throw new \RuntimeException( 'Gravity Forms form observation is unavailable.' );
+            }
             return array( 'form_exists' => false, 'form_title' => null, 'form' => null, 'fields' => array() );
         }
 
         $form = \GFAPI::get_form( $form_id );
         if ( ! is_array( $form ) ) {
+            // GFAPI documents false for an error, not exclusively for absence.
+            // The public existence predicate is the separate absence witness.
+            if ( $require_definitive_observation && ( false !== $form
+                || ! method_exists( 'GFAPI', 'form_id_exists' )
+                || false !== \GFAPI::form_id_exists( $form_id ) ) ) {
+                throw new \RuntimeException( 'Gravity Forms did not establish form absence.' );
+            }
             return array( 'form_exists' => false, 'form_title' => null, 'form' => null, 'fields' => array() );
+        }
+
+        if ( $require_definitive_observation && ( ! isset( $form['id'], $form['fields'] )
+            || (string) $form['id'] !== (string) $form_id || ! is_array( $form['fields'] ) ) ) {
+            throw new \RuntimeException( 'Gravity Forms returned an inconsistent form observation.' );
         }
 
         $fields = array();

@@ -29,10 +29,11 @@ Autoloader::register();
 final class Pr4MemoryStateStore implements StateStore {
     private $state = null;
     public $before_commit = null;
+    public $fail_revision = null;
     public function load() { return $this->state; }
     public function commit( $expected_revision, $next_state ) {
         $revision = is_array( $this->state ) && isset( $this->state['revision'] ) ? $this->state['revision'] : 0;
-        if ( $revision !== $expected_revision ) {
+        if ( $revision !== $expected_revision || $revision === $this->fail_revision ) {
             return false;
         }
         if ( is_callable( $this->before_commit ) ) {
@@ -62,12 +63,15 @@ final class GFAPI {
     public static $form;
     public static $form_reads = 0;
     public static $throw_on_form_read = null;
+    public static $force_false = false;
+    public static $form_exists = true;
+    public static function form_id_exists( $form_id ) { return self::$form_exists && (int) $form_id === (int) self::$form['id']; }
     public static function get_form( $form_id ) {
         self::$form_reads++;
         if ( self::$form_reads === self::$throw_on_form_read ) {
             throw new \RuntimeException( 'Synthetic host read failure.' );
         }
-        return (int) $form_id === (int) self::$form['id'] ? self::$form : false;
+        return ! self::$force_false && self::$form_exists && (int) $form_id === (int) self::$form['id'] ? self::$form : false;
     }
     public static function get_field( $form, $field_id ) {
         $parent = is_string( $field_id ) && false !== strpos( $field_id, '.' ) ? strstr( $field_id, '.', true ) : $field_id;
@@ -651,4 +655,84 @@ gpp_assert_true( ! $gpp18_resolve( $gpp18_stale_artifact, 'student.photo' )['res
 $gpp18_assert_unproven( $gpp18_stale_artifact, 'student.national_id' );
 echo "GPP18_STALE_AND_CHANGED_SOURCE_PASS\n";
 
+// Independently isolated failure matrix: use the exact qualified pre-Clear
+// persisted state; never mutate the main regression fixture.
+$gpp18_clone = static function ( $state ) {
+    $store = new Pr4MemoryStateStore();
+    gpp_assert_true( $store->commit( 0, $state ), 'GPP18: clone persisted fixture.' );
+    return $store;
+};
+$gpp18_error = static function ( $reason, $fn ) {
+    try {
+        $fn();
+        gpp_fail( 'GPP18: operation unexpectedly succeeded: ' . $reason );
+    } catch ( \GravityPresentationProfiles\Core\Lifecycle\LifecycleException $exception ) {
+        gpp_assert_same( $reason, $exception->reasonCode(), 'GPP18: exact failure category.' );
+    }
+};
+$gpp18_fb = $gpp18_clone( $gpp18_before_failed_clear );
+$gpp18_fe = $gpp18_clone( $gpp18_before_failed_clear_evidence );
+$gpp18_fr = new BindingRepairService( $gpp18_fb, $gpp18_fe, new GravityFormsFieldInventory() );
+$gpp18_clear_request = $gpp18_request( $gpp18_before_clear );
+GFAPI::$force_false = true;
+try {
+    $gpp18_error( 'inbox_retained_availability_host_unavailable', static function () use ( $gpp18_fr, $gpp18_clear_request ) { $gpp18_fr->clearPrintOption( $gpp18_clear_request ); } );
+    $gpp18_error( 'print_option_host_observation_failed', static function () use ( $gpp18_fr, $gpp18_clear_request ) { $gpp18_fr->confirmPrintOption( $gpp18_clear_request + array( 'host_raw_value' => 'F-01' ) ); } );
+    gpp_assert_same( $gpp18_before_failed_clear, $gpp18_fb->load(), 'Ambiguous false must preserve authoritative binding state.' );
+    gpp_assert_same( $gpp18_before_failed_clear_evidence, $gpp18_fe->load(), 'Ambiguous false must preserve evidence.' );
+    GFAPI::$form_exists = false;
+    $gpp18_error( 'repair_form_missing', static function () use ( $gpp18_fr, $gpp18_clear_request ) { $gpp18_fr->confirmPrintOption( $gpp18_clear_request + array( 'host_raw_value' => 'F-01' ) ); } );
+    $gpp18_fr->clearPrintOption( $gpp18_clear_request );
+    list( $absent_active, $absent_artifact ) = pr4_active_binding( $gpp18_fb, $context );
+    gpp_assert_same( array(), $gpp18_print_map( $absent_artifact ), 'Known absence permits independent last-option removal.' );
+    gpp_assert_true( ! $gpp18_decision( $absent_artifact )['ready'], 'Known absence never renews Inbox availability.' );
+    $gpp18_assert_unproven( $absent_artifact, 'student.national_id' );
+} finally {
+    GFAPI::$force_false = false;
+    GFAPI::$form_exists = true;
+}
+echo "GPP18_HOST_FALSE_VS_ABSENCE_PASS\n";
+
+// Every failed staged commit preserves prior authority. Inactive installed
+// versions and exact admin evidence can remain, but cannot be rolled back to
+// as previously authoritative or borrowed by the retry.
+foreach ( array( 'import', 'evidence', 'activate' ) as $stage ) {
+    $bs = $gpp18_clone( $gpp18_state_before_stale );
+    $es = $gpp18_clone( $gpp18_evidence_before_stale );
+    $rs = new BindingRepairService( $bs, $es, new GravityFormsFieldInventory() );
+    $reader = new BindingSetLifecycle( $bs, new EvidenceReferenceGate( array() ) );
+    $req = $gpp18_request( $gpp18_after_clear ) + array( 'host_raw_value' => 'F-01' );
+    $before_versions = $bs->load()['installed'][ $req['binding_set_id'] ];
+    $before_evidence = $es->load();
+    $before_export = $reader->export( $req['binding_set_id'], $req['binding_set_version'] );
+    if ( 'evidence' === $stage ) {
+        $es->fail_revision = $before_evidence['revision'];
+    } else {
+        $bs->fail_revision = $bs->load()['revision'] + ( 'activate' === $stage ? 1 : 0 );
+    }
+    $gpp18_error( 'evidence' === $stage ? 'admin_evidence_commit_failed' : 'state_commit_failed', static function () use ( $rs, $req ) { $rs->confirmPrintOption( $req ); } );
+    $bs->fail_revision = null;
+    $es->fail_revision = null;
+    gpp_assert_same( $gpp18_after_clear, $reader->resolve( $context ), 'Failed stage preserves prior active version.' );
+    gpp_assert_same( $before_export, $reader->export( $req['binding_set_id'], $req['binding_set_version'] ), 'Failed stage preserves immutable export.' );
+    $orphans = array_diff_key( $bs->load()['installed'][ $req['binding_set_id'] ], $before_versions );
+    gpp_assert_same( 'import' === $stage ? 0 : 1, count( $orphans ), 'Only successfully installed candidate may remain inert.' );
+    $new_events = array_diff_key( $es->load()['events'], $before_evidence['events'] );
+    gpp_assert_same( 'activate' === $stage ? 1 : 0, count( $new_events ), 'Only successfully recorded exact evidence may remain.' );
+    foreach ( $orphans as $version => $record ) {
+        $gpp18_error( 'rollback_version_not_previously_authoritative', static function () use ( $rs, $req, $version ) {
+            $rs->rollback( array( 'context_key' => $req['context_key'], 'binding_set_id' => $req['binding_set_id'], 'binding_set_version' => $version, 'expected_binding_set_id' => $req['binding_set_id'], 'expected_binding_set_version' => $req['binding_set_version'] ) );
+        } );
+    }
+    $retry = $rs->confirmPrintOption( $req, $bs->load()['revision'] );
+    list( $retry_active, $retry_artifact ) = pr4_active_binding( $bs, $context );
+    gpp_assert_same( 'PRINT_OPTION_CONFIRMED', $retry['status'], 'Fresh retry completes after failure removed.' );
+    gpp_assert_true( ! isset( $orphans[ $retry_active['binding_set_version'] ] ), 'Retry never reuses inert identity.' );
+    gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $retry_artifact ), 'Retry publishes expected Print mapping.' );
+    gpp_assert_true( $gpp18_decision( $retry_artifact )['ready'], 'Retry preserves qualified Inbox.' );
+    foreach ( $new_events as $event_ref => $event ) {
+        gpp_assert_true( ! in_array( $event_ref, $retry_artifact['provenance']['evidence_refs'], true ), 'Orphan evidence cannot become retry proof.' );
+    }
+    echo 'GPP18_STAGED_RECOVERY_PASS ' . $stage . PHP_EOL;
+}
 echo "INBOX_PRODUCTION_ACTIVATION_PASS\n";

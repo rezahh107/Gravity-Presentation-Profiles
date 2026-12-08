@@ -227,7 +227,7 @@ final class InboxRuntimeReadinessService {
             if ( 'PROVEN' === $binding['state'] && $this->sameSource( $old['source_ref'], $source ) ) {
                 if ( null === $inventory ) {
                     try {
-                        $inventory = $this->inventory->load( (int) $candidate['context']['form_source_ref']['form_id'] );
+                        $inventory = $this->inventory->load( (int) $candidate['context']['form_source_ref']['form_id'], true );
                     } catch ( \Throwable $exception ) {
                         throw new LifecycleException( 'inbox_retained_availability_host_unavailable', 'The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available.' );
                     }

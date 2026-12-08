@@ -145,6 +145,7 @@ const page = await context.newPage();
 const settingsUrl = `${baseUrl}/wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles`;
 let stale = null;
 let staleBundle = null;
+let oldSettingsPage = null;
 
 try {
   stale = control('stale-on');
@@ -199,6 +200,11 @@ try {
     return { file: path.basename(bundlePath), endpoint_status: response.status(), stale_fact: fact, entry_detail_setup_attempted: staleBundle.observed.entry_detail_setup.attempted, privacy_boundary: boundary };
   });
 
+  // Keep the genuine pre-repair settings document open across the full
+  // repair/rollback transition, using the existing authenticated lab session.
+  oldSettingsPage = await context.newPage();
+  await oldSettingsPage.goto(settingsUrl, { waitUntil: 'networkidle' });
+
   await test('GPP-DIAG-ADMIN-003', 'explicit stale-binding repair executes through the exact real row settings form and re-evaluates healthy', async () => {
     await page.goto(settingsUrl, { waitUntil: 'networkidle' });
     const action = await findRowMappingAction(page, stale.form_title, 'student.national_id', ['Field 12', 'Synthetic Replacement National ID']);
@@ -239,6 +245,19 @@ try {
       restored_source_field_id: fact.source.field_id,
       stale_again_before_host_restore: true,
     };
+  });
+  await test('GPP-DIAG-ADMIN-006', 'old settings interaction remains stale after exact version rollback', async () => {
+    const before = control('health');
+    const action = await findRowMappingAction(oldSettingsPage, stale.form_title, 'student.national_id', ['Field 12', 'Synthetic Replacement National ID']);
+    if (!action) throw new Error('Original settings document no longer contains expected mapping.');
+    await submitRowMappingAction(oldSettingsPage, stale.form_title, 'student.national_id', action);
+    const after = control('health');
+    if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('Old settings interaction changed authoritative health after rollback.');
+    const message = await oldSettingsPage.locator('body').innerText();
+    if (!message.includes('Binding settings changed after this action was prepared')) throw new Error('Expected explicit stale interaction rejection not visible.');
+    const fact = findBindingFact(after, stale.form_id, 'student.national_id');
+    assertBindingFact(fact, 'stale_source_missing', 11, 'Stale replay changed rolled-back source');
+    return { stale_request_rejected: true, authoritative_health_unchanged: true };
   });
 } finally {
   try {
