@@ -130,6 +130,7 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
   const settingsUrl = baseUrl+'/wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles';
   const stages = [];
   let fixture = null;
+  let growth = null;
   try {
     fixture = control(installedFixture ? 'gpp18-prepare-installed' : 'gpp18-prepare');
     await page.goto(settingsUrl, {waitUntil:'networkidle'});
@@ -167,11 +168,16 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
     const cleared = control('gpp18-observe');
     assertStage(cleared, {}, confirmed);
     stages.push({stage:'cleared', persisted:cleared, browser:await observeConnectedBrowser(page, fixture, false, baseUrl, installedFixture, viewerPage, cleared), admin_roundtrip_ms:clearMs});
+    if (!installedFixture) {
+      growth = control('gpp18-growth');
+      if (growth.status !== 'PASS') throw new Error('Bounded actual option persistence workload did not pass.');
+      console.log('GPP18_DB_GROWTH_PASS', JSON.stringify(growth));
+    }
   } finally {
     const cleanup = control('gpp18-restore');
     if (fixture && cleanup.status!=='restored') throw new Error('Connected fixture restoration not observed.');
   }
   console.log(installedFixture ? 'GPP18_CONNECTED_INSTALLED_ZIP_PASS' : 'GPP18_CONNECTED_ADMIN_PRINT_INBOX_PASS', JSON.stringify(stages.map(s=>({stage:s.stage,active:s.persisted.active,ready:s.persisted.readiness.ready,print:s.browser,option_bytes:s.persisted.option_bytes}))));
-  return {source_linked_wordpress:!installedFixture, exact_installed_zip:!!installedFixture, stages, setup_between_edits:false, fixture_restored:true};
+  return {source_linked_wordpress:!installedFixture, exact_installed_zip:!!installedFixture, stages, growth, setup_between_edits:false, fixture_restored:true};
 
 }

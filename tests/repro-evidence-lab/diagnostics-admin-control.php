@@ -126,7 +126,7 @@ if ( 'health' === $action ) {
 // GPP-18: connected evidence uses the same existing disposable WU21 host
 // and its genuine admin settings form. Only synthetic host data is prepared;
 // authoritative GPP changes use the existing product lifecycle.
-if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp18-qualify', 'gpp18-observe', 'gpp18-restore' ), true ) ) {
+if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp18-qualify', 'gpp18-observe', 'gpp18-growth', 'gpp18-restore' ), true ) ) {
     if ( 'SYNTHETIC_NON_PII' !== $manifest['data_class'] || ! getenv( 'WU21_ARTIFACT_DIR' )
         || ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( '127.0.0.1', 'localhost' ), true ) ) {
         throw new RuntimeException( 'Connected GPP18 evidence requires the disposable WU21 fixture.' );
@@ -235,9 +235,17 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp1
     }
     if ( ! is_array( $backup ) ) throw new RuntimeException( 'Connected fixture was not prepared.' );
     if ( 'gpp18-qualify' === $action ) {
+        $backup['prequalification'] = $active;
+        if ( ! update_option( $backup_key, $backup, false ) ) throw new RuntimeException( 'Cannot record actual prequalification identity.' );
         $result = InboxSetupService::forWordPress()->initialize( array( 'form_id' => $fid ) );
         if ( InboxSetupService::STATUS_COMPLETED !== $result['status'] ) throw new RuntimeException( 'Connected precondition qualification failed.' );
         gpp_diag_json( array( 'status' => $result['status'] ) );
+        return;
+    }
+    if ( 'gpp18-growth' === $action ) {
+        // Real WordPress options and DB locks, isolated names: never replace
+        // the authoritative product option or rewrite immutable history.
+        require __DIR__ . '/gpp18-option-growth.php';
         return;
     }
     // Independent fresh process reads the actual persisted artifact, native

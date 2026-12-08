@@ -693,6 +693,69 @@ try {
 }
 echo "GPP18_HOST_FALSE_VS_ABSENCE_PASS\n";
 
+// Invalid requests and inconsistent successful host responses must never
+// publish a new binding or confirmation, even when a prior mapping is valid.
+$invalid_b = $gpp18_clone( $gpp18_before_failed_clear );
+$invalid_e = $gpp18_clone( $gpp18_before_failed_clear_evidence );
+$invalid_r = new BindingRepairService( $invalid_b, $invalid_e, new GravityFormsFieldInventory() );
+$gpp18_error( 'print_option_value_not_in_form', static function () use ( $invalid_r, $gpp18_clear_request ) {
+    $invalid_r->confirmPrintOption( $gpp18_clear_request + array( 'host_raw_value' => 'UNDEFINED-RAW' ) );
+} );
+$gpp18_error( 'print_option_canonical_not_admitted', static function () use ( $invalid_r, $gpp18_clear_request ) {
+    $invalid_r->clearPrintOption( array_replace( $gpp18_clear_request, array( 'canonical_option' => 'UNDEFINED-CANONICAL' ) ) );
+} );
+$valid_form = GFAPI::$form;
+try {
+    GFAPI::$form['fields'] = null;
+    $gpp18_error( 'print_option_host_observation_failed', static function () use ( $invalid_r, $gpp18_clear_request ) {
+        $invalid_r->confirmPrintOption( $gpp18_clear_request + array( 'host_raw_value' => 'F-01' ) );
+    } );
+    $gpp18_error( 'inbox_retained_availability_host_unavailable', static function () use ( $invalid_r, $gpp18_clear_request ) {
+        $invalid_r->clearPrintOption( $gpp18_clear_request );
+    } );
+    GFAPI::$form = $valid_form;
+    GFAPI::$form['fields'] = array_values( array_filter( GFAPI::$form['fields'], static function ( $field ) { return 8 !== (int) $field->id; } ) );
+    $gpp18_error( 'repair_field_missing', static function () use ( $invalid_r, $gpp18_clear_request ) {
+        $invalid_r->confirmPrintOption( $gpp18_clear_request + array( 'host_raw_value' => 'F-01' ) );
+    } );
+} finally {
+    GFAPI::$form = $valid_form;
+}
+gpp_assert_same( $gpp18_before_failed_clear, $invalid_b->load(), 'Invalid requests preserve full binding state.' );
+gpp_assert_same( $gpp18_before_failed_clear_evidence, $invalid_e->load(), 'Invalid requests preserve full evidence state.' );
+
+// Valid partial removal with a known missing unrelated source keeps the
+// remaining administrator mapping but never renews the unavailable Inbox proof.
+$invalid_r->confirmPrintOption( array_replace( $gpp18_clear_request, array( 'canonical_option' => 'male', 'host_raw_value' => 'M-02' ) ) );
+list( $both, $both_artifact ) = pr4_active_binding( $invalid_b, $context );
+try {
+    GFAPI::$form['fields'] = array_values( array_filter( GFAPI::$form['fields'], static function ( $field ) { return 7 !== (int) $field->id; } ) );
+    $invalid_r->clearPrintOption( array_replace( $gpp18_request( $both ), array( 'canonical_option' => 'male' ) ) );
+    list( $part, $part_artifact ) = pr4_active_binding( $invalid_b, $context );
+    gpp_assert_same( array( 'female' => 'F-01' ), $gpp18_print_map( $part_artifact ), 'Missing unrelated source does not revoke valid remaining Print choice.' );
+    $gpp18_assert_unproven( $part_artifact, 'student.national_id' );
+    gpp_assert_true( ! $gpp18_decision( $part_artifact )['ready'], 'Partial removal never renews missing Inbox proof.' );
+} finally {
+    GFAPI::$form = $valid_form;
+}
+
+// No exact eligible retained claim: a valid last removal requires no host read.
+$no_eligible_b = $gpp18_clone( $binding_store->load() );
+$no_eligible_e = $gpp18_clone( $evidence_store->load() );
+$no_eligible_r = new BindingRepairService( $no_eligible_b, $no_eligible_e, new GravityFormsFieldInventory() );
+$reads_before = GFAPI::$form_reads;
+GFAPI::$throw_on_form_read = $reads_before + 1;
+try {
+    $no_eligible_r->clearPrintOption( $gpp18_request( $gpp18_stale_active ) );
+} finally {
+    GFAPI::$throw_on_form_read = null;
+}
+gpp_assert_same( $reads_before, GFAPI::$form_reads, 'Clear with no eligible retained evidence performs no host observation.' );
+list( $no_eligible_active, $no_eligible_artifact ) = pr4_active_binding( $no_eligible_b, $context );
+gpp_assert_same( array(), $gpp18_print_map( $no_eligible_artifact ), 'No-eligible Clear persists the independently valid removal.' );
+gpp_assert_true( ! $gpp18_decision( $no_eligible_artifact )['ready'], 'No-eligible Clear does not revive stale evidence.' );
+echo "GPP18_INVALID_AND_NO_ELIGIBLE_CONTROLS_PASS\n";
+
 // Every failed staged commit preserves prior authority. Inactive installed
 // versions and exact admin evidence can remain, but cannot be rolled back to
 // as previously authoritative or borrowed by the retry.
