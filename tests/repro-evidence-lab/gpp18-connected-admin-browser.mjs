@@ -1,5 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import path from 'node:path';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
 
 export async function bindingRow(page, formTitle, slot = 'student.national_id') {
   const heading = page.locator('h4', { hasText: formTitle }).first();
@@ -126,11 +128,87 @@ export function connectedControl(action) {
   return JSON.parse(cp.stdout.trim());
 }
 
+// The independent review texts, not gettext lookup results, define the
+// expected visible strings. Exercise the installed UI with actual native user
+// locale, real form controls, nonce and revision validation.
+async function qualifyS02InstalledAdmin(page, baseUrl, fixture, control) {
+  const expected = JSON.parse(fs.readFileSync(new URL('../fixtures/gpp18-s02-localization.json', import.meta.url), 'utf8'));
+  const settings = baseUrl+'/wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles';
+  const results = {};
+  const ctx = page.context();
+  assert.equal(control('gpp18-s02-setup').status, 'prepared');
+  const snapshot = () => control('gpp18-s02-snapshot');
+  const checkedText = (body, id, lang) => {
+    assert.ok(body.includes(expected[id][lang]), id+' missing expected '+lang+' text');
+    assert.ok(!body.includes(expected[id][lang==='fa'?'en':'fa']), id+' exposed the other locale');
+  };
+  const batch = p => p.locator('[data-gpp-entry-detail-mapping-context]').filter({has: p.locator('h4',{hasText:fixture.form_title})});
+  const submitBatch = async p => {
+    const section = batch(p);
+    assert.equal(await section.count(), 1);
+    const submit = section.locator('[data-gpp-entry-detail-mapping-submit]');
+    assert.equal(await submit.count(), 1);
+    const [response] = await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),submit.click()]);
+    assert.equal(response?.status(),409,'native admin-post must reject invalid/stale revision');
+    assert.equal(new URL(response.url()).pathname,'/wp-admin/admin-post.php');
+    return p.locator('body').innerText();
+  };
+  for (const lang of ['en','fa']) {
+    const locale=lang==='en'?'en_US':'fa_IR';
+    assert.equal(control('gpp18-s02-locale-'+lang).locale,locale);
+    const staleRow = await ctx.newPage(), staleBatch = await ctx.newPage(), invalidBatch = await ctx.newPage();
+    try {
+      for (const p of [page,staleRow,staleBatch,invalidBatch]) {
+        const response = await p.goto(settings,{waitUntil:'networkidle'});
+        assert.equal(response?.status(),200);
+        assert.ok((await p.locator('body').getAttribute('class')||'').includes('locale-'+locale.toLowerCase().replace('_','-')), 'Native admin locale class differs');
+      }
+      const health = page.locator('table[data-gpp-binding-management]').first();
+      assert.ok(await health.count());
+      checkedText(await page.locator('body').innerText(),'L01',lang);
+      const headers=await health.locator('thead th').allTextContents();
+      assert.ok(headers.includes(expected.L02[lang]) && !headers.includes(expected.L02[lang==='fa'?'en':'fa']));
+      const fact=await bindingRow(page,fixture.form_title,'student.national_id');
+      for (const id of ['L03','L04']) checkedText(await fact.innerText(),id,lang);
+
+      // Invalid revision: retain genuine context token, nonce and all other
+      // inputs; change only the posted revision in this synthetic document.
+      const invalid=batch(invalidBatch).locator('input[name$="[binding_revision]"]');
+      assert.equal(await invalid.count(),1);
+      await invalid.evaluate(el=>{el.value='invalid-revision';});
+      const beforeInvalid=snapshot();
+      checkedText(await submitBatch(invalidBatch),'L06',lang);
+      assert.deepEqual(snapshot(),beforeInvalid,'invalid revision changed authoritative stores');
+
+      // A legitimate supported Print operation advances the revision after both
+      // stale documents were rendered. No direct writes to binding state.
+      const beforeAdvance=snapshot();
+      await submitPrintChoice(page,fixture,lang==='en'?fixture.raw:'تأیید نشده');
+      const afterAdvance=snapshot();
+      assert.ok(afterAdvance.revision>beforeAdvance.revision && afterAdvance.active.binding_set_version!==beforeAdvance.active.binding_set_version,'positive Print control did not advance revision');
+      await submitPrintChoice(staleRow,fixture,fixture.raw);
+      checkedText(await staleRow.locator('body').innerText(),'L05',lang);
+      assert.deepEqual(snapshot(),afterAdvance,'stale row changed authoritative stores');
+      checkedText(await submitBatch(staleBatch),'L07',lang);
+      assert.deepEqual(snapshot(),afterAdvance,'stale Entry Detail batch changed authoritative stores');
+      results[locale]={health:['L01','L02','L03','L04'],errors:['L05','L06','L07'],
+        invalid_revision_unchanged:true, stale_row_unchanged:true, stale_batch_unchanged:true,
+        http_batch_rejection:409, revision_before:beforeAdvance.revision, revision_after:afterAdvance.revision,
+        before_invalid:beforeInvalid, after_advance:afterAdvance};
+    } finally {
+      for (const p of [staleRow,staleBatch,invalidBatch]) await p.close();
+    }
+  }
+  console.log('GPP18_S02_INSTALLED_ADMIN_LOCALIZATION_PASS',JSON.stringify(results));
+  return {status:'PASS',locales:results};
+}
+
 export async function runConnectedAdminJourney({page,baseUrl,control=connectedControl,installedFixture=null,viewerPage=null}) {
   const settingsUrl = baseUrl+'/wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles';
   const stages = [];
   let fixture = null;
   let growth = null;
+  let localization = null;
   const hostFaults = [];
   try {
     fixture = control(installedFixture ? 'gpp18-prepare-installed' : 'gpp18-prepare');
@@ -191,6 +269,7 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
     const cleared = control('gpp18-observe');
     assertStage(cleared, {}, confirmed);
     stages.push({stage:'cleared', persisted:cleared, browser:await observeConnectedBrowser(page, fixture, false, baseUrl, installedFixture, viewerPage, cleared), admin_roundtrip_ms:clearMs});
+    if (installedFixture) localization = await qualifyS02InstalledAdmin(page,baseUrl,fixture,control);
     if (!installedFixture) {
       // The independent storage and admin fault controls must both be attempted;
       // a fault-model setup failure must not hide the storage result.
@@ -226,6 +305,6 @@ export async function runConnectedAdminJourney({page,baseUrl,control=connectedCo
     if (fixture && cleanup.status!=='restored') throw new Error('Connected fixture restoration not observed.');
   }
   console.log(installedFixture ? 'GPP18_CONNECTED_INSTALLED_ZIP_PASS' : 'GPP18_CONNECTED_ADMIN_PRINT_INBOX_PASS', JSON.stringify(stages.map(s=>({stage:s.stage,active:s.persisted.active,ready:s.persisted.readiness.ready,print:s.browser,option_bytes:s.persisted.option_bytes}))));
-  return {source_linked_wordpress:!installedFixture, exact_installed_zip:!!installedFixture, stages, growth, host_faults:hostFaults, setup_between_edits:false, fixture_restored:true};
+  return {source_linked_wordpress:!installedFixture, exact_installed_zip:!!installedFixture, stages, growth, host_faults:hostFaults, s02_localization:localization, setup_between_edits:false, fixture_restored:true};
 
 }

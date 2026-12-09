@@ -162,6 +162,17 @@ printf 'GPP_INBOX2_VERSION_IDENTITY_PASS source=%s expected=%s installed=%s\n' "
 # Fresh WP-CLI process: observe upgraded state before any Inbox Setup.
 if [[ "$upgrade_attempted" == 1 ]]; then
   GPP18_UPGRADE_PHASE=candidate php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/gpp18-upgrade-control.php
+  # Required retained outputs must be readable and attributable before upload.
+  jq -e --arg head "$GPP_INBOX2_TESTED_HEAD" --arg prior "$PRIOR_HEAD" --arg oldzip "$PRIOR_SHA" --arg newzip "$ZIP_SHA" \
+    '.status=="PASS" and .candidate_head==$head and .prior_head==$prior and .prior_zip_sha256==$oldzip and .candidate_zip_sha256==$newzip' \
+    "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-upgrade.json" >/dev/null
+  test -s "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-files.txt"
+  test -s "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt"
+  cmp "$STAGE/prior-inventory" "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-files.txt"
+  awk -F '\t' '$1!="PASS" || NF!=2 {bad=1} END {exit bad}' "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt"
+  cut -f2 "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt" | cmp - "$STAGE/prior-inventory"
+  sha256sum "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-upgrade.json" "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-files.txt" "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt"
+  echo 'GPP18_S02_UPGRADE_RETENTION_INPUTS_PASS'
   GPP18_UPGRADE_PHASE=restore php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/gpp18-upgrade-control.php
 fi
 php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/inbox2-installed-zip-setup.php

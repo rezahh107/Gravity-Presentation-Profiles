@@ -126,7 +126,7 @@ if ( 'health' === $action ) {
 // GPP-18: connected evidence uses the same existing disposable WU21 host
 // and its genuine admin settings form. Only synthetic host data is prepared;
 // authoritative GPP changes use the existing product lifecycle.
-if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp18-qualify', 'gpp18-observe', 'gpp18-growth', 'gpp18-fault-arm-confirm', 'gpp18-fault-arm-clear', 'gpp18-fault-disarm', 'gpp18-restore' ), true ) ) {
+if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp18-qualify', 'gpp18-observe', 'gpp18-growth', 'gpp18-fault-arm-confirm', 'gpp18-fault-arm-clear', 'gpp18-fault-disarm', 'gpp18-s02-setup', 'gpp18-s02-locale-en', 'gpp18-s02-locale-fa', 'gpp18-s02-snapshot', 'gpp18-restore' ), true ) ) {
     if ( 'SYNTHETIC_NON_PII' !== $manifest['data_class'] || ! getenv( 'WU21_ARTIFACT_DIR' )
         || ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( '127.0.0.1', 'localhost' ), true ) ) {
         throw new RuntimeException( 'Connected GPP18 evidence requires the disposable WU21 fixture.' );
@@ -220,6 +220,28 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp1
             || hash( 'sha256', $reader->export( $backup['active']['binding_set_id'], $backup['active']['binding_set_version'] ) ) !== $backup['original_hash'] ) {
             throw new RuntimeException( 'Connected original immutable authority was not restored.' );
         }
+        if ( isset( $backup['s02'] ) ) {
+            $locale = $backup['s02'];
+            $uid = (int) $manifest['operator']['id'];
+            if ( $locale['had_locale'] ) update_user_meta( $uid, 'locale', $locale['old_locale'] );
+            else delete_user_meta( $uid, 'locale' );
+            if ( metadata_exists( 'user', $uid, 'locale' ) !== $locale['had_locale']
+                || get_user_meta( $uid, 'locale', true ) !== $locale['old_locale'] ) {
+                throw new RuntimeException( 'S02 native locale restoration failed.' );
+            }
+            $surface = 'gravity_flow.entry_detail';
+            $initial = $locale['activations'][ $surface ] ?? null;
+            $current = $visual->resolve( $surface );
+            if ( null === $initial && null !== $current ) {
+                if ( $current !== \GravityPresentationProfiles\GravityForms\EntryDetailSetupService::forWordPress()->entryDetailProfileIdentity() ) {
+                    throw new RuntimeException( 'Unexpected S02 Entry Detail activation; refusing cleanup.' );
+                }
+                $visual->deactivate( array( 'surface' => $surface ) );
+            }
+            if ( $visual->snapshot()['activations'] !== $locale['activations'] ) {
+                throw new RuntimeException( 'S02 visual activation restoration failed.' );
+            }
+        }
         $entry = GFAPI::get_entry( $backup['entry_id'] );
         if ( is_array( $entry ) && isset( $entry[ (string) $backup['field_id'] ] ) ) {
             $cleared = GFAPI::update_entry_field( $backup['entry_id'], $backup['field_id'], '' );
@@ -234,6 +256,36 @@ if ( in_array( $action, array( 'gpp18-prepare', 'gpp18-prepare-installed', 'gpp1
         return;
     }
     if ( ! is_array( $backup ) ) throw new RuntimeException( 'Connected fixture was not prepared.' );
+    if ( in_array( $action, array( 'gpp18-s02-setup', 'gpp18-s02-locale-en', 'gpp18-s02-locale-fa', 'gpp18-s02-snapshot' ), true ) ) {
+        $root = WP_PLUGIN_DIR . '/gravity-presentation-profiles';
+        if ( '/tmp/wu21-wordpress' !== getenv( 'WU21_WP_PATH' ) || is_link( $root )
+            || ! is_file( $root . '/gravity-presentation-profiles.php' )
+            || is_file( WPMU_PLUGIN_DIR . '/wu21-lab-plugin.php' ) ) throw new RuntimeException( 'S02 requires the installed disposable product without the lab adapter.' );
+        $uid = (int) $manifest['operator']['id'];
+        if ( 'gpp18-s02-setup' === $action ) {
+            if ( isset( $backup['s02'] ) ) throw new RuntimeException( 'S02 setup already present.' );
+            $backup['s02'] = array( 'had_locale' => metadata_exists( 'user', $uid, 'locale' ),
+                'old_locale' => get_user_meta( $uid, 'locale', true ), 'activations' => $visual->snapshot()['activations'] );
+            if ( ! update_option( $backup_key, $backup, false ) ) throw new RuntimeException( 'Cannot retain S02 restoration identity.' );
+            $setup = \GravityPresentationProfiles\GravityForms\EntryDetailSetupService::forWordPress()->initialize( array( 'form_id' => $fid ) );
+            if ( 'COMPLETED' !== $setup['status'] ) throw new RuntimeException( 'S02 Entry Detail setup failed: ' . $setup['status'] );
+            gpp_diag_json( array( 'status' => 'prepared' ) );
+            return;
+        }
+        if ( ! isset( $backup['s02'] ) ) throw new RuntimeException( 'S02 setup required.' );
+        if ( 'gpp18-s02-snapshot' !== $action ) {
+            $locale = 'gpp18-s02-locale-fa' === $action ? 'fa_IR' : 'en_US';
+            update_user_meta( $uid, 'locale', $locale );
+            if ( get_user_locale( $uid ) !== $locale ) throw new RuntimeException( 'S02 native locale mismatch.' );
+            gpp_diag_json( array( 'locale' => $locale ) );
+            return;
+        }
+        gpp_diag_json( array( 'binding' => hash( 'sha256', serialize( $reader->snapshot() ) ),
+            'evidence' => hash( 'sha256', serialize( get_option( \GravityPresentationProfiles\Core\Lifecycle\AdminBindingEvidenceStore::OPTION_NAME ) ) ),
+            'visual' => hash( 'sha256', serialize( $visual->snapshot() ) ),
+            'active' => $active, 'revision' => $state['revision'], 'locale' => get_user_locale( $uid ) ) );
+        return;
+    }
     if ( in_array( $action, array( 'gpp18-fault-arm-confirm', 'gpp18-fault-arm-clear', 'gpp18-fault-disarm' ), true ) ) {
         // Test-only fault fixture; actual product state remains read-only here.
         $fault_key = 'gpp18_wu21_host_fault';

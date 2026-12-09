@@ -286,6 +286,11 @@ jobs:
           cat /tmp/wu21-wp-server.log >&2
           exit 1
 
+      - name: Install Persian WordPress core language for native user locale
+        run: |
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" language core install fa_IR
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" language core is-installed fa_IR
+
       - name: Smoke-test the actual installed GPP ZIP Inbox 2 shortcode
         # Check the real installed ZIP before the lengthy unrelated Native
         # visual suite; the smoke script restores the original WU21 checkout.
@@ -369,11 +374,6 @@ jobs:
           set -euo pipefail
           node tests/repro-evidence-lab/generic-no-code-form-e2e-browser.mjs
           test -s "$WU21_ARTIFACT_DIR/generic-no-code-form-e2e-results.json"
-
-      - name: Install Persian WordPress core language for native user locale
-        run: |
-          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" language core install fa_IR
-          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" language core is-installed fa_IR
 
       - name: Verify both GPP Admin and Help locales in real WordPress browser
         shell: bash
@@ -673,6 +673,9 @@ jobs:
             /tmp/wu21-artifacts/gpp-inbox2-actual-files.txt
             /tmp/wu21-artifacts/gpp-inbox2-file-comparisons.txt
             /tmp/wu21-artifacts/gpp-inbox2-package-identity.txt
+            /tmp/wu21-artifacts/gpp-inbox2-gpp18-upgrade.json
+            /tmp/wu21-artifacts/gpp-inbox2-gpp18-prior-files.txt
+            /tmp/wu21-artifacts/gpp-inbox2-gpp18-prior-comparisons.txt
             /tmp/wu21-artifacts/gpp-inbox2-http-process.txt
             /tmp/wu21-artifacts/gpp-inbox2-http-assets.txt
             /tmp/wu21-artifacts/gpp-inbox2-http-recovery.txt
