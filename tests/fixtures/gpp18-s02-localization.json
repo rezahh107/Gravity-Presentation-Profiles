@@ -1,0 +1,70 @@
+{
+  "L01": {
+    "en": "Mapping health describes the configured source, not live surface readiness or entry permission. Stored runtime claims are historical; matching an active artifact reference is not a live availability check.",
+    "fa": "سلامت نگاشت فقط منبع تنظیم‌شده را توصیف می‌کند، نه آمادگی فعلی بخش نمایش یا مجوز دسترسی به پرونده. ادعاهای ثبت‌شدهٔ زمان اجرا مربوط به گذشته‌اند؛ مطابقت با ارجاع بستر نگاشت فعال به معنای بررسی در دسترس بودن فعلی منبع نیست."
+  },
+  "L02": {
+    "en": "Mapping health",
+    "fa": "سلامت نگاشت"
+  },
+  "L03": {
+    "en": "Stored runtime claim:",
+    "fa": "ادعای ثبت‌شدهٔ زمان اجرا:"
+  },
+  "L04": {
+    "en": "Inbox reference:",
+    "fa": "ارجاع Inbox:"
+  },
+  "L05": {
+    "en": "Binding settings changed after this action was prepared. Refresh the page and try again.",
+    "fa": "تنظیمات نگاشت پس از آماده شدن این عملیات تغییر کرده‌اند. صفحه را تازه کنید و دوباره تلاش کنید."
+  },
+  "L06": {
+    "en": "Entry Detail binding revision is invalid. Refresh and try again.",
+    "fa": "شمارهٔ بازبینی نگاشت جزئیات پرونده نامعتبر است. صفحه را تازه کنید و دوباره تلاش کنید."
+  },
+  "L07": {
+    "en": "The active EnvironmentBindingSet changed after this page loaded. Reload before saving mappings.",
+    "fa": "بستر نگاشت فعال (EnvironmentBindingSet) پس از بارگذاری این صفحه تغییر کرده است. پیش از ذخیرهٔ نگاشت‌ها، صفحه را دوباره بارگذاری کنید."
+  },
+  "S01": {
+    "en": "The active binding changed after this action was prepared. Refresh the page and try again.",
+    "fa": "نگاشت فعال پس از آماده شدن این عملیات تغییر کرده است. صفحه را تازه کنید و دوباره تلاش کنید."
+  },
+  "S02": {
+    "en": "The active binding changed after this settings view loaded; refresh before repairing.",
+    "fa": "نگاشت فعال پس از بارگذاری تنظیمات تغییر کرده است؛ پیش از اصلاح، صفحه را تازه کنید."
+  },
+  "S03": {
+    "en": "The active Entry Detail binding context changed after this page loaded. Reload before saving mappings.",
+    "fa": "بستر نگاشت فعال جزئیات پرونده پس از بارگذاری این صفحه تغییر کرده است. پیش از ذخیرهٔ نگاشت‌ها، صفحه را دوباره بارگذاری کنید."
+  },
+  "S04": {
+    "en": "Entry Detail mapping identity is incomplete. Refresh and try again.",
+    "fa": "شناسهٔ نگاشت جزئیات پرونده ناقص است. صفحه را تازه کنید و دوباره تلاش کنید."
+  },
+  "S05": {
+    "en": "Entry Detail mapping context identity is invalid. Refresh and try again.",
+    "fa": "شناسهٔ بستر نگاشت جزئیات پرونده نامعتبر است. صفحه را تازه کنید و دوباره تلاش کنید."
+  },
+  "S06": {
+    "en": "Entry Detail mapping context token is invalid. Refresh and try again.",
+    "fa": "شناسهٔ درخواست بستر نگاشت جزئیات پرونده نامعتبر است. صفحه را تازه کنید و دوباره تلاش کنید."
+  },
+  "S07": {
+    "en": "Entry Detail mapping context payload is missing. Refresh and try again.",
+    "fa": "اطلاعات بستر نگاشت جزئیات پرونده در درخواست وجود ندارد. صفحه را تازه کنید و دوباره تلاش کنید."
+  },
+  "S08": {
+    "en": "The active Entry Detail profile changed after this page loaded. Reload before saving mappings.",
+    "fa": "پروفایل فعال جزئیات پرونده پس از بارگذاری این صفحه تغییر کرده است. پیش از ذخیرهٔ نگاشت‌ها، صفحه را دوباره بارگذاری کنید."
+  },
+  "S09": {
+    "en": "The bound Gravity Forms form no longer exists.",
+    "fa": "فرم متصل Gravity Forms دیگر وجود ندارد."
+  },
+  "S10": {
+    "en": "The bound Gravity Forms field no longer exists.",
+    "fa": "فیلد متصل Gravity Forms دیگر وجود ندارد."
+  }
+}

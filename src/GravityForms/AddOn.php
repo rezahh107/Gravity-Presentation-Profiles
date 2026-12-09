@@ -419,9 +419,8 @@ final class AddOn extends \GFAddOn {
 
             $this->setSettingsFieldError( $field, __( 'The selected binding management action is not supported.', 'gravity-presentation-profiles' ) );
         } catch ( LifecycleException $exception ) {
-            // Translate the two admitted host-observation failures at the
-            // administrator boundary, not arbitrary internal exceptions.
-            $message = $exception->getMessage();
+            // Translate admitted binding errors at the administrator boundary.
+            $message = AdminBindingMessages::message( $exception );
             if ( 'print_option_host_observation_failed' === $exception->reasonCode() ) {
                 $message = __( 'The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.', 'gravity-presentation-profiles' );
             } elseif ( 'inbox_retained_availability_host_unavailable' === $exception->reasonCode() ) {

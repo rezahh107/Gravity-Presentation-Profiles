@@ -77,4 +77,28 @@ gpp_assert_true( strpos( $entries[''], 'charset=UTF-8' ) !== false, 'MO must dec
 gpp_assert_same( 'خواندن مطمئن فرم متصل ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. Gravity Forms را بررسی کنید و دوباره تلاش کنید.', $entries['The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.'] ?? null, 'Confirm host-observation failure has exact actionable Persian translation.' );
 gpp_assert_same( 'خواندن فرم تنظیم‌شده برای حفظ آمادگی Inbox ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. فرم را بررسی کنید و پس از در دسترس شدن میزبان دوباره تلاش کنید.', $entries['The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available.'] ?? null, 'Clear host-observation failure has exact actionable Persian translation.' );
 
+// Independent expectations from S02 consolidated review 026; neither the
+// product mapper nor the catalog generates these expected texts.
+$expected = json_decode( file_get_contents( $root . '/tests/fixtures/gpp18-s02-localization.json' ), true );
+$po = file_get_contents( $root . '/languages/gravity-presentation-profiles-fa_IR.po' );
+$GLOBALS['gpp_s02_catalog'] = $entries;
+$GLOBALS['gpp_s02_locale'] = 'en_US';
+function __( $text, $domain ) {
+    if ( 'gravity-presentation-profiles' !== $domain ) return $text;
+    return 'fa_IR' === $GLOBALS['gpp_s02_locale'] ? ( $GLOBALS['gpp_s02_catalog'][ $text ] ?? $text ) : $text;
+}
+foreach ( $expected as $id => $row ) {
+    gpp_assert_same( $row['fa'], $entries[ $row['en'] ] ?? null, 'S02 compiled translation ' . $id );
+    gpp_assert_true( false !== strpos( $po, 'msgid ' . json_encode( $row['en'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) . "\nmsgstr " . json_encode( $row['fa'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ), 'S02 source catalog translation ' . $id );
+    if ( in_array( $id, array( 'L01', 'L02', 'L03', 'L04' ), true ) ) continue;
+    $error = new \GravityPresentationProfiles\Core\Lifecycle\LifecycleException( 'fixture_reason', $row['en'] );
+    foreach ( array( 'en_US' => 'en', 'fa_IR' => 'fa' ) as $locale => $language ) {
+        $GLOBALS['gpp_s02_locale'] = $locale;
+        gpp_assert_same( $row[ $language ], \GravityPresentationProfiles\GravityForms\AdminBindingMessages::message( $error ), 'S02 dynamic admin translation ' . $id . ' ' . $locale );
+        gpp_assert_same( 'fixture_reason', $error->reasonCode(), 'Core error reason must be unchanged' );
+        gpp_assert_same( $row['en'], $error->getMessage(), 'Core diagnostic message must be unchanged' );
+    }
+}
+gpp_assert_same( 'Unrelated diagnostic', \GravityPresentationProfiles\GravityForms\AdminBindingMessages::message( new \GravityPresentationProfiles\Core\Lifecycle\LifecycleException( 'unrelated', 'Unrelated diagnostic' ) ), 'Unadmitted diagnostics must remain unchanged' );
+echo "GPP18_S02_CATALOG_AND_DYNAMIC_MESSAGES_PASS\n";
 echo "IN_PLUGIN_HELP_LOCALIZATION_PASS\n";

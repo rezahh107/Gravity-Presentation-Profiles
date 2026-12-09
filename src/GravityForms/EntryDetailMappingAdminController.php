@@ -234,7 +234,7 @@ final class EntryDetailMappingAdminController {
                 $expected['binding_revision']
             );
         } catch ( LifecycleException $exception ) {
-            wp_die( esc_html( $exception->getMessage() ), esc_html__( 'Entry Detail mapping change rejected', 'gravity-presentation-profiles' ), array( 'response' => 409 ) );
+            wp_die( esc_html( AdminBindingMessages::message( $exception ) ), esc_html__( 'Entry Detail mapping change rejected', 'gravity-presentation-profiles' ), array( 'response' => 409 ) );
         } catch ( \Throwable $exception ) {
             wp_die( esc_html__( 'Entry Detail mapping failed before authoritative binding state could be changed.', 'gravity-presentation-profiles' ), esc_html__( 'Entry Detail mapping change rejected', 'gravity-presentation-profiles' ), array( 'response' => 500 ) );
         }
