@@ -380,6 +380,7 @@ $ui_context = array(
     'context_key' => 'ui-context',
     'binding_set_id' => 'srwf.operations.environment.f11',
     'binding_set_version' => '7.2.0',
+    'binding_revision' => 42,
     'form_id' => 11,
     'form_title' => 'SRWF Registration',
     'fields' => array(

@@ -586,3 +586,60 @@ msgstr "راه‌اندازی جزئیات پرونده برای %s کامل ش�
 
 msgid "This confirms configuration only. Gravity Flow still decides who may access or act on each entry. Check Mapping & Binding Health for unresolved mappings."
 msgstr "این پیام فقط تأیید تنظیمات است. مجوز مشاهده یا اقدام روی هر پرونده همچنان با Gravity Flow است. برای نگاشت‌های حل‌نشده، بخش «نگاشت و سلامت اتصال» را بررسی کنید."
+
+msgid "The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry."
+msgstr "خواندن مطمئن فرم متصل ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. Gravity Forms را بررسی کنید و دوباره تلاش کنید."
+
+msgid "The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available."
+msgstr "خواندن فرم تنظیم‌شده برای حفظ آمادگی Inbox ممکن نبود. هیچ نگاشت تازه‌ای فعال نشد. فرم را بررسی کنید و پس از در دسترس شدن میزبان دوباره تلاش کنید."
+
+msgid "Mapping health describes the configured source, not live surface readiness or entry permission. Stored runtime claims are historical; matching an active artifact reference is not a live availability check."
+msgstr "سلامت نگاشت فقط منبع تنظیم‌شده را توصیف می‌کند، نه آمادگی فعلی بخش نمایش یا مجوز دسترسی به پرونده. ادعاهای ثبت‌شدهٔ زمان اجرا مربوط به گذشته‌اند؛ مطابقت با ارجاع بستر نگاشت فعال به معنای بررسی در دسترس بودن فعلی منبع نیست."
+
+msgid "Mapping health"
+msgstr "سلامت نگاشت"
+
+msgid "Stored runtime claim:"
+msgstr "ادعای ثبت‌شدهٔ زمان اجرا:"
+
+msgid "Inbox reference:"
+msgstr "ارجاع Inbox:"
+
+msgid "Binding settings changed after this action was prepared. Refresh the page and try again."
+msgstr "تنظیمات نگاشت پس از آماده شدن این عملیات تغییر کرده‌اند. صفحه را تازه کنید و دوباره تلاش کنید."
+
+msgid "Entry Detail binding revision is invalid. Refresh and try again."
+msgstr "شمارهٔ بازبینی نگاشت جزئیات پرونده نامعتبر است. صفحه را تازه کنید و دوباره تلاش کنید."
+
+msgid "The active EnvironmentBindingSet changed after this page loaded. Reload before saving mappings."
+msgstr "بستر نگاشت فعال (EnvironmentBindingSet) پس از بارگذاری این صفحه تغییر کرده است. پیش از ذخیرهٔ نگاشت‌ها، صفحه را دوباره بارگذاری کنید."
+
+msgid "The active binding changed after this action was prepared. Refresh the page and try again."
+msgstr "نگاشت فعال پس از آماده شدن این عملیات تغییر کرده است. صفحه را تازه کنید و دوباره تلاش کنید."
+
+msgid "The active binding changed after this settings view loaded; refresh before repairing."
+msgstr "نگاشت فعال پس از بارگذاری تنظیمات تغییر کرده است؛ پیش از اصلاح، صفحه را تازه کنید."
+
+msgid "The active Entry Detail binding context changed after this page loaded. Reload before saving mappings."
+msgstr "بستر نگاشت فعال جزئیات پرونده پس از بارگذاری این صفحه تغییر کرده است. پیش از ذخیرهٔ نگاشت‌ها، صفحه را دوباره بارگذاری کنید."
+
+msgid "Entry Detail mapping identity is incomplete. Refresh and try again."
+msgstr "شناسهٔ نگاشت جزئیات پرونده ناقص است. صفحه را تازه کنید و دوباره تلاش کنید."
+
+msgid "Entry Detail mapping context identity is invalid. Refresh and try again."
+msgstr "شناسهٔ بستر نگاشت جزئیات پرونده نامعتبر است. صفحه را تازه کنید و دوباره تلاش کنید."
+
+msgid "Entry Detail mapping context token is invalid. Refresh and try again."
+msgstr "شناسهٔ درخواست بستر نگاشت جزئیات پرونده نامعتبر است. صفحه را تازه کنید و دوباره تلاش کنید."
+
+msgid "Entry Detail mapping context payload is missing. Refresh and try again."
+msgstr "اطلاعات بستر نگاشت جزئیات پرونده در درخواست وجود ندارد. صفحه را تازه کنید و دوباره تلاش کنید."
+
+msgid "The active Entry Detail profile changed after this page loaded. Reload before saving mappings."
+msgstr "پروفایل فعال جزئیات پرونده پس از بارگذاری این صفحه تغییر کرده است. پیش از ذخیرهٔ نگاشت‌ها، صفحه را دوباره بارگذاری کنید."
+
+msgid "The bound Gravity Forms form no longer exists."
+msgstr "فرم متصل Gravity Forms دیگر وجود ندارد."
+
+msgid "The bound Gravity Forms field no longer exists."
+msgstr "فیلد متصل Gravity Forms دیگر وجود ندارد."

@@ -156,6 +156,7 @@ final class InboxRuntimeReadinessService {
             }
         }
 
+        $next = $this->withoutSupersededInboxProvenance( $artifact, $next );
         EnvironmentBindingSet::validate( $next );
 
         $gate = new RepairBindingEvidenceGate(
@@ -194,14 +195,21 @@ final class InboxRuntimeReadinessService {
      * compare-and-swap activation. Old/stale or unproven claims never acquire
      * proof here; actual source availability is re-read from the host.
      */
-    public function requalifyRetainedAvailability( $previous, $candidate, &$binding_refs ) {
+    public function requalifyRetainedAvailability( $previous, $candidate, &$binding_refs, ?array $observed_inventory = null ) {
         if ( $previous['binding_set_id'] !== $candidate['binding_set_id']
             || $previous['binding_set_version'] === $candidate['binding_set_version']
             || ! $this->sameSource( $previous['context'], $candidate['context'] ) ) {
             throw new LifecycleException( 'inbox_retained_availability_identity_mismatch', 'Inbox proof preservation requires the same binding identity and context on a successor version.' );
         }
 
-        $inventory = null;
+        // Reuse only the actual inventory already obtained in this operation.
+        if ( null !== $observed_inventory && ( empty( $observed_inventory['form_exists'] )
+            || ! isset( $observed_inventory['form']['id'], $observed_inventory['fields'] )
+            || (int) $observed_inventory['form']['id'] !== (int) $candidate['context']['form_source_ref']['form_id']
+            || ! is_array( $observed_inventory['fields'] ) ) ) {
+            throw new LifecycleException( 'inbox_retained_availability_inventory_mismatch', 'The observed form inventory does not match the retained Inbox context.' );
+        }
+        $inventory = $observed_inventory;
         foreach ( $previous['runtime_claims'] as $claim ) {
             if ( 'availability' !== $claim['claim'] || 'PROVEN' !== $claim['evidence_state'] ) {
                 continue;
@@ -219,9 +227,9 @@ final class InboxRuntimeReadinessService {
             if ( 'PROVEN' === $binding['state'] && $this->sameSource( $old['source_ref'], $source ) ) {
                 if ( null === $inventory ) {
                     try {
-                        $inventory = $this->inventory->load( (int) $candidate['context']['form_source_ref']['form_id'] );
+                        $inventory = $this->inventory->load( (int) $candidate['context']['form_source_ref']['form_id'], true );
                     } catch ( \Throwable $exception ) {
-                        throw new LifecycleException( 'inbox_retained_availability_host_unavailable', 'The configured form could not be read for retained Inbox availability.' );
+                        throw new LifecycleException( 'inbox_retained_availability_host_unavailable', 'The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available.' );
                     }
                 }
                 $available = ! empty( $inventory['form_exists'] )
@@ -243,7 +251,53 @@ final class InboxRuntimeReadinessService {
                 $binding_refs[] = $host_ref;
             }
         }
+        $candidate = $this->withoutSupersededInboxProvenance( $previous, $candidate );
         EnvironmentBindingSet::validate( $candidate );
+        return $candidate;
+    }
+
+    /**
+     * Preserve historical immutable versions without copying their superseded
+     * exact Inbox references into every new version.
+     */
+    private function withoutSupersededInboxProvenance( $previous, $candidate ) {
+        $retired = array();
+        $sources = array();
+        foreach ( $previous['bindings'] as $binding ) {
+            if ( 'PROVEN' !== $binding['state'] || ! is_array( $binding['source_ref'] ) ) {
+                continue;
+            }
+            $slot = $binding['semantic_slot_key'];
+            $source = $binding['source_ref'];
+            $sources[ $slot ] = $source;
+            if ( isset( self::HOST_SOURCES[ $slot ] ) && $this->sameSource( $source, self::HOST_SOURCES[ $slot ] ) ) {
+                $ref = InboxRuntimeEvidence::hostBindingRef( $previous, $slot, $source );
+                if ( in_array( $ref, $binding['evidence_refs'], true ) ) {
+                    $retired[ $ref ] = true;
+                }
+            }
+        }
+        foreach ( $previous['runtime_claims'] as $claim ) {
+            $slot = $claim['semantic_slot_key'];
+            if ( 'availability' !== $claim['claim'] || 'PROVEN' !== $claim['evidence_state'] || ! isset( $sources[ $slot ] ) ) {
+                continue;
+            }
+            $ref = InboxRuntimeEvidence::availabilityRef( $previous, $slot, $sources[ $slot ] );
+            if ( in_array( $ref, $claim['evidence_refs'], true ) ) {
+                $retired[ $ref ] = true;
+            }
+        }
+        foreach ( array_merge( $candidate['bindings'], $candidate['runtime_claims'] ) as $record ) {
+            foreach ( $record['evidence_refs'] as $ref ) {
+                unset( $retired[ $ref ] );
+            }
+        }
+        $candidate['provenance']['evidence_refs'] = array_values(
+            array_filter(
+                $candidate['provenance']['evidence_refs'],
+                static function ( $ref ) use ( $retired ) { return ! isset( $retired[ $ref ] ); }
+            )
+        );
         return $candidate;
     }
 

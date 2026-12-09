@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import {bindingRow,findRowMappingAction,submitRowMappingAction,runConnectedAdminJourney} from './gpp18-connected-admin-browser.mjs';
 
 const baseUrl = process.env.WU21_BASE_URL || 'http://127.0.0.1:8080';
 const artifactDir = process.env.WU21_ARTIFACT_DIR;
@@ -80,48 +81,6 @@ async function submitAction(page, action) {
   await page.waitForLoadState('networkidle');
 }
 
-async function bindingRow(page, formTitle, slot = 'student.national_id') {
-  const heading = page.locator('h4', { hasText: formTitle }).first();
-  await heading.waitFor({ state: 'visible', timeout: 15000 });
-  const table = heading.locator('xpath=following-sibling::table[1]');
-  if (await table.count() !== 1) throw new Error(`Binding health table not found for form ${formTitle}.`);
-  const row = table.locator(`tr[data-gpp-semantic-slot=${JSON.stringify(slot)}]`).first();
-  if (await row.count() !== 1) throw new Error(`Binding health row ${slot} not found for form ${formTitle}.`);
-  return row;
-}
-
-async function findRowMappingAction(page, formTitle, slot, fragments) {
-  const row = await bindingRow(page, formTitle, slot);
-  const select = row.locator('select[name^="gpp_binding_row["]').first();
-  if (await select.count() !== 1) throw new Error(`Row mapping selector is missing for ${slot}.`);
-  const option = await select.evaluate((element, wanted) => {
-    for (const item of element.options) {
-      const text = String(item.textContent || '').replace(/\s+/g, ' ').trim();
-      if (wanted.every(fragment => text.includes(fragment))) return { value: item.value, label: text };
-    }
-    return null;
-  }, fragments);
-  if (!option) return null;
-  const apply = row.locator('button[name="gpp_binding_row_action"]').first();
-  if (await apply.count() !== 1) throw new Error(`Row mapping Apply control is missing for ${slot}.`);
-  const token = await apply.getAttribute('value');
-  if (!token) throw new Error(`Row mapping Apply control has no row token for ${slot}.`);
-  return { ...option, token };
-}
-
-async function submitRowMappingAction(page, formTitle, slot, action) {
-  const row = await bindingRow(page, formTitle, slot);
-  const select = row.locator('select[name^="gpp_binding_row["]').first();
-  const apply = row.locator('button[name="gpp_binding_row_action"]').first();
-  if (await select.count() !== 1 || await apply.count() !== 1) throw new Error(`Exact row mapping controls are unavailable for ${slot}.`);
-  if ((await apply.getAttribute('value')) !== action.token) throw new Error(`Row mapping token changed before ${slot} submission.`);
-  await select.selectOption(action.value);
-  const form = select.locator('xpath=ancestor::form[1]');
-  if (await form.count() !== 1) throw new Error('Row mapping selector is not inside one Gravity Forms settings form.');
-  await apply.click();
-  await page.waitForLoadState('networkidle');
-}
-
 function healthProjection(value) { return value?.observed?.binding_health || value; }
 function findBindingContext(value, formId) {
   const contexts = healthProjection(value)?.contexts || [];
@@ -145,6 +104,7 @@ const page = await context.newPage();
 const settingsUrl = `${baseUrl}/wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles`;
 let stale = null;
 let staleBundle = null;
+let oldSettingsPage = null;
 
 try {
   stale = control('stale-on');
@@ -199,6 +159,11 @@ try {
     return { file: path.basename(bundlePath), endpoint_status: response.status(), stale_fact: fact, entry_detail_setup_attempted: staleBundle.observed.entry_detail_setup.attempted, privacy_boundary: boundary };
   });
 
+  // Keep the genuine pre-repair settings document open across the full
+  // repair/rollback transition, using the existing authenticated lab session.
+  oldSettingsPage = await context.newPage();
+  await oldSettingsPage.goto(settingsUrl, { waitUntil: 'networkidle' });
+
   await test('GPP-DIAG-ADMIN-003', 'explicit stale-binding repair executes through the exact real row settings form and re-evaluates healthy', async () => {
     await page.goto(settingsUrl, { waitUntil: 'networkidle' });
     const action = await findRowMappingAction(page, stale.form_title, 'student.national_id', ['Field 12', 'Synthetic Replacement National ID']);
@@ -240,6 +205,19 @@ try {
       stale_again_before_host_restore: true,
     };
   });
+  await test('GPP-DIAG-ADMIN-006', 'old settings interaction remains stale after exact version rollback', async () => {
+    const before = control('health');
+    const action = await findRowMappingAction(oldSettingsPage, stale.form_title, 'student.national_id', ['Field 12', 'Synthetic Replacement National ID']);
+    if (!action) throw new Error('Original settings document no longer contains expected mapping.');
+    await submitRowMappingAction(oldSettingsPage, stale.form_title, 'student.national_id', action);
+    const after = control('health');
+    if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('Old settings interaction changed authoritative health after rollback.');
+    const message = await oldSettingsPage.locator('body').innerText();
+    if (!message.includes('Binding settings changed after this action was prepared')) throw new Error('Expected explicit stale interaction rejection not visible.');
+    const fact = findBindingFact(after, stale.form_id, 'student.national_id');
+    assertBindingFact(fact, 'stale_source_missing', 11, 'Stale replay changed rolled-back source');
+    return { stale_request_rejected: true, authoritative_health_unchanged: true };
+  });
 } finally {
   try {
     if (stale) control('stale-off');
@@ -255,6 +233,7 @@ try {
         return { restored_field_id: fact.source.field_id, health: fact.status };
       });
     }
+    await test('GPP18-CONNECTED-ADMIN-001', 'actual admin Print confirmation and removal retain same-installation persisted Inbox and native task', () => runConnectedAdminJourney({page,baseUrl,control}));
     await browser.close();
   }
 }

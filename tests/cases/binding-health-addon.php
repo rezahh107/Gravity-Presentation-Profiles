@@ -29,6 +29,7 @@ final class GppBindingHealthAddonFakeHealth {
                     'context_key' => 'context-key',
                     'binding_set_id' => 'srwf.operations.environment.f77',
                     'binding_set_version' => '1.0.0',
+                    'binding_revision' => 42,
                     'form_id' => 77,
                     'form_title' => 'Registration Form',
                     'fields' => array(
@@ -79,6 +80,7 @@ final class GppBindingHealthAddonFakeHealth {
                     'binding_set_version' => '0.9.0',
                     'expected_binding_set_id' => 'srwf.operations.environment.f77',
                     'expected_binding_set_version' => '1.0.0',
+                    'binding_revision' => 42,
                     'form_id' => 77,
                     'form_title' => 'Registration Form',
                 ),

@@ -10,17 +10,20 @@ use GravityPresentationProfiles\Core\Lifecycle\RepairBindingEvidenceGate;
 use GravityPresentationProfiles\Core\Lifecycle\StateStore;
 use GravityPresentationProfiles\Core\Lifecycle\WordPressOptionStateStore;
 use GravityPresentationProfiles\Core\Portable\EnvironmentBindingSet;
+use GravityPresentationProfiles\SRWF\GravityFlow\InboxRuntimeReadinessService;
 use GravityPresentationProfiles\SRWF\GravityFlow\PrintDossierValueResolver;
 
 final class BindingRepairService {
     private $binding_store;
     private $evidence_store;
+    private $evidence_state_store;
     private $inventory;
     private $fallback_refs;
 
     public function __construct( StateStore $binding_store, StateStore $evidence_store, GravityFormsFieldInventory $inventory, $fallback_refs = array() ) {
         $this->binding_store = $binding_store;
         $this->evidence_store = new AdminBindingEvidenceStore( $evidence_store );
+        $this->evidence_state_store = $evidence_store;
         $this->inventory = $inventory;
         $this->fallback_refs = is_array( $fallback_refs ) ? $fallback_refs : array();
     }
@@ -33,13 +36,14 @@ final class BindingRepairService {
         );
     }
 
-    public function repairField( $request ) {
+    public function repairField( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array( 'context_key', 'binding_set_id', 'binding_set_version', 'semantic_slot_key', 'field_id' ),
             'binding repair request'
         );
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $current_binding = $this->bindingForSlot( $artifact, $request['semantic_slot_key'] );
@@ -112,9 +116,9 @@ final class BindingRepairService {
             new EvidenceReferenceGate( $this->fallback_refs )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
+        $lifecycle->import( $next, $snapshot['revision'] );
         $this->evidence_store->recordConfirmation( $next, $request['semantic_slot_key'], $new_source );
-        $this->activateNext( $lifecycle, $next, $request );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'REPAIRED_AND_ACTIVATED',
@@ -130,7 +134,7 @@ final class BindingRepairService {
      * binding in the immutable artifact. This never guesses or substitutes a
      * replacement source.
      */
-    public function unmapField( $request ) {
+    public function unmapField( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array( 'context_key', 'binding_set_id', 'binding_set_version', 'semantic_slot_key' ),
@@ -138,6 +142,7 @@ final class BindingRepairService {
         );
 
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $current_binding = $this->bindingForSlot( $artifact, $request['semantic_slot_key'] );
@@ -182,8 +187,8 @@ final class BindingRepairService {
             new EvidenceReferenceGate( $this->fallback_refs )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
-        $this->activateNext( $lifecycle, $next, $request );
+        $lifecycle->import( $next, $snapshot['revision'] );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'UNMAPPED_AND_ACTIVATED',
@@ -206,7 +211,7 @@ final class BindingRepairService {
      * the administrator confirms a value the form actually defines rather than
      * typing one. Nothing is inferred from a choice label.
      */
-    public function confirmPrintOption( $request ) {
+    public function confirmPrintOption( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array(
@@ -222,11 +227,16 @@ final class BindingRepairService {
         $this->requireCanonicalPrintOption( $request['semantic_slot_key'], $request['canonical_option'] );
 
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current  = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $source = $this->boundFieldSource( $artifact, $request['semantic_slot_key'] );
 
-        $inventory = $this->inventory->load( $artifact['context']['form_source_ref']['form_id'] );
+        try {
+            $inventory = $this->inventory->load( $artifact['context']['form_source_ref']['form_id'], true );
+        } catch ( \Throwable $exception ) {
+            throw new LifecycleException( 'print_option_host_observation_failed', 'The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.' );
+        }
         if ( empty( $inventory['form_exists'] ) ) {
             throw new LifecycleException( 'repair_form_missing', 'The bound Gravity Forms form no longer exists.' );
         }
@@ -316,18 +326,21 @@ final class BindingRepairService {
         if ( ! in_array( $ref, $next['provenance']['evidence_refs'], true ) ) {
             $next['provenance']['evidence_refs'][] = $ref;
         }
+        $binding_refs = array();
+        // Use the same actual form observation for Print and retained Inbox.
+        $next = $this->requalifyRetainedInboxAvailability( $artifact, $next, $binding_refs, $inventory );
         EnvironmentBindingSet::validate( $next );
 
         $gate = new RepairBindingEvidenceGate(
             $this->evidence_store,
             $next,
             $artifact,
-            new EvidenceReferenceGate( $this->fallback_refs )
+            new EvidenceReferenceGate( array_merge( $this->fallback_refs, $binding_refs ) )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
+        $lifecycle->import( $next, $snapshot['revision'] );
         $this->evidence_store->recordConfirmation( $next, $request['semantic_slot_key'], $source, $discriminator );
-        $this->activateNext( $lifecycle, $next, $request );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'PRINT_OPTION_CONFIRMED',
@@ -344,7 +357,7 @@ final class BindingRepairService {
      * Other confirmed canonical options remain explicit and are re-evidenced as
      * the resulting map for the new immutable binding-set version.
      */
-    public function clearPrintOption( $request ) {
+    public function clearPrintOption( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array( 'context_key', 'binding_set_id', 'binding_set_version', 'semantic_slot_key', 'canonical_option' ),
@@ -353,6 +366,7 @@ final class BindingRepairService {
         $this->requireCanonicalPrintOption( $request['semantic_slot_key'], $request['canonical_option'] );
 
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         $current = $this->currentRecord( $snapshot, $request );
         $artifact = $current['artifact'];
         $source = $this->boundFieldSource( $artifact, $request['semantic_slot_key'] );
@@ -417,20 +431,22 @@ final class BindingRepairService {
         if ( null !== $ref && ! in_array( $ref, $next['provenance']['evidence_refs'], true ) ) {
             $next['provenance']['evidence_refs'][] = $ref;
         }
+        $binding_refs = array();
+        $next = $this->requalifyRetainedInboxAvailability( $artifact, $next, $binding_refs );
         EnvironmentBindingSet::validate( $next );
 
         $gate = new RepairBindingEvidenceGate(
             $this->evidence_store,
             $next,
             $artifact,
-            new EvidenceReferenceGate( $this->fallback_refs )
+            new EvidenceReferenceGate( array_merge( $this->fallback_refs, $binding_refs ) )
         );
         $lifecycle = new BindingSetLifecycle( $this->binding_store, $gate );
-        $lifecycle->import( $next );
+        $lifecycle->import( $next, $snapshot['revision'] );
         if ( null !== $ref ) {
             $this->evidence_store->recordConfirmation( $next, $request['semantic_slot_key'], $source, $discriminator );
         }
-        $this->activateNext( $lifecycle, $next, $request );
+        $this->activateNext( $lifecycle, $next, $request, $snapshot['revision'] + 1 );
 
         return array(
             'status' => 'PRINT_OPTION_CLEARED',
@@ -442,7 +458,7 @@ final class BindingRepairService {
         );
     }
 
-    public function rollback( $request ) {
+    public function rollback( $request, ?int $expected_revision = null ) {
         $this->requireKeys(
             $request,
             array(
@@ -455,6 +471,7 @@ final class BindingRepairService {
             'binding rollback request'
         );
         $snapshot = $this->snapshot();
+        BindingSetLifecycle::requireRevision( $snapshot, $expected_revision );
         if ( empty( $snapshot['activations'][ $request['context_key'] ] ) ) {
             throw new LifecycleException( 'rollback_context_inactive', 'The binding context is not active.' );
         }
@@ -482,7 +499,8 @@ final class BindingRepairService {
                     'binding_set_id' => $request['expected_binding_set_id'],
                     'binding_set_version' => $request['expected_binding_set_version'],
                 ),
-            )
+            ),
+            $snapshot['revision']
         );
 
         return array(
@@ -490,6 +508,24 @@ final class BindingRepairService {
             'binding_set_id' => $target['binding_set_id'],
             'binding_set_version' => $target['binding_set_version'],
         );
+    }
+
+    /**
+     * Print-only transitions share the immutable binding with Inbox. Renew only
+     * source-bound availability that the existing Inbox qualifier can re-prove
+     * on this exact successor, and admit its newly qualified host binding refs.
+     */
+    private function requalifyRetainedInboxAvailability( $previous, $candidate, &$binding_refs, ?array $observed_inventory = null ) {
+        $readiness = new InboxRuntimeReadinessService(
+            $this->binding_store, $this->evidence_state_store, $this->inventory
+        );
+        $candidate = $readiness->requalifyRetainedAvailability( $previous, $candidate, $binding_refs, $observed_inventory );
+        foreach ( $binding_refs as $ref ) {
+            if ( ! in_array( $ref, $candidate['provenance']['evidence_refs'], true ) ) {
+                $candidate['provenance']['evidence_refs'][] = $ref;
+            }
+        }
+        return $candidate;
     }
 
     private function snapshot() {
@@ -587,7 +623,7 @@ final class BindingRepairService {
         }
     }
 
-    private function activateNext( BindingSetLifecycle $lifecycle, $next, $request ) {
+    private function activateNext( BindingSetLifecycle $lifecycle, $next, $request, $expected_revision ) {
         $lifecycle->activateIfCurrent(
             array(
                 'context' => $next['context'],
@@ -597,7 +633,8 @@ final class BindingRepairService {
                     'binding_set_id' => $request['binding_set_id'],
                     'binding_set_version' => $request['binding_set_version'],
                 ),
-            )
+            ),
+            $expected_revision
         );
     }
 

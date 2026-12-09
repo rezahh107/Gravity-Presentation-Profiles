@@ -20,6 +20,7 @@ export GPP_INBOX2_EXPECTED_VERSION="$VERSION"
 STAGE="$(mktemp -d)"
 PLUGIN_DIR="$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
 changed_plugin=0
+upgrade_attempted=0
 moved_mu=0
 probe=
 restart_attempted=0
@@ -43,6 +44,10 @@ restore_wu21() {
   fi
   if [[ "$moved_mu" == 1 ]]; then
     if ! mv "$STAGE/wu21-lab-plugin.php" "$MU"; then rc=1; fi
+  fi
+  if [[ "$upgrade_attempted" == 1 ]]; then
+    # Recovery uses the restored checkout even after a failed installation.
+    if ! GPP18_UPGRADE_PHASE=restore php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/gpp18-upgrade-control.php; then rc=1; fi
   fi
   if [[ -n "$probe" ]]; then
     if ! rm -f "$probe"; then rc=1; fi
@@ -105,8 +110,45 @@ test -L "$PLUGIN_DIR" && test "$(readlink -f "$PLUGIN_DIR")" = "$ROOT" || {
 changed_plugin=1
 php "$WU21_WP_CLI" plugin deactivate gravity-presentation-profiles --path="$WU21_WP_PATH"
 rm "$PLUGIN_DIR"
-# Installed ZIP, not the source symlink. Other pinned host plugins remain active.
-php "$WU21_WP_CLI" plugin install "$ZIP" --activate --path="$WU21_WP_PATH"
+# Both installs run without the test MU adapter.
+if [[ -f "$MU" ]]; then
+  mv "$MU" "$STAGE/wu21-lab-plugin.php"
+  moved_mu=1
+fi
+# GPP18: exact historical source, non-public test version overlays only.
+# Same disposable DB and existing builder; no publishing, tags or new workflow.
+if [[ "$SOURCE_VERSION" == '0.0.0-dev' ]]; then
+  PRIOR_HEAD=27db1d3fee504338b5877d38877dce24828c2f42
+  test "$(git rev-parse "$PRIOR_HEAD^{commit}")" = "$PRIOR_HEAD"
+  git merge-base --is-ancestor "$PRIOR_HEAD" "$(git rev-parse HEAD)"
+  PRIOR="$STAGE/prior-source"
+  mkdir -p "$PRIOR" "$STAGE/prior-out"
+  git archive "$PRIOR_HEAD" -- gravity-presentation-profiles.php LICENSE src templates assets profiles help languages | tar -xf - -C "$PRIOR"
+  release_assert_version_mirrors "$PRIOR"
+  test "$(release_plugin_version "$PRIOR")" = '0.0.0-dev'
+  sed -i "s/Version: 0.0.0-dev/Version: 9998.0.0/" "$PRIOR/gravity-presentation-profiles.php"
+  sed -i "s/'0.0.0-dev'/'9998.0.0'/" "$PRIOR/src/GravityForms/AddOn.php"
+  release_assert_version_mirrors "$PRIOR"
+  release_runtime_files "$PRIOR" > "$STAGE/prior-inventory"
+  bash scripts/release/build-release.sh "$PRIOR" 9998.0.0 "$STAGE/prior-out"
+  PRIOR_ZIP="$STAGE/prior-out/gravity-presentation-profiles-9998.0.0.zip"
+  PRIOR_SHA="$(sha256sum "$PRIOR_ZIP")"
+  PRIOR_SHA="${PRIOR_SHA%% *}"
+  bash scripts/release/validate-release.sh "$PRIOR" "$PRIOR_ZIP" 9998.0.0 "$PRIOR_SHA"
+  php "$WU21_WP_CLI" plugin install "$PRIOR_ZIP" --activate --path="$WU21_WP_PATH"
+  release_assert_installed_runtime_identity "$PRIOR" "$PLUGIN_DIR" "$STAGE/prior-inventory" \
+    "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-files.txt" "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt"
+  export GPP18_UPGRADE_PRIOR_HEAD="$PRIOR_HEAD"
+  export GPP18_UPGRADE_PRIOR_SHA="$PRIOR_SHA"
+  export GPP18_UPGRADE_CANDIDATE_SHA="$ZIP_SHA"
+  upgrade_attempted=1
+  GPP18_UPGRADE_PHASE=prior php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/gpp18-upgrade-control.php
+  php "$WU21_WP_CLI" plugin deactivate gravity-presentation-profiles --path="$WU21_WP_PATH"
+  # Actual upgrade of the same installed directory and database.
+  php "$WU21_WP_CLI" plugin install "$ZIP" --force --activate --path="$WU21_WP_PATH"
+else
+  php "$WU21_WP_CLI" plugin install "$ZIP" --activate --path="$WU21_WP_PATH"
+fi
 test -d "$PLUGIN_DIR" && test ! -L "$PLUGIN_DIR"
 test -f "$PLUGIN_DIR/src/SRWF/GravityFlow/Inbox2Shortcode.php"
 test ! -e "$PLUGIN_DIR/tests/qualification-custom-inbox/usability-mu.php"
@@ -117,10 +159,21 @@ release_assert_installed_runtime_identity "$SRC" "$PLUGIN_DIR" "$INVENTORY" \
   "$WU21_ARTIFACT_DIR/gpp-inbox2-actual-files.txt" \
   "$WU21_ARTIFACT_DIR/gpp-inbox2-file-comparisons.txt"
 printf 'GPP_INBOX2_VERSION_IDENTITY_PASS source=%s expected=%s installed=%s\n' "$SOURCE_VERSION" "$VERSION" "$(release_plugin_version "$PLUGIN_DIR")"
-# Run without WU21 MU-plugin bootstrap. This is a disposable WordPress host.
-if [[ -f "$MU" ]]; then
-  mv "$MU" "$STAGE/wu21-lab-plugin.php"
-  moved_mu=1
+# Fresh WP-CLI process: observe upgraded state before any Inbox Setup.
+if [[ "$upgrade_attempted" == 1 ]]; then
+  GPP18_UPGRADE_PHASE=candidate php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/gpp18-upgrade-control.php
+  # Required retained outputs must be readable and attributable before upload.
+  jq -e --arg head "$GPP_INBOX2_TESTED_HEAD" --arg prior "$PRIOR_HEAD" --arg oldzip "$PRIOR_SHA" --arg newzip "$ZIP_SHA" \
+    '.status=="PASS" and .candidate_head==$head and .prior_head==$prior and .prior_zip_sha256==$oldzip and .candidate_zip_sha256==$newzip' \
+    "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-upgrade.json" >/dev/null
+  test -s "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-files.txt"
+  test -s "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt"
+  cmp "$STAGE/prior-inventory" "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-files.txt"
+  awk -F '\t' '$1!="PASS" || NF!=2 {bad=1} END {exit bad}' "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt"
+  cut -f2 "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt" | cmp - "$STAGE/prior-inventory"
+  sha256sum "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-upgrade.json" "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-files.txt" "$WU21_ARTIFACT_DIR/gpp-inbox2-gpp18-prior-comparisons.txt"
+  echo 'GPP18_S02_UPGRADE_RETENTION_INPUTS_PASS'
+  GPP18_UPGRADE_PHASE=restore php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/gpp18-upgrade-control.php
 fi
 php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/inbox2-installed-zip-setup.php
 test -s "$WU21_ARTIFACT_DIR/gpp-inbox2-installed-fixture.json"

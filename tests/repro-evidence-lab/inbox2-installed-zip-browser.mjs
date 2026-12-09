@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {chromium} from 'playwright';
+import {runConnectedAdminJourney} from './gpp18-connected-admin-browser.mjs';
 import {independentBrowser,context as nativeContext,tab,transition,holdReadResponses,
   inboxView,selectSecondPage,poll} from './p1c-native-browser.mjs';
 import {retainedWhilePending} from './p1c-lifecycle-oracle.mjs';
@@ -624,6 +625,23 @@ try {
   assert.deepEqual([...viewerIds].sort((a,b)=>a-b), [...viewerAllowed].sort((a,b)=>a-b));
   await viewerContext.close();
   checks.push('second_actor_exact_native_list_authorization_parity');
+  // The existing WU21 installed-package identity, native task oracle and
+  // listener checks still govern this run. Reuse the connected admin journey;
+  // do not change the Atomic/BFCache harness or its existing assertions.
+  const journeyAdmin = await browser.newContext({viewport:{width:1280,height:900}});
+  const journeyViewer = await browser.newContext({viewport:{width:1280,height:900}});
+  try {
+    await journeyAdmin.addCookies(cookies(fixture.operator_id));
+    await journeyViewer.addCookies(cookies(fixture.viewer_id));
+    report.gpp18_connected = await runConnectedAdminJourney({
+      page:await journeyAdmin.newPage(),baseUrl:env.WU21_BASE_URL,installedFixture:fixture,
+      viewerPage:await journeyViewer.newPage()
+    });
+    checks.push('gpp18_connected_admin_print_inbox_installed_zip');
+  } finally {
+    await journeyAdmin.close();
+    await journeyViewer.close();
+  }
   assert.deepEqual(errors, []);
   checks.push('no_page_javascript_exceptions');
   report.status = 'PASS';

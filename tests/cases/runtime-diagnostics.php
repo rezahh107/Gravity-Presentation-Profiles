@@ -39,6 +39,17 @@ gpp_assert_same( array( 'INBOX_PROFILE_RESOLUTION', 'INBOX_BINDING_READINESS', '
 gpp_assert_same( array( 1, 2, 3 ), array_column( $snapshot['events'], 'seq' ), 'Runtime events must retain deterministic local sequence numbers.' );
 gpp_assert_same( 'availability_not_proven', $snapshot['events'][1]['reason_code'], 'Observed failure reason must not be replaced by a guessed diagnosis.' );
 
+gpp_assert_true( RuntimeDecisionTrace::validateSnapshot( $snapshot ), 'A consistent failed trace is valid evidence.' );
+$contradictory = $snapshot;
+$contradictory['status'] = 'PASS';
+gpp_assert_true( ! RuntimeDecisionTrace::validateSnapshot( $contradictory ), 'A FAIL event cannot be validated as overall PASS.' );
+$degraded = new RuntimeDecisionTrace( 'gravity_flow.inbox' );
+$degraded->record( 'INBOX_PROFILE_RESOLUTION', RuntimeDecisionTrace::RESULT_SKIP );
+gpp_assert_same( 'DEGRADED', $degraded->snapshot()['status'], 'SKIP without FAIL is DEGRADED.' );
+gpp_assert_true( RuntimeDecisionTrace::validateSnapshot( $degraded->snapshot() ), 'A consistent degraded trace is valid.' );
+$not_applicable = new RuntimeDecisionTrace( 'gravity_flow.inbox' );
+gpp_assert_true( RuntimeDecisionTrace::validateSnapshot( $not_applicable->snapshot() ), 'An empty NOT_APPLICABLE trace remains valid.' );
+
 $store = new RuntimeIncidentStore( new GppDiagnosticsMemoryStore() );
 $store->recordTrace( $snapshot );
 $persisted = $store->snapshot();

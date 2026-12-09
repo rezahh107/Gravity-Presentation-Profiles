@@ -110,9 +110,13 @@ final class RuntimeDecisionTrace {
     }
 
     public function status() {
+        return self::statusForEvents( $this->events );
+    }
+
+    private static function statusForEvents( $events ) {
         $has_pass = false;
         $has_skip = false;
-        foreach ( $this->events as $event ) {
+        foreach ( $events as $event ) {
             if ( self::RESULT_FAIL === $event['result'] ) {
                 return 'FAIL';
             }
@@ -198,7 +202,7 @@ final class RuntimeDecisionTrace {
                 return false;
             }
         }
-        return true;
+        return self::statusForEvents( $snapshot['events'] ) === $snapshot['status'];
     }
 
     public static function stageLabel( $stage ) {

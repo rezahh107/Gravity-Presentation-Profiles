@@ -354,7 +354,8 @@ final class AddOn extends \GFAddOn {
                             'binding_set_version' => $action['binding_set_version'],
                             'semantic_slot_key' => $action['semantic_slot_key'],
                             'field_id' => $action['field_id'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 } else {
                     $this->bindingRepairService()->unmapField(
@@ -363,7 +364,8 @@ final class AddOn extends \GFAddOn {
                             'binding_set_id' => $action['binding_set_id'],
                             'binding_set_version' => $action['binding_set_version'],
                             'semantic_slot_key' => $action['semantic_slot_key'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 }
                 return;
@@ -383,7 +385,8 @@ final class AddOn extends \GFAddOn {
                             'semantic_slot_key' => $action['semantic_slot_key'],
                             'canonical_option' => $action['canonical_option'],
                             'host_raw_value' => $action['host_raw_value'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 } else {
                     $this->bindingRepairService()->clearPrintOption(
@@ -393,7 +396,8 @@ final class AddOn extends \GFAddOn {
                             'binding_set_version' => $action['binding_set_version'],
                             'semantic_slot_key' => $action['semantic_slot_key'],
                             'canonical_option' => $action['canonical_option'],
-                        )
+                        ),
+                        $action['binding_revision']
                     );
                 }
                 return;
@@ -407,14 +411,22 @@ final class AddOn extends \GFAddOn {
                         'binding_set_version' => $action['binding_set_version'],
                         'expected_binding_set_id' => $action['expected_binding_set_id'],
                         'expected_binding_set_version' => $action['expected_binding_set_version'],
-                    )
+                    ),
+                    $action['binding_revision']
                 );
                 return;
             }
 
             $this->setSettingsFieldError( $field, __( 'The selected binding management action is not supported.', 'gravity-presentation-profiles' ) );
         } catch ( LifecycleException $exception ) {
-            $this->setSettingsFieldError( $field, $exception->getMessage() );
+            // Translate admitted binding errors at the administrator boundary.
+            $message = AdminBindingMessages::message( $exception );
+            if ( 'print_option_host_observation_failed' === $exception->reasonCode() ) {
+                $message = __( 'The bound form could not be read reliably. No new binding was activated. Check Gravity Forms and retry.', 'gravity-presentation-profiles' );
+            } elseif ( 'inbox_retained_availability_host_unavailable' === $exception->reasonCode() ) {
+                $message = __( 'The configured form could not be read for retained Inbox availability. No new binding was activated. Check the form and retry after the host is available.', 'gravity-presentation-profiles' );
+            }
+            $this->setSettingsFieldError( $field, $message );
         } catch ( \Throwable $exception ) {
             $this->setSettingsFieldError( $field, __( 'Binding management failed before the active mapping could be changed.', 'gravity-presentation-profiles' ) );
         }
@@ -819,6 +831,7 @@ final class AddOn extends \GFAddOn {
             return;
         }
 
+        echo '<p>' . esc_html__( 'Mapping health describes the configured source, not live surface readiness or entry permission. Stored runtime claims are historical; matching an active artifact reference is not a live availability check.', 'gravity-presentation-profiles' ) . '</p>';
         foreach ( $health['contexts'] as $context ) {
             $form_name = ! empty( $context['form_title'] ) ? $context['form_title'] : sprintf( __( 'Form %s', 'gravity-presentation-profiles' ), $context['form_id'] );
             echo '<h4>' . esc_html( $form_name ) . '</h4>';
@@ -826,7 +839,7 @@ final class AddOn extends \GFAddOn {
             echo '<table class="widefat striped" data-gpp-binding-management><thead><tr>';
             echo '<th>' . esc_html__( 'Canonical meaning', 'gravity-presentation-profiles' ) . '</th>';
             echo '<th>' . esc_html__( 'Current host source', 'gravity-presentation-profiles' ) . '</th>';
-            echo '<th>' . esc_html__( 'Health', 'gravity-presentation-profiles' ) . '</th>';
+            echo '<th>' . esc_html__( 'Mapping health', 'gravity-presentation-profiles' ) . '</th>';
             echo '<th>' . esc_html__( 'Mapping', 'gravity-presentation-profiles' ) . '</th>';
             echo '</tr></thead><tbody>';
             foreach ( $context['facts'] as $fact ) {
@@ -837,6 +850,15 @@ final class AddOn extends \GFAddOn {
                 echo '<td><strong>' . esc_html( $this->bindingHealthLabel( $fact['status'] ) ) . '</strong>';
                 if ( ! empty( $fact['reason'] ) ) {
                     echo '<br><small><code>' . esc_html( $fact['reason'] ) . '</code></small>';
+                }
+                foreach ( $fact['runtime_claims'] as $claim ) {
+                    echo '<br><small>' . esc_html__( 'Stored runtime claim:', 'gravity-presentation-profiles' ) . ' <code>'
+                        . esc_html( $claim['claim'] . ' / ' . $claim['evidence_state'] ) . '</code>';
+                    if ( 'active_artifact_reference_only' === $claim['evidence_scope'] ) {
+                        echo ' — ' . esc_html__( 'Inbox reference:', 'gravity-presentation-profiles' ) . ' <code>'
+                            . esc_html( $claim['inbox_reference_state'] ) . '</code>';
+                    }
+                    echo '</small>';
                 }
                 echo '</td><td>' . $this->bindingManagementMarkup( $context, $fact ) . '</td></tr>';
             }
@@ -868,6 +890,7 @@ final class AddOn extends \GFAddOn {
             'context_key' => $context['context_key'],
             'binding_set_id' => $context['binding_set_id'],
             'binding_set_version' => $context['binding_set_version'],
+            'binding_revision' => $context['binding_revision'],
             'semantic_slot_key' => $fact['semantic_slot_key'],
         );
         $unmap = array_merge( array( 'action' => 'unmap' ), $common );
@@ -923,6 +946,7 @@ final class AddOn extends \GFAddOn {
             'context_key' => $context['context_key'],
             'binding_set_id' => $context['binding_set_id'],
             'binding_set_version' => $context['binding_set_version'],
+            'binding_revision' => $context['binding_revision'],
             'semantic_slot_key' => $slot,
         );
 
@@ -1333,6 +1357,7 @@ final class AddOn extends \GFAddOn {
                             'binding_set_version' => $rollback['binding_set_version'],
                             'expected_binding_set_id' => $rollback['expected_binding_set_id'],
                             'expected_binding_set_version' => $rollback['expected_binding_set_version'],
+                            'binding_revision' => $rollback['binding_revision'],
                         )
                     ),
                 );
@@ -1379,6 +1404,10 @@ final class AddOn extends \GFAddOn {
 
         $actual = array_keys( $payload );
         $expected = $expected_by_action[ $payload['action'] ];
+        $expected[] = 'binding_revision';
+        if ( ! isset( $payload['binding_revision'] ) || ! is_int( $payload['binding_revision'] ) || $payload['binding_revision'] < 0 ) {
+            return null;
+        }
         sort( $actual, SORT_STRING );
         sort( $expected, SORT_STRING );
         return $actual === $expected ? $payload : null;
@@ -1389,9 +1418,9 @@ final class AddOn extends \GFAddOn {
             return '';
         }
         if ( in_array( $action['action'], array( 'repair', 'unmap' ), true ) ) {
-            $parts = array( 'mapping', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['semantic_slot_key'] );
+            $parts = array( 'mapping', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['binding_revision'], $action['semantic_slot_key'] );
         } elseif ( in_array( $action['action'], array( 'print_option', 'clear_print_option' ), true ) ) {
-            $parts = array( 'print', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['semantic_slot_key'], $action['canonical_option'] );
+            $parts = array( 'print', $action['context_key'], $action['binding_set_id'], $action['binding_set_version'], $action['binding_revision'], $action['semantic_slot_key'], $action['canonical_option'] );
         } else {
             return '';
         }

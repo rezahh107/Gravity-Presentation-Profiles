@@ -8,6 +8,7 @@ use GravityPresentationProfiles\Core\Lifecycle\EvidenceReferenceGate;
 use GravityPresentationProfiles\Core\Lifecycle\VisualPackageLifecycle;
 use GravityPresentationProfiles\Core\Lifecycle\WordPressOptionStateStore;
 use GravityPresentationProfiles\SRWF\GravityFlow\PrintDossierValueResolver;
+use GravityPresentationProfiles\SRWF\GravityFlow\InboxRuntimeEvidence;
 
 final class BindingHealthService {
     private $bindings;
@@ -60,11 +61,12 @@ final class BindingHealthService {
                 'context_key' => $context_key,
                 'binding_set_id' => $id,
                 'binding_set_version' => $version,
+                'binding_revision' => $binding_state['revision'],
                 'form_id' => $form_id,
                 'form_title' => $inventory['form_title'],
                 'fields' => $inventory['fields'],
                 'artifact' => $artifact,
-                'facts' => $this->evaluator->evaluate( $artifact, $meanings, $inventory ),
+                'facts' => $this->withEvidenceScope( $artifact, $this->evaluator->evaluate( $artifact, $meanings, $inventory ) ),
             );
         }
 
@@ -158,6 +160,44 @@ final class BindingHealthService {
             'rollbacks' => $this->rollbackCandidates(),
             'print_options' => $this->printOptionCandidates( $health ),
         );
+    }
+
+    /**
+     * Read-only projection: exact reference agreement is not a live host
+     * observation, entry authorization or surface-readiness decision.
+     * Keep the portable historical claim and the structural mapping status.
+     */
+    private function withEvidenceScope( $artifact, $facts ) {
+        $bindings = array_column( $artifact['bindings'], null, 'semantic_slot_key' );
+        $claims = array();
+        foreach ( $artifact['runtime_claims'] as $claim ) {
+            $claims[ $claim['semantic_slot_key'] ][ $claim['claim'] ] = $claim;
+        }
+        foreach ( $facts as &$fact ) {
+            $slot = $fact['semantic_slot_key'];
+            foreach ( $fact['runtime_claims'] as &$projection ) {
+                $projection['evidence_scope'] = 'stored_claim_only';
+                $projection['inbox_reference_state'] = 'not_evaluated';
+                if ( 'availability' !== $projection['claim']
+                    || ! in_array( 'gravity_flow.inbox', $artifact['context']['surfaces'], true ) ) {
+                    continue;
+                }
+                $projection['evidence_scope'] = 'active_artifact_reference_only';
+                $binding = $bindings[ $slot ];
+                $claim = $claims[ $slot ]['availability'];
+                if ( 'PROVEN' !== $binding['state'] || 'PROVEN' !== $claim['evidence_state'] || ! is_array( $binding['source_ref'] ) ) {
+                    $projection['inbox_reference_state'] = 'not_proven';
+                    continue;
+                }
+                $ref = InboxRuntimeEvidence::availabilityRef( $artifact, $slot, $binding['source_ref'] );
+                $projection['inbox_reference_state'] = in_array( $ref, $claim['evidence_refs'], true )
+                    ? 'matches_active_artifact'
+                    : 'no_matching_reference';
+            }
+            unset( $projection );
+        }
+        unset( $fact );
+        return $facts;
     }
 
     private function managementIdentityLabel( $fact ) {
@@ -300,6 +340,7 @@ final class BindingHealthService {
                 'binding_set_version' => $version,
                 'expected_binding_set_id' => $current['binding_set_id'],
                 'expected_binding_set_version' => $current['binding_set_version'],
+                'binding_revision' => $state['revision'],
                 'form_id' => $form_id,
                 'form_title' => $inventory['form_title'],
             );
