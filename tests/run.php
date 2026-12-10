@@ -52,6 +52,7 @@ $cases = array(
     'inbox-production-activation.php',
     'inbox2-atomic-document-boundary.php',
     'inbox-settings-contract.php',
+    'inbox-axis-intervention.php',
     'inbox-asset-reachability.php',
     'inbox-block-full-width-composition.php',
     'inbox-asset-versioning.php',
