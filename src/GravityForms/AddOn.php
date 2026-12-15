@@ -23,7 +23,7 @@ final class AddOn extends \GFAddOn {
     private $inbox_setup_result = null;
     private $entry_detail_setup_result = null;
 
-    protected $_version     = '0.0.0-dev';
+    protected $_version     = '0.7.1';
     protected $_slug        = 'gravity-presentation-profiles';
     protected $_path        = 'gravity-presentation-profiles/gravity-presentation-profiles.php';
     protected $_full_path   = __FILE__;

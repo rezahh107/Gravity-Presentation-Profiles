@@ -6,6 +6,8 @@ The project follows Semantic Versioning for production releases.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-15
+
 ### Added
 
 - Added Persian and English in-plugin Help for configuring Inbox 2 through its independent shortcode or Native Atomic widget, including the required form and native Inbox page bindings.
