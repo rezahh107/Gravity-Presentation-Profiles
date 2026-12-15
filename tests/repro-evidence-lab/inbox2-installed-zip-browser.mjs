@@ -621,6 +621,9 @@ try {
       return {url:location.href,chain,matchedRules:matches.slice(0,120),form:summarize(root?.querySelector('form')),
         action:summarize(root?.querySelector('.gravityflow-action-buttons')),
         dossier:summarize(root?.querySelector('.gpp-entry-dossier')),
+        poststuff:summarize(root?.querySelector('#poststuff')),postBody:summarize(root?.querySelector('#post-body')),
+        content:summarize(root?.querySelector('#post-body-content')),entryView:summarize(root?.querySelector('.entry-detail-view')),
+        sidebar:summarize(root?.querySelector('#postbox-container-1')),
         rootTextLength:root?.innerText.length ?? 0};
     });
     try {
@@ -628,11 +631,11 @@ try {
       const targetUrl=page.url();
       assert.equal(new URL(targetUrl).origin,env.WU21_BASE_URL);
       const plugin='gravity-presentation-profiles/gravity-presentation-profiles.php';
-      const originalActive=JSON.parse(wp('echo wp_json_encode(get_option("active_plugins"));'));
+      const originalActive=JSON.parse(wp('echo wp_json_encode(array_values(get_option("active_plugins")));'));
       assert.ok(originalActive.includes(plugin));
       try {
         wp('deactivate_plugins("'+plugin+'");');
-        const active=JSON.parse(wp('echo wp_json_encode(get_option("active_plugins"));'));
+        const active=JSON.parse(wp('echo wp_json_encode(array_values(get_option("active_plugins")));'));
         assert.ok(!active.includes(plugin));
         const bare=await context.newPage();
         try {
@@ -641,7 +644,7 @@ try {
         } finally {await bare.close();}
       } finally {
         wp('activate_plugin("'+plugin+'");');
-        assert.deepEqual(JSON.parse(wp('echo wp_json_encode(get_option("active_plugins"));')),originalActive);
+        assert.deepEqual(JSON.parse(wp('echo wp_json_encode(array_values(get_option("active_plugins")));')).sort(),originalActive.sort());
       }
     } catch (diagnosticError) {
       report.detail_visibility_discriminator_error=String(diagnosticError?.stack||diagnosticError);
