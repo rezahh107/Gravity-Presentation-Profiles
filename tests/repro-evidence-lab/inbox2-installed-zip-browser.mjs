@@ -586,7 +586,68 @@ try {
   assert.ok(received.includes(Number(native.searchParams.get('lid'))));
   await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.locator('a[data-ciq2-detail]').first().click()]);
   assert.equal(new URL(page.url()).searchParams.get('view'), 'entry');
-  await page.locator('.gravityflow_workflow_detail').waitFor({timeout: 15000});
+  try {
+    await page.locator('.gravityflow_workflow_detail').waitFor({timeout: 15000});
+  } catch (detailFailure) {
+    // Diagnostic only: preserve the original visibility assertion and failure.
+    // Compare the same synthetic actor and native route with/without GPP.
+    const observeDetail = async p => p.evaluate(() => {
+      const summarize = node => {
+        if (!node) return null;
+        const cs = getComputedStyle(node), rect = node.getBoundingClientRect();
+        return {tag:node.tagName,id:node.id,className:String(node.className),hidden:node.hidden,
+          display:cs.display,visibility:cs.visibility,opacity:cs.opacity,
+          width:rect.width,height:rect.height,inline:node.getAttribute('style')};
+      };
+      const root = document.querySelector('.gravityflow_workflow_detail');
+      const chain = [];
+      for(let node=root;node;node=node.parentElement) chain.push(summarize(node));
+      const matches=[];
+      for(const sheet of document.styleSheets) {
+        try {
+          const walk = rules => {
+            for(const rule of rules) {
+              if(rule.selectorText && rule.style && /(?:display|visibility|height|opacity)\s*:/.test(rule.style.cssText)) {
+                for(let node=root;node;node=node.parentElement) {
+                  try {if(node.matches(rule.selectorText)) matches.push({node:node.tagName,id:node.id,selector:rule.selectorText,style:rule.style.cssText,source:sheet.href});} catch {}
+                }
+              }
+              if(rule.cssRules) walk(rule.cssRules);
+            }
+          };
+          walk(sheet.cssRules);
+        } catch {}
+      }
+      return {url:location.href,chain,matchedRules:matches.slice(0,120),form:summarize(root?.querySelector('form')),
+        action:summarize(root?.querySelector('.gravityflow-action-buttons')),
+        dossier:summarize(root?.querySelector('.gpp-entry-dossier')),
+        rootTextLength:root?.innerText.length ?? 0};
+    });
+    try {
+      report.detail_visibility_discriminator={with_gpp:await observeDetail(page)};
+      const targetUrl=page.url();
+      assert.equal(new URL(targetUrl).origin,env.WU21_BASE_URL);
+      const plugin='gravity-presentation-profiles/gravity-presentation-profiles.php';
+      const originalActive=JSON.parse(wp('echo wp_json_encode(get_option("active_plugins"));'));
+      assert.ok(originalActive.includes(plugin));
+      try {
+        wp('deactivate_plugins("'+plugin+'");');
+        const active=JSON.parse(wp('echo wp_json_encode(get_option("active_plugins"));'));
+        assert.ok(!active.includes(plugin));
+        const bare=await context.newPage();
+        try {
+          const response=await bare.goto(targetUrl,{waitUntil:'networkidle'});
+          report.detail_visibility_discriminator.without_gpp={status:response?.status(),...await observeDetail(bare)};
+        } finally {await bare.close();}
+      } finally {
+        wp('activate_plugin("'+plugin+'");');
+        assert.deepEqual(JSON.parse(wp('echo wp_json_encode(get_option("active_plugins"));')),originalActive);
+      }
+    } catch (diagnosticError) {
+      report.detail_visibility_discriminator_error=String(diagnosticError?.stack||diagnosticError);
+    }
+    throw detailFailure;
+  }
   const detailText = await page.locator('.gravityflow_workflow_detail').innerText();
   assert.doesNotMatch(detailText, /You don't have permission to view this entry\./);
   checks.push('authentic_native_entry_detail_renderer_and_navigation');
