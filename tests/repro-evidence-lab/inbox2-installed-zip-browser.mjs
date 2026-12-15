@@ -611,19 +611,189 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'stale');
   assert.deepEqual(await ids(page), []);
   checks.push('expired_login_clears_old_authorized_cells');
-  const viewerContext = await browser.newContext({viewport: {width: 390, height: 844}});
-  await viewerContext.addCookies(cookies(fixture.viewer_id));
-  const viewerPage = await viewerContext.newPage();
-  await viewerPage.goto(fixture.url, {waitUntil: 'networkidle'});
-  const viewerIds = await ids(viewerPage);
-  const viewerQuery = "wp_set_current_user(" + fixture.viewer_id + ");" +
-    "$a=apply_filters('gravityflow_inbox_args',array_merge(Gravity_Flow_Inbox::get_defaults(),['form_id'=>" +
-    fixture.form_id + ",'paging'=>['offset'=>0,'page_size'=>2001]]));$n=0;" +
-    "$p=Gravity_Flow_API::get_inbox_entries($a,$n);if(is_wp_error($p))$p=[];" +
-    "echo wp_json_encode(array_map('intval',array_column($p,'id')));";
-  const viewerAllowed = JSON.parse(wp(viewerQuery));
-  assert.deepEqual([...viewerIds].sort((a,b)=>a-b), [...viewerAllowed].sort((a,b)=>a-b));
-  await viewerContext.close();
+  // Preserve native failure separately from a genuinely empty authorized list.
+  const viewerEvidence = report.second_actor_authorization_parity = {
+    stage:'fixture', expected_actor_id:fixture.viewer_id, form_id:fixture.form_id,
+    page_id:fixture.page_id, native_page_id:fixture.native_page_id,
+    tested_head:env.GPP_INBOX2_TESTED_HEAD || null,
+    repository_sha:env.GPP_WU21_REPOSITORY_SHA || null,
+    fixture_version:fixture.version, installed_version:report.installedVersion,
+    native:{status:'NOT_OBSERVED'}, http:null, session:null, inbox:null
+  };
+  let viewerContext, viewerError;
+  try {
+    const validId = id => Number.isSafeInteger(id) && id > 0;
+    assert.ok([fixture.viewer_id, fixture.operator_id, fixture.form_id, fixture.page_id,
+      fixture.native_page_id].every(validId), 'SECOND_ACTOR_FIXTURE_ID_INVALID');
+    assert.notEqual(fixture.viewer_id, fixture.operator_id, 'SECOND_ACTOR_FIXTURE_NOT_DISTINCT');
+    const expectedUrl = new URL(fixture.url);
+    assert.equal(expectedUrl.origin, env.WU21_BASE_URL, 'SECOND_ACTOR_FIXTURE_ORIGIN');
+    viewerEvidence.stage = 'native_read';
+    const viewerQuery = `
+      wp_set_current_user(${fixture.viewer_id});
+      $out=['status'=>'ACTOR_MISMATCH','actor_id'=>get_current_user_id(),
+        'authenticated'=>is_user_logged_in(),'count'=>null,'ids'=>null];
+      if ($out['authenticated'] && $out['actor_id']===${fixture.viewer_id}) {
+        try {
+          $a=apply_filters('gravityflow_inbox_args',array_merge(Gravity_Flow_Inbox::get_defaults(),
+            ['form_id'=>${fixture.form_id},'paging'=>['offset'=>0,'page_size'=>2001]]));
+          $n=-1;
+          $p=Gravity_Flow_API::get_inbox_entries($a,$n);
+          $out['count']=is_int($n) ? $n : null;
+          if (is_wp_error($p)) { $out['status']='WP_ERROR'; }
+          elseif (!is_array($p)) { $out['status']='INVALID_RESPONSE'; }
+          else {
+            $out['ids']=[];
+            foreach ($p as $entry) {
+              $id=is_array($entry) ? ($entry['id'] ?? null) : null;
+              if (!(is_int($id)||is_string($id)) || !preg_match('/^[1-9][0-9]*$/D',(string)$id)
+                  || (string)(int)$id!==(string)$id || (int)$id>9007199254740991) {
+                $out['ids']=null; break;
+              }
+              $out['ids'][]=(int)$id;
+            }
+            $out['status']=$out['ids']===null ? 'INVALID_ID' :
+              ($out['count']!==count($p) ? 'INCOMPLETE_COUNT' : 'OK');
+          }
+        } catch (Throwable $e) { $out['status']='NATIVE_EXCEPTION'; }
+      }
+      echo wp_json_encode($out);`;
+    try {
+      const observed = JSON.parse(wp(viewerQuery));
+      const statuses = ['OK','WP_ERROR','INVALID_RESPONSE','INCOMPLETE_COUNT','INVALID_ID',
+        'ACTOR_MISMATCH','NATIVE_EXCEPTION'];
+      viewerEvidence.native = {
+        status:statuses.includes(observed?.status) ? observed.status : 'INVALID_ENVELOPE',
+        actor_id:validId(observed?.actor_id) ? observed.actor_id : null,
+        authenticated:typeof observed?.authenticated==='boolean' ? observed.authenticated : null,
+        count:Number.isSafeInteger(observed?.count) ? observed.count : null,
+        ids:Array.isArray(observed?.ids) && observed.ids.every(validId) ? observed.ids : null
+      };
+    } catch (error) {
+      // Do not copy subprocess stdout/stderr into this witness.
+      viewerEvidence.native = {status:'CLI_OR_JSON_FAILURE'};
+    }
+
+    viewerEvidence.stage = 'browser_navigation';
+    viewerContext = await browser.newContext({viewport: {width: 390, height: 844}});
+    await viewerContext.addCookies(cookies(fixture.viewer_id));
+    const viewerPage = await viewerContext.newPage();
+    const viewerResponse = await viewerPage.goto(fixture.url, {waitUntil:'networkidle'});
+    viewerEvidence.http = {
+      status:viewerResponse?.status() ?? null,
+      route_matches:viewerResponse?.url()===expectedUrl.href && viewerPage.url()===expectedUrl.href,
+      no_store:/\bno-store\b/i.test(viewerResponse?.headers()['cache-control'] || '')
+    };
+    assert.equal(viewerEvidence.http.status, 200, 'SECOND_ACTOR_HTTP_STATUS');
+    assert.ok(viewerEvidence.http.route_matches, 'SECOND_ACTOR_HTTP_ROUTE');
+    assert.ok(viewerEvidence.http.no_store, 'SECOND_ACTOR_HTTP_NO_STORE');
+
+    // WordPress core's users/me resolves the actor independently of GPP.
+    // Playwright's context.request shares the page's cookie jar; no nonce or
+    // cookie is copied to the report (including the failure path).
+    viewerEvidence.stage = 'browser_session';
+    const session = viewerEvidence.session = {
+      status:'NONCE_REQUEST_FAILED', nonce_http:null, actor_http:null, actor_id:null
+    };
+    try {
+      const nonceUrl = new URL('/wp-admin/admin-ajax.php?action=rest-nonce', expectedUrl.origin);
+      const actorUrl = new URL('/wp-json/wp/v2/users/me?context=embed&_fields=id', expectedUrl.origin);
+      const options = {maxRedirects:0, timeout:10000, headers:{'Cache-Control':'no-store'}};
+      const nonceResponse = await viewerContext.request.get(nonceUrl.href, options);
+      session.nonce_http = nonceResponse.status();
+      session.status = 'NONCE_HTTP_FAILURE';
+      if (session.nonce_http===200) {
+        session.status = 'INVALID_NONCE_RESPONSE';
+        const nonce = (await nonceResponse.text()).trim();
+        if (/^[a-f0-9]{10}$/.test(nonce)) {
+          session.status = 'ACTOR_REQUEST_FAILED';
+          const actorResponse = await viewerContext.request.get(actorUrl.href,
+            {...options, headers:{...options.headers,'X-WP-Nonce':nonce}});
+          session.actor_http = actorResponse.status();
+          session.status = 'ACTOR_HTTP_FAILURE';
+          if (session.actor_http===200) {
+            session.status = 'INVALID_ACTOR_RESPONSE';
+            const actor = await actorResponse.json();
+            if (validId(actor?.id)) { session.actor_id=actor.id; session.status='OK'; }
+          }
+        }
+      }
+    } catch (error) { /* retain sanitized stage/status, never request logs or response bodies */ }
+
+    viewerEvidence.stage = 'current_inbox';
+    viewerEvidence.inbox = await viewerPage.evaluate(expectedHref => {
+      const roots = [...document.querySelectorAll('[data-ciq2-root]')];
+      const root = roots[0];
+      const lists = root ? [...root.querySelectorAll('[data-ciq2-list]')] : [];
+      const cards = lists[0] ? [...lists[0].querySelectorAll('[data-ciq2-entry]')] : [];
+      const id = value => /^[1-9][0-9]*$/.test(value || '') && Number.isSafeInteger(Number(value))
+        ? Number(value) : null;
+      const shown = node => !!node && !node.closest('[hidden],[aria-hidden="true"]') &&
+        node.checkVisibility({opacityProperty:true,visibilityProperty:true});
+      const state = root?.dataset.ciq2State;
+      return {
+        route_matches:location.href===expectedHref, document_visible:!document.hidden,
+        root_count:roots.length, root_visible:shown(root),
+        state:['current','stale','pending','syncing'].includes(state) ? state : null,
+        verified:!!root?.dataset.ciq2VerifiedAt, core_present:typeof window.GPPInbox2?.initAll==='function',
+        page_id:id(root?.dataset.ciq2Page), form_id:id(root?.dataset.ciq2Form),
+        native_page_id:id(root?.dataset.ciq2NativePage), shortcode:!!root && !root.dataset.ciq2Element,
+        list_count:lists.length,
+        search_empty:root?.querySelector('[data-ciq2-search]')?.value==='',
+        empty_visible:shown(root?.querySelector('[data-ciq2-empty]')),
+        no_results_visible:shown(root?.querySelector('[data-ciq2-no-results]')),
+        ids:cards.map(node=>id(node.dataset.ciq2Entry)),
+        document_ids:[...document.querySelectorAll('[data-ciq2-entry]')].map(node=>id(node.dataset.ciq2Entry)),
+        visible_ids:cards.filter(shown).map(node=>id(node.dataset.ciq2Entry))
+      };
+    }, expectedUrl.href);
+
+    viewerEvidence.stage = 'native_assertions';
+    const native = viewerEvidence.native;
+    if (native?.status==='CLI_OR_JSON_FAILURE') {
+      throw stagedFailure('SECOND_ACTOR_NATIVE_CLI', new Error('Native subprocess or JSON decoding failed'));
+    }
+    assert.equal(native?.status, 'OK', 'SECOND_ACTOR_NATIVE_READ_INCOMPLETE');
+    assert.equal(native.actor_id, fixture.viewer_id, 'SECOND_ACTOR_NATIVE_IDENTITY');
+    assert.equal(native.authenticated, true, 'SECOND_ACTOR_NATIVE_NOT_AUTHENTICATED');
+    assert.ok(Array.isArray(native.ids) && native.ids.every(validId), 'SECOND_ACTOR_NATIVE_IDS_INVALID');
+    assert.equal(native.count, native.ids.length, 'SECOND_ACTOR_NATIVE_COUNT');
+    assert.equal(new Set(native.ids).size, native.ids.length, 'SECOND_ACTOR_NATIVE_DUPLICATES');
+
+    viewerEvidence.stage = 'session_assertions';
+    assert.equal(viewerEvidence.session.status, 'OK', 'SECOND_ACTOR_SESSION_UNVERIFIED');
+    assert.equal(viewerEvidence.session.actor_id, fixture.viewer_id, 'SECOND_ACTOR_BROWSER_IDENTITY');
+    viewerEvidence.stage = 'inbox_assertions';
+    const inbox = viewerEvidence.inbox;
+    assert.ok(inbox.route_matches && inbox.document_visible && inbox.root_visible && inbox.verified &&
+      inbox.core_present && inbox.shortcode && inbox.search_empty, 'SECOND_ACTOR_CURRENT_VIEW_INVALID');
+    assert.equal(inbox.root_count, 1, 'SECOND_ACTOR_ROOT_COUNT');
+    assert.equal(inbox.list_count, 1, 'SECOND_ACTOR_LIST_COUNT');
+    assert.equal(inbox.state, 'current', 'SECOND_ACTOR_ROOT_NOT_CURRENT');
+    assert.deepEqual([inbox.page_id,inbox.form_id,inbox.native_page_id],
+      [fixture.page_id,fixture.form_id,fixture.native_page_id], 'SECOND_ACTOR_VIEW_SCOPE');
+    assert.ok(inbox.ids.every(validId) && inbox.document_ids.every(validId), 'SECOND_ACTOR_UI_IDS_INVALID');
+    assert.equal(new Set(inbox.ids).size, inbox.ids.length, 'SECOND_ACTOR_UI_DUPLICATES');
+    const sorted = values => [...values].sort((a,b)=>a-b);
+    assert.deepEqual(sorted(inbox.document_ids), sorted(inbox.ids), 'SECOND_ACTOR_CARDS_OUTSIDE_LIST');
+    assert.deepEqual(sorted(inbox.ids), sorted(native.ids), 'SECOND_ACTOR_EXACT_NATIVE_IDS');
+    assert.equal(inbox.empty_visible, native.ids.length===0, 'SECOND_ACTOR_EMPTY_STATE');
+    assert.equal(inbox.no_results_visible, false, 'SECOND_ACTOR_FILTERED_VIEW');
+    assert.equal(inbox.visible_ids.length, Math.min(20,native.ids.length), 'SECOND_ACTOR_VISIBLE_PAGE_COUNT');
+    viewerEvidence.stage = 'parity_verified';
+  } catch (error) {
+    viewerError = error instanceof assert.AssertionError || error?.phase
+      ? error : stagedFailure('SECOND_ACTOR_OBSERVATION', new Error(viewerEvidence.stage));
+  } finally {
+    let viewerCloseError;
+    try { if (viewerContext) await viewerContext.close(); }
+    catch (error) {
+      viewerEvidence.cleanup='FAILED';
+      viewerCloseError=stagedFailure('SECOND_ACTOR_CONTEXT_CLOSE',new Error('Context cleanup failed'));
+    }
+    const failure = preserveFailures(viewerError, [viewerCloseError]);
+    if (failure) throw failure;
+  }
   checks.push('second_actor_exact_native_list_authorization_parity');
   // The existing WU21 installed-package identity, native task oracle and
   // listener checks still govern this run. Reuse the connected admin journey;
