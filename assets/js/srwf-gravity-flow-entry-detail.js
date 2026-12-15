@@ -1,8 +1,6 @@
 (() => {
     'use strict';
 
-    const MATERIAL_REVIEW_ACTIONS = new Set(['approved', 'rejected', 'revert']);
-
     function bindPreview(dossier) {
         if (dossier.dataset.gppPreviewBound === '1') return;
 
@@ -46,34 +44,22 @@
         if (dossier.dataset.gppReviewActionBusyBound === '1') return;
         if (dossier.dataset.gppReviewMode !== 'read-only') return;
 
+        // A formdata event also occurs when code merely serializes a form.
+        // Observe the browser's POST navigation, never the host's carrier
+        // names, action values, confirmation code, or submission handlers.
+        const navigation = window.navigation;
+        const eventType = window.NavigateEvent?.prototype;
+        if (!navigation || !eventType || !('sourceElement' in eventType) || !('formData' in eventType)) return;
+
         const form = dossier.closest('form');
         if (!form) return;
-
-        const hiddenStatus = form.querySelector('input#gravityflow_approval_new_status_step');
-        const materialButtons = region => [...region.querySelectorAll('button[type="submit"]')]
-            .filter(button => MATERIAL_REVIEW_ACTIONS.has(button.value));
-        let actionRegion = hiddenStatus?.parentElement;
-        let actionName = hiddenStatus?.name;
-        let buttons = actionRegion ? materialButtons(actionRegion) : [];
-
-        if (!hiddenStatus) {
-            // Some native hosts submit the action on the named submit button,
-            // rather than copying it to a hidden field. Admit only the observed
-            // single-region, single-step carrier contract; otherwise leave native
-            // behavior alone. Never synthesize an action or submit the form.
-            const regions = form.querySelectorAll('.gravityflow-action-buttons');
-            if (regions.length !== 1) return;
-            actionRegion = regions[0];
-            buttons = materialButtons(actionRegion);
-            actionName = buttons[0]?.name;
-            if (!actionName || !/^gravityflow_approval_new_status_step_[1-9]\d*$/.test(actionName)
-                || buttons.some(button => button.name !== actionName || button.form !== form)
-                || new Set(buttons.map(button => button.value)).size !== buttons.length) return;
-            const carriers = [...form.elements].filter(control => control.name === actionName);
-            if (carriers.length !== buttons.length || carriers.some(control => !buttons.includes(control))) return;
-        }
-
-        if (!actionName || !actionRegion || buttons.length === 0) return;
+        const regions = form.querySelectorAll('.gravityflow-action-buttons');
+        if (regions.length !== 1) return;
+        const region = regions[0];
+        const submitters = () => [...document.querySelectorAll('button,input')].filter(control =>
+            control.form === form && ['submit', 'image'].includes(control.type));
+        const actions = () => submitters().filter(control => region.contains(control));
+        if (!actions().length) return;
 
         const feedback = document.createElement('span');
         feedback.className = 'gpp-review-action-busy-feedback';
@@ -84,70 +70,77 @@
         feedback.setAttribute('aria-live', 'polite');
         feedback.setAttribute('aria-atomic', 'true');
         feedback.textContent = 'در حال ثبت نتیجه…';
-        actionRegion.insertBefore(feedback, buttons[0]);
+        region.prepend(feedback);
 
-        const originalAriaDisabled = new Map(
-            buttons.map(button => [button, button.getAttribute('aria-disabled')])
-        );
-        let busy = false;
-
+        let busy = null;
+        const pendingText = feedback.textContent;
         const restore = () => {
             if (!busy) return;
-            busy = false;
-            delete actionRegion.dataset.gppReviewActionBusy;
-            actionRegion.removeAttribute('aria-busy');
+            const previous = busy;
+            busy = null;
+            delete region.dataset.gppReviewActionBusy;
+            if (previous.ariaBusy === null) region.removeAttribute('aria-busy');
+            else region.setAttribute('aria-busy', previous.ariaBusy);
             feedback.hidden = true;
-
-            originalAriaDisabled.forEach((value, button) => {
-                if (value === null) {
-                    button.removeAttribute('aria-disabled');
-                } else {
-                    button.setAttribute('aria-disabled', value);
-                }
+            feedback.textContent = pendingText;
+            previous.controls.forEach((value, control) => {
+                if (value === null) control.removeAttribute('aria-disabled');
+                else control.setAttribute('aria-disabled', value);
             });
         };
 
-        const markBusy = () => {
-            if (busy) return;
-            busy = true;
-            actionRegion.dataset.gppReviewActionBusy = '1';
-            actionRegion.setAttribute('aria-busy', 'true');
-            feedback.hidden = false;
-
-            // The host-owned action value is already present in the material
-            // payload. Keep native controls enabled for Gravity Forms while
-            // exposing temporary unavailability to the operator.
-            buttons.forEach(button => button.setAttribute('aria-disabled', 'true'));
+        const markUnknown = () => {
+            if (!busy) return;
+            // A navigation failure does not prove that the server did not
+            // commit the request. Require a fresh host page before retrying.
+            feedback.textContent = 'وضعیت ثبت نتیجه مشخص نیست. پیش از تلاش دوباره، صفحه را تازه‌سازی کنید.';
         };
 
+        navigation.addEventListener('navigate', event => {
+            if (busy || !event.isTrusted || event.defaultPrevented || !event.formData
+                || !event.signal || event.signal.aborted || event.destination?.sameDocument !== false
+                || !region.isConnected || region.closest('form') !== form) return;
+
+            const controls = actions();
+            if (!controls.length) return;
+            // Some native handlers submit the form itself. Attribute such a
+            // POST to Review only when every submit control belongs to its
+            // sole action region. An unrelated or ambiguous source stays native.
+            if (event.sourceElement === form) {
+                if (submitters().length !== controls.length) return;
+            } else if (!controls.includes(event.sourceElement)) return;
+
+            const current = {
+                ariaBusy: region.getAttribute('aria-busy'),
+                controls: new Map(controls.map(control => [control, control.getAttribute('aria-disabled')])),
+            };
+            busy = current;
+            event.signal.addEventListener('abort', () => {
+                if (busy !== current) return;
+                if (event.defaultPrevented) restore();
+                else markUnknown();
+            }, { once: true });
+            region.dataset.gppReviewActionBusy = '1';
+            region.setAttribute('aria-busy', 'true');
+            feedback.hidden = false;
+            controls.forEach(control => control.setAttribute('aria-disabled', 'true'));
+        });
+
+        // UI-only protection during the observed navigation lifetime. The
+        // host still owns its POST, authorization, duplicate/stale actions and
+        // result; GPP never disables successful controls or changes payloads.
         form.addEventListener('click', event => {
             if (!busy) return;
-            const button = event.target.closest('button[type="submit"]');
-            if (!button || !actionRegion.contains(button) || !MATERIAL_REVIEW_ACTIONS.has(button.value)) return;
-
+            const control = event.target.closest('button,input');
+            if (!actions().includes(control)) return;
             event.preventDefault();
             event.stopImmediatePropagation();
         }, true);
 
-        form.addEventListener('formdata', event => {
-            const submittedAction = event.formData?.get(actionName);
-            if (typeof submittedAction !== 'string' || !MATERIAL_REVIEW_ACTIONS.has(submittedAction)) return;
-            if (!hiddenStatus && (event.formData.getAll(actionName).length !== 1
-                || !buttons.some(button => button.value === submittedAction))) return;
-
-            // The native host supplies the action through its hidden carrier or
-            // named submit button. Observe the actual payload, not a click or an
-            // inferred submitter. Gravity Forms may suppress the submit event
-            // while continuing its own submission lifecycle.
-            markBusy();
-        });
-
-        // A history restoration is a fresh operator interaction lifetime even
-        // when the browser restores this exact DOM from bfcache.
+        navigation.addEventListener('navigateerror', markUnknown);
         window.addEventListener('pageshow', event => {
             if (event.persisted) restore();
         });
-
         dossier.dataset.gppReviewActionBusyBound = '1';
     }
 
