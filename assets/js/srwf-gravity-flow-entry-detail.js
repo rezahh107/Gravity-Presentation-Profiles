@@ -47,13 +47,33 @@
         if (dossier.dataset.gppReviewMode !== 'read-only') return;
 
         const form = dossier.closest('form');
-        const hiddenStatus = form?.querySelector('input#gravityflow_approval_new_status_step');
-        const actionRegion = hiddenStatus?.parentElement;
-        const buttons = actionRegion
-            ? [...actionRegion.querySelectorAll('button[type="submit"]')].filter(button => MATERIAL_REVIEW_ACTIONS.has(button.value))
-            : [];
+        if (!form) return;
 
-        if (!form || !hiddenStatus || !hiddenStatus.name || !actionRegion || buttons.length === 0) return;
+        const hiddenStatus = form.querySelector('input#gravityflow_approval_new_status_step');
+        const materialButtons = region => [...region.querySelectorAll('button[type="submit"]')]
+            .filter(button => MATERIAL_REVIEW_ACTIONS.has(button.value));
+        let actionRegion = hiddenStatus?.parentElement;
+        let actionName = hiddenStatus?.name;
+        let buttons = actionRegion ? materialButtons(actionRegion) : [];
+
+        if (!hiddenStatus) {
+            // Some native hosts submit the action on the named submit button,
+            // rather than copying it to a hidden field. Admit only the observed
+            // single-region, single-step carrier contract; otherwise leave native
+            // behavior alone. Never synthesize an action or submit the form.
+            const regions = form.querySelectorAll('.gravityflow-action-buttons');
+            if (regions.length !== 1) return;
+            actionRegion = regions[0];
+            buttons = materialButtons(actionRegion);
+            actionName = buttons[0]?.name;
+            if (!actionName || !/^gravityflow_approval_new_status_step_[1-9]\d*$/.test(actionName)
+                || buttons.some(button => button.name !== actionName || button.form !== form)
+                || new Set(buttons.map(button => button.value)).size !== buttons.length) return;
+            const carriers = [...form.elements].filter(control => control.name === actionName);
+            if (carriers.length !== buttons.length || carriers.some(control => !buttons.includes(control))) return;
+        }
+
+        if (!actionName || !actionRegion || buttons.length === 0) return;
 
         const feedback = document.createElement('span');
         feedback.className = 'gpp-review-action-busy-feedback';
@@ -110,14 +130,15 @@
         }, true);
 
         form.addEventListener('formdata', event => {
-            const submittedAction = event.formData?.get(hiddenStatus.name);
+            const submittedAction = event.formData?.get(actionName);
             if (typeof submittedAction !== 'string' || !MATERIAL_REVIEW_ACTIONS.has(submittedAction)) return;
+            if (!hiddenStatus && (event.formData.getAll(actionName).length !== 1
+                || !buttons.some(button => button.value === submittedAction))) return;
 
-            // Gravity Flow first copies the confirmed action into its named hidden
-            // carrier. Gravity Forms 3.1.1.1 may suppress the browser submit event
-            // while continuing its own submission lifecycle, so formdata is the
-            // first non-intercepting boundary that proves the host-owned action is
-            // actually present in a material payload.
+            // The native host supplies the action through its hidden carrier or
+            // named submit button. Observe the actual payload, not a click or an
+            // inferred submitter. Gravity Forms may suppress the submit event
+            // while continuing its own submission lifecycle.
             markBusy();
         });
 
