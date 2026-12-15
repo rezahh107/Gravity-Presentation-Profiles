@@ -1,0 +1,245 @@
+# GPP-23 one-off, isolated exploration, not release qualification.
+# Reuses the standard Journey fixture; no P1-C, gate integration, release,
+# deployment, production data, or secret-bearing runner.
+name: GPP23 Approval Host Exploration
+on:
+  push:
+    branches: [fix/gpp23-approval-carrier-compat-20261215]
+    paths: ['.github/workflows/gpp23-approval-host-exploration.yml']
+permissions:
+  contents: read
+jobs:
+  explore:
+    name: MR2 and public Inbox membership - Flow ${{ matrix.flow }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        flow: ['3.1.0', '3.1.2']
+    services:
+      database:
+        image: mariadb:11.4.8@sha256:bc474f00629f0123c10f9e1bca193a45d18af15a274cf0656acda64f1086c3b6
+        env:
+          MARIADB_ROOT_PASSWORD: gpp-srwf-journey-root
+          MARIADB_DATABASE: wordpress
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mariadb-admin ping -h 127.0.0.1 -uroot -pgpp-srwf-journey-root --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      GPP23_FLOW_VERSION: ${{ matrix.flow }}
+      GPP23_PRODUCT_HEAD: f7ef525689ef5063dafcfb9fb5f688cc0c37cab1
+      WU21_WP_PATH: /tmp/srwf-journey-wordpress
+      WU21_ARTIFACT_DIR: /tmp/srwf-journey-artifacts
+      WU21_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
+      WU21_WP_CLI: /tmp/wp-cli.phar
+      WU21_BASE_URL: http://127.0.0.1:8080
+    steps:
+      - name: Checkout exact experiment commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify unchanged product and oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "rezahh107/Gravity-Presentation-Profiles"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git diff --name-only "$GPP23_PRODUCT_HEAD" HEAD)" = ".github/workflows/gpp23-approval-host-exploration.yml"
+          test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = a78626da592b6d647662f6acc0813bef53d5e139
+          test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = ecf48b3e837a3e2e89b1a7454cb4a623fb9574c0
+          test "$(git rev-parse HEAD:tests/repro-evidence-lab/srwf-journey-production-mr2-action-state-browser.mjs)" = a9bfc077a7ab43b0a148fbfff9560bfc1e675ff0
+          test "$(git rev-parse HEAD:tests/repro-evidence-lab/srwf-journey-host-runtime.php)" = 667b524ce0752a25895d2fa6fdb398940e653dc8
+          mkdir -p "$WU21_ARTIFACT_DIR"
+          printf '%s\n' "product_head=$GPP23_PRODUCT_HEAD" "experiment_head=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "requested_flow=$GPP23_FLOW_VERSION" > "$WU21_ARTIFACT_DIR/identity.txt"
+      - name: Set up exact PHP runtime
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: mysqli
+          tools: composer:2.8.12
+      - name: Install exact WordPress runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o "$WU21_WP_CLI" https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
+          echo "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c  $WU21_WP_CLI" | sha256sum -c -
+          mkdir -p "$WU21_WP_PATH"
+          php "$WU21_WP_CLI" core download --path="$WU21_WP_PATH" --version=7.1.1 --force
+          php "$WU21_WP_CLI" config create --path="$WU21_WP_PATH" --dbname=wordpress --dbuser=root --dbpass=gpp-srwf-journey-root --dbhost=127.0.0.1:3306 --skip-check
+          php "$WU21_WP_CLI" core install --path="$WU21_WP_PATH" --url="$WU21_BASE_URL" --title='SRWF Journey Qualification' --admin_user=bootstrap_admin --admin_password='wu21-bootstrap-pass-2026' --admin_email=bootstrap@example.invalid --skip-email
+          php "$WU21_WP_CLI" user create srwf_participant participant@example.invalid --path="$WU21_WP_PATH" --role=subscriber --user_pass='srwf-participant-pass-2026'
+          php "$WU21_WP_CLI" option update home "$WU21_BASE_URL" --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" option update siteurl "$WU21_BASE_URL" --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" rewrite structure '/%postname%/'
+          test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "7.1.1"
+      - name: Install exact selected Gravity host (no distribution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
+          gf_zip="$fixture_root/gravityforms-3.1.1.1-owner-supplied-source-package.zip"
+          case "$GPP23_FLOW_VERSION" in
+            3.1.0)
+              flow_zip="$fixture_root/gravityflow-3.1.0-owner-supplied-source-package.zip"
+              flow_size=2603034
+              flow_sha=ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404 ;;
+            3.1.2)
+              flow_zip=/tmp/gpp23-owner-selected-flow.zip
+              flow_size=4208305
+              flow_sha=98ce43da0f783c60403b250c367a75c0661c243a2bb2b725a2b5691177346967
+              # Existing link-readable Owner-approved exact file. This ID was
+              # already present in the historical public package manifest.
+              curl --fail --location --silent --show-error --max-time 120 \
+                'https://drive.google.com/uc?export=download&id=1wtlWBiJy4BjCKPoX18Ta5S06Tt3BZmEK' -o "$flow_zip" ;;
+            *) exit 2 ;;
+          esac
+          test "$(stat -c '%s' "$gf_zip")" = 5300290
+          test "$(stat -c '%s' "$flow_zip")" = "$flow_size"
+          echo "542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b  $gf_zip" | sha256sum -c -
+          echo "$flow_sha  $flow_zip" | sha256sum -c -
+          unzip -tq "$gf_zip"
+          unzip -tq "$flow_zip"
+          unzip -q "$gf_zip" -d "$WU21_WP_PATH/wp-content/plugins"
+          unzip -q "$flow_zip" -d "$WU21_WP_PATH/wp-content/plugins"
+          printf '%s\n' "gravity_forms_sha256=542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b" "gravity_flow_sha256=$flow_sha" "gravity_flow_size=$flow_size" >> "$WU21_ARTIFACT_DIR/identity.txt"
+          if [ "$GPP23_FLOW_VERSION" = 3.1.2 ]; then
+            rm -f "$flow_zip"
+          fi
+      - name: Install exact GTB Registration qualification dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          gtb_sha='b594d7a87fc904e86dedac5cfd3bd1aa3eb33d15'
+          rm -rf /tmp/gravity-theme-builder
+          git init -q /tmp/gravity-theme-builder
+          git -C /tmp/gravity-theme-builder remote add origin https://github.com/rezahh107/Gravity-Theme-Builder.git
+          git -C /tmp/gravity-theme-builder fetch -q --depth=1 origin "$gtb_sha"
+          git -C /tmp/gravity-theme-builder checkout -q --detach FETCH_HEAD
+          test "$(git -C /tmp/gravity-theme-builder rev-parse HEAD)" = "$gtb_sha"
+          mkdir -p "$WU21_WP_PATH/wp-content/plugins/srwf-registration-theme"
+          cp -a /tmp/gravity-theme-builder/themes/srwf-registration/src/. "$WU21_WP_PATH/wp-content/plugins/srwf-registration-theme/"
+          grep -q '^ \* Version: 0\.1\.19$' "$WU21_WP_PATH/wp-content/plugins/srwf-registration-theme/srwf-registration-theme.php"
+      - name: Activate exact host packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
+          php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles srwf-registration-theme --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" plugin status gravityforms --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" plugin status gravityflow --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" plugin status gravity-presentation-profiles --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" plugin status srwf-registration-theme --path="$WU21_WP_PATH"
+      - name: Verify actual versions and prepare existing synthetic fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
+            if (GRAVITY_FLOW_VERSION !== getenv("GPP23_FLOW_VERSION") || GFForms::$version !== "3.1.1.1") throw new RuntimeException("Unexpected installed Gravity versions");
+            global $wpdb;
+            echo wp_json_encode(array("wp"=>get_bloginfo("version"),"php"=>PHP_VERSION,"db"=>$wpdb->db_version(),"gf"=>GFForms::$version,"flow"=>GRAVITY_FLOW_VERSION,"theme"=>get_stylesheet()),JSON_PRETTY_PRINT);
+          ' > "$WU21_ARTIFACT_DIR/runtime.json"
+          # The historical fixture's exact version assertion is kept strict;
+          # adapt a disposable copy to the independently verified matrix
+          # member. No product file or historical qualification is altered.
+          python - <<'PY'
+          import os,pathlib
+          p=pathlib.Path('tests/repro-evidence-lab/srwf-journey-host-runtime.php')
+          s=p.read_text()
+          pin="'3.1.0' !== (string) $flow['Version']"
+          assert s.count(pin)==1
+          v=os.environ['GPP23_FLOW_VERSION']
+          assert v in ('3.1.0','3.1.2')
+          s=s.replace(pin,repr(v)+" !== (string) $flow['Version']")
+          if v=='3.1.2':
+              assert s.count("'confirmation_js' => 'js/inbox.js'")==1
+              assert s.count("'confirmation_function' => 'handleApprovalStepButtonClick'")==1
+              s=s.replace("'confirmation_js' => 'js/inbox.js'","'confirmation_js' => 'js/step-approval.js'")
+              s=s.replace("'confirmation_function' => 'handleApprovalStepButtonClick'","'confirmation_function' => 'native click listener'")
+          pathlib.Path('/tmp/gpp23-journey-host-runtime.php').write_text(s)
+          PY
+          sha256sum /tmp/gpp23-journey-host-runtime.php >> "$WU21_ARTIFACT_DIR/identity.txt"
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file /tmp/gpp23-journey-host-runtime.php
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/srwf-journey-production-setup.php
+      - name: Public membership contract - two synthetic actors (not Inbox2 admission)
+        id: membership
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
+            $m=get_option("gpp_srwf_journey_host_manifest");
+            $fid=(int)$m["form_id"];
+            $expected=array_map("intval",array_values($m["entries"]));sort($expected,SORT_NUMERIC);
+            if(count($expected)<2)throw new RuntimeException("No positive fixture");
+            if(!class_exists("Gravity_Flow_Inbox"))require_once gravity_flow()->get_base_path()."/includes/pages/class-inbox.php";
+            $method=new ReflectionMethod(\GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode::class,"entries");
+            $method->setAccessible(true);
+            $result=array();$ok=true;
+            foreach(array("operator","negative_control") as $actor){
+              wp_set_current_user((int)$m["users"][$actor]["id"]);
+              $args=apply_filters("gravityflow_inbox_args",array_merge(Gravity_Flow_Inbox::get_defaults(),array("form_id"=>$fid,"paging"=>array("offset"=>0,"page_size"=>2001))));
+              $count=-1;$native=Gravity_Flow_API::get_inbox_entries($args,$count);
+              $native_ids=is_array($native)?array_map("intval",array_column($native,"id")):null;
+              if(is_array($native_ids))sort($native_ids,SORT_NUMERIC);
+              $actual=$method->invoke(null,array("form_id"=>$fid),2);
+              $actual_ids=is_array($actual)?array_map("intval",array_column($actual,"id")):null;
+              if(is_array($actual_ids))sort($actual_ids,SORT_NUMERIC);
+              $wanted=$actor==="operator"?$expected:array();
+              $pass=is_array($native_ids)&&$native_ids===$wanted&&(int)$count===count($wanted)&&$actual_ids===$wanted;
+              $result[$actor]=array("expected"=>$wanted,"native_ids"=>$native_ids,"native_count"=>$count,"gpp_public_ids"=>$actual_ids,"gpp_error"=>is_wp_error($actual)?$actual->get_error_code():null,"status"=>$pass?"PASS":"FAIL");
+              $ok=$ok&&$pass;
+            }
+            wp_set_current_user(0);
+            echo wp_json_encode(array("scope"=>"public membership method only; no private Task admission or rendered Inbox2 claim","actors"=>$result),JSON_PRETTY_PRINT);
+            if(!$ok)exit(1);
+          ' > "$WU21_ARTIFACT_DIR/public-membership.json"
+      - name: Set up exact Node runtime and Playwright
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.19.0'
+      - name: Install exact Playwright and Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v22.19.0"
+          npm install --no-save --package-lock=false playwright@1.55.0
+          npx playwright install --with-deps chromium
+          node -e "const p=require('playwright/package.json'); if(p.version!=='1.55.0') process.exit(1);"
+      - name: Execute existing MR2 scenarios on actual selected host
+        id: mr2
+        shell: bash
+        run: |
+          set -euo pipefail
+          php "$WU21_WP_CLI" server --path="$WU21_WP_PATH" --host=127.0.0.1 --port=8080 >/tmp/gpp23-journey-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS "$WU21_BASE_URL/wp-login.php" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "$WU21_BASE_URL/wp-login.php" >/dev/null
+          node --input-type=module -e 'import {chromium} from "playwright"; const b=await chromium.launch(); console.log("Chromium="+b.version()); await b.close();' >> "$WU21_ARTIFACT_DIR/identity.txt"
+          node tests/repro-evidence-lab/srwf-journey-production-mr2-action-state-browser.mjs
+          node -e 'const fs=require("fs");const j=JSON.parse(fs.readFileSync(process.env.WU21_ARTIFACT_DIR+"/srwf-journey-production-mr2-action-state-browser.json","utf8"));if(!Array.isArray(j.results)||j.results.length!==8||j.results.some(x=>x.status!=="PASS"))process.exit(1);'
+      - name: Require independent membership result
+        if: always() && steps.membership.outcome != 'success'
+        run: exit 1
+      - name: Preserve bounded synthetic exploration evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gpp23-host-${{ matrix.flow }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/srwf-journey-artifacts/identity.txt
+            /tmp/srwf-journey-artifacts/runtime.json
+            /tmp/srwf-journey-artifacts/srwf-journey-host-manifest.json
+            /tmp/srwf-journey-artifacts/srwf-journey-production-setup.json
+            /tmp/srwf-journey-artifacts/public-membership.json
+            /tmp/srwf-journey-artifacts/srwf-journey-production-mr2-action-state-browser.json
+          if-no-files-found: warn
+          retention-days: 30
