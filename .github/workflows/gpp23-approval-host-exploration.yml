@@ -31,7 +31,7 @@ jobs:
       GPP23_FLOW_VERSION: ${{ matrix.flow }}
       GPP_INBOX2_EXPECTED_FLOW_VERSION: ${{ matrix.flow }}
       WU21_PERMALINK_STRUCTURE: '/%postname%/'
-      GPP23_PRODUCT_HEAD: fe694a2bb6e2f707e11397b6019423207e133587
+      GPP23_PRODUCT_HEAD: 99ae1d7fe6fad722f32b2b90bf072001796ff7a9
       WU21_WP_PATH: /tmp/wu21-wordpress
       WU21_ARTIFACT_DIR: /tmp/wu21-artifacts
       WU21_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
