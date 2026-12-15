@@ -16,13 +16,15 @@ The plugin is generic. SRWF is a consumer/profile family, not the identity of th
 
 When instructions conflict, use this order:
 
-1. current owner instruction;
+1. current Owner instructions, including the applicable Owner-approved standing delegation;
 2. `docs/architecture/MOTHER_ARCHITECTURE.md`;
 3. admitted profile-specific Visual/UX Contract;
 4. admitted Canonical Visual Reference Gallery;
 5. current official host-product documentation;
 6. current repository tests/CI;
 7. implementation inference.
+
+The Owner's current standing delegation (OWNER-STANDING-DELEGATION-2026-11-13, revision v1.3 approved 2026-12-15) governs conflicting historical internal approval and role rules within its valid scope. Use the actual current policy from the authorized project context; this summary is not a new grant. Qualified responsible contributors carry authorized engineering work through to the valid outcome, including integration and delivery where the actual scope, rights, access, platform controls, and necessary evidence permit. No separate per-operation internal Owner approval, mandatory final reviewer, intermediary acceptance, or substitute approval chain is required solely by the operation or role name. Evidence independence and necessary real runtime assurance remain distinct from personal reviewer independence. Preserve binding product constraints, explicit applicable operational stops, external rights, license, privacy, security, data integrity, and actual platform controls. Where personal independence or collaboration is genuinely necessary, obtain it; never describe self-review as independent personal review.
 
 A visual reference illustrates a contract; it does not override it.
 
@@ -176,7 +178,7 @@ Each material PR must state:
 - unexecuted/runtime-sensitive checks;
 - release impact.
 
-Do not merge unless explicitly authorized by the owner or an applicable repository automation policy.
+Merge only within valid current delegated or explicit authority, with the actual target, integration scope, rights, applicable platform controls, and necessary evidence established. Standing delegation supplies internal authorization for covered work; do not require a separate case-specific approval or reviewer solely because the operation is a merge. Do not bypass protections or treat access or CI success as authorization.
 
 ## 13. Source versus distribution
 
@@ -231,7 +233,7 @@ Architecture decisions belong in `docs/architecture/`.
 
 Profile-specific visual contracts and gallery manifests belong under `docs/visual/` until a more specific admitted structure is established.
 
-Do not silently rewrite a governing contract while implementing code. If implementation evidence invalidates a contract assumption, stop at the smallest affected decision and report the conflict.
+Do not silently rewrite a binding product contract while implementing code. If implementation evidence invalidates a contract assumption, resolve technical decisions within the current delegated scope, preserving the required product behavior and assurance. Hold only the affected work that depends on a genuinely missing decision, right, binding constraint, or necessary evidence; continue independent authorized work.
 
 ## 18. First implementation boundary
 
@@ -253,13 +255,13 @@ Officer/Accountant/Gravity Flow visual work, visual editors, custom REST APIs, s
 
 ## 19. Stop conditions
 
-Stop and report instead of guessing when:
+Do not guess or proceed with the affected dependent act when:
 
 - a required contract is missing;
-- two authoritative sources conflict;
+- a material authority conflict remains unresolved after applying the current authority order and supersession;
 - host behavior is not proven and implementation would depend on it;
 - a change would cross from presentation into business/workflow ownership;
 - an exact selector/API is not documented and cannot be validated;
 - a requested release would ship with an undeclared license or unvalidated distribution artifact.
 
-Prefer an explicit `NOT_PROVEN` or `INCOMPLETE` over false closure.
+Resolve technical gaps directly when competent and authorized, and continue unaffected independent work. Prefer an explicit `NOT_PROVEN` or `INCOMPLETE` over false closure; a scoped gap is not a blanket stop or a new approval gate.
