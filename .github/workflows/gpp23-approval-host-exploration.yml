@@ -31,7 +31,7 @@ jobs:
       GPP23_FLOW_VERSION: ${{ matrix.flow }}
       GPP_INBOX2_EXPECTED_FLOW_VERSION: ${{ matrix.flow }}
       WU21_PERMALINK_STRUCTURE: '/%postname%/'
-      GPP23_PRODUCT_HEAD: 707bbe662f9a357630d338527f7c26d3e867716d
+      GPP23_PRODUCT_HEAD: 2f7c2f7a0998926a679353d6d9a3b9b52769d4fb
       WU21_WP_PATH: /tmp/wu21-wordpress
       WU21_ARTIFACT_DIR: /tmp/wu21-artifacts
       WU21_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
@@ -54,7 +54,7 @@ jobs:
           test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = c8b8a93e5cbb360b5d7e0abc42d82b60253c62f4
           test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = 17a394da20bb41d16dcfbc243337a14d28b393f4
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-setup.php)" = d5b993e5c759e50797da2843c697f30045322a46
-          test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs)" = b98f22672d967aab4c2d5581bf43e67def01fece
+          test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs)" = 32b6763e6e2aeebb31fc5a7d28638f16d37f85aa
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-smoke.sh)" = 23f4c52a2426e14d2a8acf3221fe6d3498de51ad
           mkdir -p "$WU21_ARTIFACT_DIR"
           printf '%s\n' "product_head=$GPP23_PRODUCT_HEAD" "experiment_head=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "requested_flow=$GPP23_FLOW_VERSION" > "$WU21_ARTIFACT_DIR/identity.txt"
