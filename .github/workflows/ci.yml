@@ -185,6 +185,14 @@ jobs:
       - name: Run GPP core tests
         run: php tests/run.php
 
+      - name: Validate offline Gravity Flow change-impact reviewer
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          python3 --version
+          node --test scripts/gravity-flow-impact.test.mjs
+
       # Run the canonical installable-archive smoke against the actual PR Head,
       # not only against GitHub's synthetic merge-result checkout.
       - name: Build and smoke clean bilingual release ZIP on exact Head

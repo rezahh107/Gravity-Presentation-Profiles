@@ -94,3 +94,18 @@ test('inventory exposes new unmapped/lexical consumers and missing mapped test r
   const b=json(['--compare',old,next,'--repo',repo]);assert.deepEqual(a,b.coverage);assert.equal(b.qualification,'NOT_RUN');
   write('src/NewFlowConsumer.php','<?php gravityflow_another_hook();');assert.notEqual(json(['--inventory',repo]).source_fingerprint,a.source_fingerprint);
 });
+
+test('Approval action-region drift points to MR2 as well as native journey and Detail',()=>{
+  const delta=json(['gravityflow-action-buttons']);
+  assert.ok(delta.matches[0].contracts.includes('operator-journey'));
+  assert.ok(delta.matches[0].contracts.includes('entry-detail-layout'));
+  const journey=delta.candidate_contracts.find(c=>c.id==='operator-journey');
+  assert.ok(journey.tests.some(t=>t.file.endsWith('srwf-journey-production-mr2-action-state-browser.mjs')));
+  const old=zip('action-region-old',[header('3.1.0'),api('api'),['gravityflow/approval.html','<div class="gravityflow-action-buttons">a</div>']]);
+  const next=zip('action-region-new',[header('3.1.0'),api('api'),['gravityflow/approval.html','<div class="gravityflow-action-buttons">b</div>']]);
+  const report=json(['--compare',old,next]);
+  const row=report.test_plan.find(t=>t.file.endsWith('srwf-journey-production-mr2-action-state-browser.mjs'));
+  assert.equal(row.priority,'DIRECT_HINT');assert.equal(row.status,'NOT_RUN');
+  assert.equal(report.qualification,'NOT_RUN');
+  assert.equal(report.candidate_contracts.length,catalog.length);
+});

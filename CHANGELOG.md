@@ -6,6 +6,10 @@ The project follows Semantic Versioning for production releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Development tooling only: map Approval action-region changes to the existing MR2 behavioral qualification and keep the offline host-impact reviewer covered by repository CI. No change to runtime compatibility admission.
+
 ## [0.7.1] - 2026-12-15
 
 ### Added
