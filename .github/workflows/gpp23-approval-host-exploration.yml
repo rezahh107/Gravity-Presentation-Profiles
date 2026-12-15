@@ -10,13 +10,13 @@ permissions:
   contents: read
 jobs:
   explore:
-    name: Native navigation discriminator - Flow ${{ matrix.flow }}
+    name: MR2 shared native action contract - Flow ${{ matrix.flow }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        flow: ['3.1.0']
+        flow: ['3.1.0', '3.1.2']
     services:
       database:
         image: mariadb:11.4.8@sha256:bc474f00629f0123c10f9e1bca193a45d18af15a274cf0656acda64f1086c3b6
@@ -29,7 +29,7 @@ jobs:
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
       GPP23_FLOW_VERSION: ${{ matrix.flow }}
-      GPP23_PRODUCT_HEAD: f7ef525689ef5063dafcfb9fb5f688cc0c37cab1
+      GPP23_PRODUCT_HEAD: 5121bdf6bbd313709ebe0bf7994ca40d4253633e
       WU21_WP_PATH: /tmp/srwf-journey-wordpress
       WU21_ARTIFACT_DIR: /tmp/srwf-journey-artifacts
       WU21_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
@@ -49,7 +49,7 @@ jobs:
           test "$GITHUB_REPOSITORY" = "rezahh107/Gravity-Presentation-Profiles"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git diff --name-only "$GPP23_PRODUCT_HEAD" HEAD)" = ".github/workflows/gpp23-approval-host-exploration.yml"
-          test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = a78626da592b6d647662f6acc0813bef53d5e139
+          test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = 25e25a458f08d0b76928ec7aeb3bb2308690db35
           test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = ecf48b3e837a3e2e89b1a7454cb4a623fb9574c0
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/srwf-journey-production-mr2-action-state-browser.mjs)" = a9bfc077a7ab43b0a148fbfff9560bfc1e675ff0
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/srwf-journey-host-runtime.php)" = 667b524ce0752a25895d2fa6fdb398940e653dc8
@@ -177,109 +177,39 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.55.0
           npx playwright install --with-deps chromium
           node -e "const p=require('playwright/package.json'); if(p.version!=='1.55.0') process.exit(1);"
-      - name: Observe actual native navigation on the previously failing baseline
+      - name: Requalify affected isolated controls
+        if: matrix.flow == '3.1.0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tests/repro-evidence-lab/approval-action-carrier.test.mjs tests/repro-evidence-lab/approval-action-submission-negative.test.mjs | tee "$WU21_ARTIFACT_DIR/approval-local-controls.txt"
+      - name: Execute existing MR2 scenarios on actual selected host
+        id: mr2
         shell: bash
         run: |
           set -euo pipefail
           php "$WU21_WP_CLI" server --path="$WU21_WP_PATH" --host=127.0.0.1 --port=8080 >/tmp/gpp23-journey-server.log 2>&1 &
           server_pid=$!
-          probe=tests/repro-evidence-lab/.gpp23-native-navigation-probe.mjs
-          trap 'kill "$server_pid" >/dev/null 2>&1 || true; rm -f "$probe"' EXIT
+          trap 'kill "$server_pid" >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do
             if curl -fsS "$WU21_BASE_URL/wp-login.php" >/dev/null; then break; fi
             sleep 1
           done
           curl -fsS "$WU21_BASE_URL/wp-login.php" >/dev/null
-          # Reuse the exact existing MR2 synthetic fixture, auth, host state
-          # oracle, browser and page helper. Do not edit the product or test.
-          python - <<'PY'
-          import pathlib
-          p=pathlib.Path('tests/repro-evidence-lab/srwf-journey-production-mr2-action-state-browser.mjs')
-          s=p.read_text()
-          boundary='await auth(context);'
-          assert s.count(boundary)==1
-          prefix=s.split(boundary)[0]+boundary+'\n'
-          probe=r'''
-          const events = [];
-          const posts = [];
-          await context.addInitScript(() => {
-            if (!window.navigation) return;
-            window.navigation.addEventListener('navigate', event => {
-              const d = document.querySelector('.gpp-entry-dossier[data-gpp-review-mode="read-only"]');
-              if (!d) return;
-              const form = d.closest('form');
-              const region = form?.querySelector('.gravityflow-action-buttons');
-              const src = event.sourceElement;
-              const controls = [...document.querySelectorAll('button,input')].filter(c => c.form === form && ['submit','image'].includes(c.type));
-              const actions = controls.filter(c => region?.contains(c));
-              console.log('GPP23_NAV_OBSERVATION '+JSON.stringify({
-                trusted: event.isTrusted, defaultPrevented: event.defaultPrevented,
-                formData: Boolean(event.formData), sameDocument: event.destination?.sameDocument,
-                sourceTag: src?.tagName ?? null, sourceType: src?.type ?? null,
-                sourceIsForm: src===form, sourceIsAction: actions.includes(src),
-                sourceInForm: Boolean(src && (src.form===form || form?.contains(src))),
-                controls: controls.length, actions: actions.length,
-                aborted: event.signal?.aborted ?? null,
-                regionConnected: Boolean(region?.isConnected),
-                destinationSameOrigin: new URL(event.destination.url).origin===location.origin,
-                formActionMatches: new URL(event.destination.url).href===form?.action,
-              }));
-              queueMicrotask(() => console.log('GPP23_NAV_OBSERVATION '+JSON.stringify({
-                after: true, busy: region?.dataset.gppReviewActionBusy ?? null,
-                defaultPrevented: event.defaultPrevented,
-              })));
-            });
-          });
-          const id = createEntry('NAV-DISCRIMINATOR');
-          const page = await context.newPage();
-          page.on('console', msg => {
-            const prefix = 'GPP23_NAV_OBSERVATION ';
-            if (msg.text().startsWith(prefix)) events.push(JSON.parse(msg.text().slice(prefix.length)));
-          });
-          page.on('request', req => {
-            if (req.method()==='POST' && req.isNavigationRequest()) posts.push({navigation:true, method:'POST'});
-          });
-          const result = {scope:'one actual baseline native navigation discriminator, no compatibility acceptance'};
-          try {
-            await gotoReview(page, id);
-            result.browser=browser.version();
-            result.before=host(id);
-            result.serializationOnly=await page.evaluate(() => {
-              const dossier=document.querySelector('.gpp-entry-dossier');
-              const form=dossier.closest('form');
-              const region=form.querySelector('.gravityflow-action-buttons');
-              const btn=region.querySelector('button[value="approved"]');
-              new FormData(form,btn);
-              return {busy:region.dataset.gppReviewActionBusy??null};
-            });
-            result.eventsAfterSerialization=events.length;
-            page.on('dialog', async d => {result.dialogType=d.type();await d.accept();});
-            await Promise.all([page.waitForNavigation({waitUntil:'networkidle',timeout:15000}),page.locator('.gravityflow-action-buttons button[value="approved"]').filter({visible:true}).click()]);
-            result.after=host(id);
-          } catch (e) {
-            result.error=String(e);
-          } finally {
-            result.events=events;
-            result.posts=posts;
-            fs.writeFileSync(artifactDir+'/native-navigation-discriminator.json',JSON.stringify(result,null,2)+'\n');
-            await browser.close();
-          }
-          if(result.error || result.eventsAfterSerialization!==0 || result.serializationOnly.busy!==null || posts.length!==1 || result.dialogType!=='confirm' || result.after?.api_status!=='approved') throw new Error('Discriminator setup or positive native POST control failed');
-          '''
-          pathlib.Path('tests/repro-evidence-lab/.gpp23-native-navigation-probe.mjs').write_text(prefix+probe)
-          PY
-          sha256sum "$probe" >> "$WU21_ARTIFACT_DIR/identity.txt"
-          node "$probe"
+          node --input-type=module -e 'import {chromium} from "playwright"; const b=await chromium.launch(); console.log("Chromium="+b.version()); await b.close();' >> "$WU21_ARTIFACT_DIR/identity.txt"
+          node tests/repro-evidence-lab/srwf-journey-production-mr2-action-state-browser.mjs
+          node -e 'const fs=require("fs");const j=JSON.parse(fs.readFileSync(process.env.WU21_ARTIFACT_DIR+"/srwf-journey-production-mr2-action-state-browser.json","utf8"));if(!Array.isArray(j.results)||j.results.length!==8||j.results.some(x=>x.status!=="PASS"))process.exit(1);'
       - name: Preserve bounded synthetic exploration evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gpp23-navigation-discriminator-${{ matrix.flow }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gpp23-host-${{ matrix.flow }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/srwf-journey-artifacts/identity.txt
             /tmp/srwf-journey-artifacts/runtime.json
             /tmp/srwf-journey-artifacts/srwf-journey-host-manifest.json
             /tmp/srwf-journey-artifacts/srwf-journey-production-setup.json
-            /tmp/srwf-journey-artifacts/native-navigation-discriminator.json
+            /tmp/srwf-journey-artifacts/srwf-journey-production-mr2-action-state-browser.json
+            /tmp/srwf-journey-artifacts/approval-local-controls.txt
           if-no-files-found: warn
           retention-days: 30
