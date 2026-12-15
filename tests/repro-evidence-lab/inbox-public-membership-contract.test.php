@@ -73,5 +73,85 @@ $case( 'duplicate membership rejected', array( array( 'total' => 2, 'page' => ar
 $case( 'foreign-form projection rejected', array( array( 'total' => 1, 'page' => array( $entry( 1, 19 ) ) ) ), static function ( $v, $calls, $project ) use ( $assert ) { $p = $project->invoke( null, $v, 17 ); $assert( is_wp_error( $p ) && $p->code === 'invalid_identity' ); } );
 $case( 'safety bound retained', array( array( 'total' => 2001, 'page' => array( $entry( 1 ), $entry( 2 ) ) ) ), $reject( 'task_set_bound_exceeded' ) );
 $case( 'no native call when unauthenticated', array(), static function ( $v, $calls ) use ( $assert ) { $assert( is_wp_error( $v ) && $v->code === 'authentication_required' && $calls === array() ); }, array( 'logged_in' => false ) );
-echo 'RESULT ' . json_encode( array( 'version_label' => GRAVITY_FLOW_VERSION, 'scope' => 'synthetic public membership contract', 'pass' => $passes, 'fail' => $fails ) ) . "\n";
+// Additional isolated controls for the same combined consumer's actual rows()
+// method. The native model below is a synthetic dependency, not integration.
+if ( $ref->hasMethod( 'rows' ) ) {
+    class SyntheticTaskProvider { const TASK_MODEL = 'task_model'; }
+    class SyntheticTaskModel {
+        public function get_table_header_defs( $args ) {
+            if ( $GLOBALS['headers'] instanceof Throwable ) { throw $GLOBALS['headers']; }
+            return $GLOBALS['headers'];
+        }
+        public function get_inbox_tasks( $args ) {
+            if ( $GLOBALS['tasks'] instanceof Throwable ) { throw $GLOBALS['tasks']; }
+            return $GLOBALS['tasks'];
+        }
+    }
+    class SyntheticInboxHeader {
+        public static function initialGeometryContract( $scope ) {
+            return array( 'column_ids' => array( 'id', 'name', 'nid', 'grade', 'date' ) );
+        }
+    }
+    class SyntheticTaskContainer {
+        public function get( $key ) {
+            if ( $GLOBALS['model'] instanceof Throwable ) { throw $GLOBALS['model']; }
+            return $GLOBALS['model'];
+        }
+    }
+    class SyntheticFlow { public function container() { return new SyntheticTaskContainer(); } }
+    function gravity_flow() { return new SyntheticFlow(); }
+    function get_permalink( $page ) { return 'https://example.invalid/inbox/'; }
+    function add_query_arg( $query, $url ) { return $url . '?' . http_build_query( $query ); }
+    class_alias( SyntheticTaskProvider::class, 'Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider' );
+    class_alias( SyntheticTaskModel::class, 'Gravity_Flow\Gravity_Flow\Inbox\Models\Task' );
+    class_alias( SyntheticInboxHeader::class, 'GravityPresentationProfiles\SRWF\GravityFlow\InboxTableHeaderPresentation' );
+    $rows = $ref->getMethod( 'rows' );
+    $row_case = static function ( $name, $change, $check ) use ( $rows, $entry, &$passes, &$fails ) {
+        $GLOBALS['logged_in'] = true;
+        $GLOBALS['defaults'] = array();
+        $GLOBALS['filter_result'] = null;
+        $GLOBALS['calls'] = array();
+        $GLOBALS['replies'] = array( array( 'total' => 1, 'page' => array( $entry( 7 ) + array( 'date_created' => '2026-01-01 00:00:00' ) ) ) );
+        $GLOBALS['model'] = new SyntheticTaskModel();
+        $GLOBALS['headers'] = array(
+            array( 'field' => 'name', 'displayKey' => 'native_name' ),
+            array( 'field' => 'nid', 'displayKey' => 'native_nid' ),
+            array( 'field' => 'grade', 'displayKey' => 'native_grade' ),
+        );
+        $GLOBALS['tasks'] = array( array( 'id' => '7', 'native_name' => 'Synthetic &amp; Name', 'native_nid' => 'TEST-7', 'native_grade' => 'Grade', 'url_entry' => 'https://example.invalid/inbox/?page=gravityflow-inbox&view=entry&id=17&lid=7' ) );
+        try {
+            $change();
+            $result = $rows->invoke( null, array( 'form_id' => 17, 'native_page_id' => 8 ) );
+            $check( $result );
+            ++$passes; echo "PASS $name\n";
+        } catch ( Throwable $error ) {
+            ++$fails; echo "FAIL $name: {$error->getMessage()}\n";
+        }
+    };
+    $row_case( 'combined model exact native set and cell projection', static function () {}, static function ( $v ) use ( $assert ) {
+        $assert( is_array( $v ) && count( $v ) === 1 && $v[0]['id'] === 7 );
+        $assert( $v[0]['cells']['student_name']['text'] === 'Synthetic & Name' );
+        $assert( $v[0]['cells']['national_id']['text'] === 'TEST-7' );
+        $assert( $v[0]['native_url'] === $GLOBALS['tasks'][0]['url_entry'] );
+    } );
+    $row_case( 'unavailable private service', static function () { $GLOBALS['model'] = new RuntimeException( 'missing' ); }, $reject( 'ciq2_native_task_service_unavailable' ) );
+    $row_case( 'wrong private service type', static function () { $GLOBALS['model'] = new stdClass(); }, $reject( 'ciq2_native_task_contract_changed' ) );
+    $row_case( 'native header failure', static function () { $GLOBALS['headers'] = new RuntimeException( 'broken' ); }, $reject( 'ciq2_native_header_contract_changed' ) );
+    $row_case( 'duplicate required native header', static function () { $GLOBALS['headers'][] = $GLOBALS['headers'][0]; }, $reject( 'ciq2_native_header_contract_changed' ) );
+    $row_case( 'duplicate native display key', static function () { $GLOBALS['headers'][1]['displayKey'] = 'native_name'; }, $reject( 'ciq2_native_header_contract_changed' ) );
+    $row_case( 'absent required display mapping', static function () { array_pop( $GLOBALS['headers'] ); }, $reject( 'ciq2_native_header_contract_changed' ) );
+    $row_case( 'native task failure', static function () { $GLOBALS['tasks'] = new RuntimeException( 'broken' ); }, $reject( 'ciq2_native_task_contract_changed' ) );
+    $row_case( 'native task identity not canonical', static function () { $GLOBALS['tasks'][0]['id'] = '07'; }, $reject( 'native_cell_identity_invalid' ) );
+    $row_case( 'wrong native task membership', static function () { $GLOBALS['tasks'][0]['id'] = '8'; }, $reject( 'native_cell_task_set_changed' ) );
+    $row_case( 'duplicate native task identity', static function () { $GLOBALS['tasks'][] = $GLOBALS['tasks'][0]; }, $reject( 'native_cell_identity_invalid' ) );
+    $row_case( 'ambiguous public form identity', static function () { $GLOBALS['replies'][0]['page'][0]['form_id'] = '17bad'; }, $reject( 'invalid_identity' ) );
+    $row_case( 'explicit empty public and native sets', static function () {
+        $GLOBALS['replies'] = array( array( 'total' => 0, 'page' => array() ) );
+        $GLOBALS['tasks'] = array();
+    }, static function ( $v ) use ( $assert ) { $assert( $v === array() ); } );
+    $row_case( 'empty public set cannot conceal extra native row', static function () {
+        $GLOBALS['replies'] = array( array( 'total' => 0, 'page' => array() ) );
+    }, $reject( 'native_cell_task_set_changed' ) );
+}
+echo 'RESULT ' . json_encode( array( 'version_label' => GRAVITY_FLOW_VERSION, 'scope' => 'synthetic public membership and native model contract', 'pass' => $passes, 'fail' => $fails ) ) . "\n";
 exit( $fails ? 1 : 0 );

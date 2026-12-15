@@ -2,7 +2,7 @@
 namespace GravityPresentationProfiles\SRWF\GravityFlow;
 
 /**
- * Read-only GPP Inbox 2 candidate over the 3.1.0-qualified native Task Model.
+ * Read-only GPP Inbox 2 over the capability-checked native Task Model.
  * Gravity Flow retains task membership, authorization, Detail, and actions.
  */
 final class Inbox2Shortcode {
@@ -261,18 +261,14 @@ final class Inbox2Shortcode {
             'html' => self::renderMarkup( $rows, $form_id, $native_page_id, $page_id, $element ) ) );
     }
 
-    /** Explicitly qualified private host version. */
-    private static function hostVersionQualified( $version ) {
-        return is_string( $version ) && '3.1.0' === $version;
-    }
-
     /** The public authenticated Inbox list, never the Detail permission predicate. */
     private static function projectNative( $entries, $form_id ) {
         if ( is_wp_error( $entries ) ) { return $entries; }
         $result = array();
         foreach ( $entries as $entry ) {
             if ( ! is_array( $entry ) || ! self::validId( $entry['id'] ?? null )
-                || (int) ( $entry['form_id'] ?? 0 ) !== $form_id ) { return new \WP_Error( 'invalid_identity' ); }
+                || ! self::validId( $entry['form_id'] ?? null )
+                || (int) $entry['form_id'] !== $form_id ) { return new \WP_Error( 'invalid_identity' ); }
             $result[] = array( 'id' => (int) $entry['id'], 'form_id' => $form_id,
                 'step_id' => (int) ( $entry['workflow_step'] ?? 0 ), 'fields' => array() );
         }
@@ -356,10 +352,9 @@ private static function modelCompatible( $model ) {
 }
 
 private static function hostModel() {
-    if ( ! self::hostVersionQualified( defined( 'GRAVITY_FLOW_VERSION' ) ? GRAVITY_FLOW_VERSION : null )
-        || ! function_exists( 'gravity_flow' )
+    if ( ! function_exists( 'gravity_flow' )
         || ! class_exists( 'Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider' ) ) {
-        return new \WP_Error( 'ciq2_unsupported_host_version' );
+        return new \WP_Error( 'ciq2_native_task_service_unavailable' );
     }
     try {
         $model = self::model();
@@ -396,17 +391,16 @@ private static function plainText( $value ) {
 }
 
 private static function rows( $scope ) {
-    // The combined consumer still requires the qualified private Task Model.
-    // Do not call even the public API on an unadmitted combined host.
-    if ( ! self::hostVersionQualified( defined( 'GRAVITY_FLOW_VERSION' ) ? GRAVITY_FLOW_VERSION : null ) ) {
-        return new \WP_Error( 'ciq2_unsupported_host_version' );
-    }
+    // Resolve the native service before reading data. Class/method presence
+    // alone is insufficient: the actual header, task set, cells and native
+    // Detail route are checked below and by admittedCard before publication.
+    if ( ! is_user_logged_in() ) { return new \WP_Error( 'authentication_required' ); }
+    $model = self::hostModel();
+    if ( is_wp_error( $model ) ) { return $model; }
     $batch_size = 2001;
     $entries = self::entries( $scope, $batch_size );
     $metadata = self::projectNative( $entries, (int) $scope['form_id'] );
     if ( is_wp_error( $metadata ) ) { return $metadata; }
-    $model = self::hostModel();
-    if ( is_wp_error( $model ) ) { return $model; }
     $contract = \GravityPresentationProfiles\SRWF\GravityFlow\InboxTableHeaderPresentation::initialGeometryContract( $scope );
     try {
         $defs = $model->get_table_header_defs( self::args( $scope ) );
@@ -430,8 +424,7 @@ private static function rows( $scope ) {
             return new \WP_Error( 'ciq2_native_task_contract_changed' );
         }
         foreach ( $page as $row ) {
-            if ( ! is_array( $row ) || ! isset( $row['id'] )
-                || ! is_scalar( $row['id'] ) || ! ctype_digit( (string) $row['id'] ) ) {
+            if ( ! is_array( $row ) || ! self::validId( $row['id'] ?? null ) ) {
                 return new \WP_Error( 'native_cell_identity_invalid' );
             }
             $id = (int) $row['id'];
@@ -451,6 +444,24 @@ private static function rows( $scope ) {
         'national_id' => $contract['column_ids'][2],
         'school_grade' => $contract['column_ids'][3],
     );
+    // Resolve each bound native header exactly once. Ambiguous columns or
+    // display keys are a contract failure, not a reason to guess cell text.
+    $display_keys = array();
+    foreach ( $keys as $semantic => $column ) {
+        $matches = array();
+        foreach ( $defs as $candidate ) {
+            if ( is_array( $candidate )
+                && ( is_int( $candidate['field'] ?? null ) || is_string( $candidate['field'] ?? null ) )
+                && (string) $candidate['field'] === (string) $column ) {
+                $matches[] = $candidate;
+            }
+        }
+        $display_key = count( $matches ) === 1 ? ( $matches[0]['displayKey'] ?? null ) : null;
+        if ( ! is_string( $display_key ) || '' === $display_key || in_array( $display_key, $display_keys, true ) ) {
+            return new \WP_Error( 'ciq2_native_header_contract_changed' );
+        }
+        $display_keys[ $semantic ] = $display_key;
+    }
     foreach ( $metadata as &$row ) {
         if ( ! isset( $native[ $row['id'] ] ) ) { return new \WP_Error( 'native_cell_task_set_changed' ); }
         $row['date_created'] = $created[ $row['id'] ] ?? '';
@@ -462,12 +473,8 @@ private static function rows( $scope ) {
         $row['task_source'] = 'NATIVE_INBOX_MEMBERSHIP';
         $row['binding_state'] = null === $contract ? 'NO_QUALIFIED_FORM_PROJECTION' : 'CURRENT_HOST_QUALIFIED';
         foreach ( $keys as $semantic => $column ) {
-            $def = null;
-            foreach ( $defs as $candidate ) {
-                if ( (string) ( $candidate['field'] ?? '' ) === (string) $column ) { $def = $candidate; break; }
-            }
-            $display_key = $def['displayKey'] ?? null;
-            if ( ! is_string( $display_key ) || ! array_key_exists( $display_key, $native[ $row['id'] ] ) ) {
+            $display_key = $display_keys[ $semantic ];
+            if ( ! array_key_exists( $display_key, $native[ $row['id'] ] ) ) {
                 $row['cell_status'][ $semantic ] = 'MISSING_NATIVE_DISPLAY_KEY'; continue;
             }
             $text = self::plainText( $native[ $row['id'] ][ $display_key ] );
