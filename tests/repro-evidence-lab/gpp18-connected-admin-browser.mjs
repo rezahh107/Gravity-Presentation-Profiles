@@ -76,8 +76,70 @@ async function observeConnectedBrowser(page, fixture, expectedChecked, baseUrl, 
     throw new Error('Connected canonical Print choice differs from expected admin operation.');
   }
   if ((await dossier.innerText()).includes(fixture.raw)) throw new Error('Connected Print exposed raw choice instead of canonical meaning.');
-  await page.goto(`${baseUrl}/wp-admin/admin.php?page=gravityflow-inbox`, {waitUntil:'networkidle'});
-  await page.waitForSelector('[data-js="gflow-inbox"] .ag-root-wrapper', {timeout:30000});
+  const inboxUrl = baseUrl + '/wp-admin/admin.php?page=gravityflow-inbox';
+  // Keep the native grid assertion. Collect independent evidence on failure;
+  // absence of the old selector does not establish a behavioral substitute.
+  const attachTrace = p => {
+    const trace={responses:[],failed:[],errors:[]};
+    const safePath = url => {try {return new URL(url).pathname;} catch {return 'unparseable';}};
+    const onResponse = r => {if(trace.responses.length<160) trace.responses.push({path:safePath(r.url()),status:r.status(),type:r.request().resourceType()});};
+    const onFailed = r => {if(trace.failed.length<80) trace.failed.push({path:safePath(r.url()),type:r.resourceType()});};
+    const onError = e => {if(trace.errors.length<30) trace.errors.push({name:e.name,message:String(e.message).replace(/https?:\/\/\S+/g,'[url]').slice(0,200)});};
+    p.on('response',onResponse);p.on('requestfailed',onFailed);p.on('pageerror',onError);
+    return {trace,detach:()=>{p.off('response',onResponse);p.off('requestfailed',onFailed);p.off('pageerror',onError);}};
+  };
+  const snapshot = p => p.evaluate(title=>{
+    const mount=document.querySelector('[data-js="gflow-inbox"]');
+    const box=n=>{if(!n)return null;const r=n.getBoundingClientRect(),s=getComputedStyle(n);return {width:r.width,height:r.height,display:s.display,visibility:s.visibility};};
+    return {path:location.pathname,queryPage:new URLSearchParams(location.search).get('page'),ready:document.readyState,
+      mount:box(mount),wrapper:box(document.querySelector('[data-js="gflow-inbox"] .ag-root-wrapper')),
+      grids:document.querySelectorAll('[role="grid"]').length,rows:document.querySelectorAll('[role="row"]').length,
+      tableRows:document.querySelectorAll('table tbody tr').length,search:box(document.querySelector('[data-js="gflow-inbox-search"]')),
+      login:!!document.querySelector('#loginform'),expectedFormText:(document.body?.innerText||'').includes(title),
+      scripts:[...document.scripts].filter(n=>n.src).map(n=>new URL(n.src).pathname).filter(n=>/gravityflow|gravityforms|gpp|gravity-presentation/.test(n)).slice(0,100)};
+  },fixture.form_title);
+  const live = attachTrace(page);
+  let inboxResponse;
+  try {
+    inboxResponse=await page.goto(inboxUrl,{waitUntil:'networkidle'});
+    assert.equal(inboxResponse?.status(),200);
+    await page.waitForSelector('[data-js="gflow-inbox"] .ag-root-wrapper',{timeout:30000});
+  } catch (original) {
+    // Deactivation is restricted to this existing disposable synthetic lab.
+    // Always restore and verify the exact active set; never replace the failure.
+    if(installedFixture && process.env.GPP23_FLOW_VERSION && baseUrl==='http://127.0.0.1:8080' && process.env.WU21_WP_PATH==='/tmp/wu21-wordpress'){
+      const evidence={with_gpp:{status:inboxResponse?.status(),trace:live.trace}};
+      const wp=code=>{
+        const result=spawnSync('php',[process.env.WU21_WP_CLI,'--path='+process.env.WU21_WP_PATH,'eval',code],{env:process.env,encoding:'utf8',timeout:90000});
+        assert.equal(result.status,0,'Native grid diagnostic WP-CLI failed');
+        return result.stdout.trim();
+      };
+      const plugin='gravity-presentation-profiles/gravity-presentation-profiles.php';
+      const active=()=>JSON.parse(wp('echo wp_json_encode(array_values(get_option("active_plugins")));')).sort();
+      try{
+        evidence.with_gpp.dom=await snapshot(page);
+        const initial=active();assert.ok(initial.includes(plugin));
+        try{
+          wp('deactivate_plugins("'+plugin+'");');
+          assert.deepEqual(active(),initial.filter(n=>n!==plugin));
+          const bare=await page.context().newPage();
+          const nativeTrace=attachTrace(bare);
+          try{
+            const r=await bare.goto(inboxUrl,{waitUntil:'networkidle'});
+            let ready=true;
+            try{await bare.waitForSelector('[data-js="gflow-inbox"] .ag-root-wrapper',{timeout:15000});}catch{ready=false;}
+            evidence.without_gpp={status:r?.status(),gridVisible:ready,dom:await snapshot(bare),trace:nativeTrace.trace};
+          }finally{nativeTrace.detach();await bare.close();}
+        }finally{
+          wp('activate_plugin("'+plugin+'");');
+          assert.deepEqual(active(),initial);
+          evidence.restored=true;
+        }
+      }catch(e){evidence.diagnosticError=e.name;if(!evidence.restored) evidence.restorationUnverified=true;}
+      finally{fs.writeFileSync(path.join(process.env.WU21_ARTIFACT_DIR,'gpp23-native-grid-discriminator.json'),JSON.stringify(evidence,null,2));}
+    }
+    throw original;
+  } finally { live.detach(); }
   const search = page.locator('[data-js="gflow-inbox-search"]');
   await search.fill(fixture.form_title);
   await search.dispatchEvent('keyup');

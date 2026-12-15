@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flow: ['3.1.2']
+        flow: ['3.1.0', '3.1.2']
     services:
       database:
         image: mariadb:11.4.8@sha256:bc474f00629f0123c10f9e1bca193a45d18af15a274cf0656acda64f1086c3b6
@@ -50,11 +50,12 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "rezahh107/Gravity-Presentation-Profiles"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git diff --name-only "$GPP23_PRODUCT_HEAD" HEAD)" = ".github/workflows/gpp23-approval-host-exploration.yml"
+          test "$(git diff --name-only "$GPP23_PRODUCT_HEAD" HEAD)" = "$(printf '%s\n' '.github/workflows/gpp23-approval-host-exploration.yml' 'tests/repro-evidence-lab/gpp18-connected-admin-browser.mjs' 'tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs')"
           test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = c8b8a93e5cbb360b5d7e0abc42d82b60253c62f4
           test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = 17a394da20bb41d16dcfbc243337a14d28b393f4
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-setup.php)" = d5b993e5c759e50797da2843c697f30045322a46
-          test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs)" = 32b6763e6e2aeebb31fc5a7d28638f16d37f85aa
+          test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs)" = 3f8613dc7d59eb7b283d570ecf27276debf8bfcd
+          test "$(git rev-parse HEAD:tests/repro-evidence-lab/gpp18-connected-admin-browser.mjs)" = fe4ade75aff673084c1c84120fa2899debc5dc07
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/inbox2-installed-zip-smoke.sh)" = 23f4c52a2426e14d2a8acf3221fe6d3498de51ad
           mkdir -p "$WU21_ARTIFACT_DIR"
           printf '%s\n' "product_head=$GPP23_PRODUCT_HEAD" "experiment_head=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "requested_flow=$GPP23_FLOW_VERSION" > "$WU21_ARTIFACT_DIR/identity.txt"
@@ -252,7 +253,9 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openbox
           source scripts/release/release-lib.sh
           # Existing prepared-stable WU21 path: avoid repeating the unrelated
-          # historic GPP18 prior upgrade. The browser test remains unchanged.
+          # historic GPP18 prior upgrade. Qualify the exact revised behavioral oracle.
+          node --check tests/repro-evidence-lab/inbox2-installed-zip-browser.mjs
+          node --check tests/repro-evidence-lab/gpp18-connected-admin-browser.mjs
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           stable="$work/source"
@@ -293,5 +296,6 @@ jobs:
             /tmp/wu21-artifacts/gpp-inbox2-http-process.txt
             /tmp/wu21-artifacts/gpp-inbox2-http-assets.txt
             /tmp/wu21-artifacts/gpp-inbox2-http-recovery.txt
+            /tmp/wu21-artifacts/gpp23-native-grid-discriminator.json
           if-no-files-found: warn
           retention-days: 30

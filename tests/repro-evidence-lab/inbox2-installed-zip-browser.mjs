@@ -585,12 +585,49 @@ try {
   assert.equal(native.searchParams.get('view'), 'entry');
   assert.equal(Number(native.searchParams.get('id')), fixture.form_id);
   assert.ok(received.includes(Number(native.searchParams.get('lid'))));
-  await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.locator('a[data-ciq2-detail]').first().click()]);
-  assert.equal(new URL(page.url()).searchParams.get('view'), 'entry');
+  const [detailResponse] = await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.locator('a[data-ciq2-detail]').first().click()]);
+  assert.equal(detailResponse?.status(), 200);
+  const landed = new URL(page.url());
+  assert.equal(landed.origin, native.origin);
+  for (const key of ['page', 'view', 'id', 'lid']) assert.equal(landed.searchParams.get(key), native.searchParams.get(key));
   try {
-    await page.locator('.gravityflow_workflow_detail').waitFor({timeout: 15000});
+    // The host may float children out of a zero-height wrapper. Qualify
+    // the actual native content and controls, not the wrapper's box.
+    const entryId = Number(native.searchParams.get('lid'));
+    const expectedId = fixture.expected_final_cells[String(entryId)]?.national_id?.trim();
+    assert.ok(expectedId, 'Independent native task oracle lacks national ID');
+    const root = page.locator('.gravityflow_workflow_detail');
+    assert.equal(await root.count(), 1);
+    const table = root.locator('.entry-detail-view');
+    await table.waitFor({state:'visible', timeout:15000});
+    const heading = table.locator('thead th').first();
+    await heading.waitFor({state:'visible'});
+    const headingText = await heading.innerText();
+    assert.match(headingText, new RegExp('(^|\\D)' + entryId + '(\\D|$)'), 'Native detail heading has wrong entry identity');
+    const nationalId = table.getByText(expectedId, {exact:true});
+    await nationalId.waitFor({state:'visible',timeout:15000});
+    await nationalId.scrollIntoViewIfNeeded();
+    assert.ok(await nationalId.evaluate(el => {
+      for (let n=el;n;n=n.parentElement) {
+        const s=getComputedStyle(n);
+        if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0) return false;
+      }
+      const range=document.createRange(); range.selectNodeContents(el);
+      return [...range.getClientRects()].some(r=>{
+        const x=(r.left+r.right)/2, y=(r.top+r.bottom)/2;
+        return r.width>0&&r.height>0&&x>=0&&y>=0&&x<innerWidth&&y<innerHeight&&el.contains(document.elementFromPoint(x,y));
+      });
+    }), 'Expected entry value is clipped or covered');
+    const buttons = root.locator('.gravityflow-action-buttons').locator('button:visible,input[type="submit"]:visible,input[type="button"]:visible');
+    assert.ok(await buttons.count() >= 2, 'Expected native approval controls missing');
+    for (const control of await buttons.all()) {
+      assert.ok(await control.isEnabled(), 'Native approval control disabled');
+      await control.click({trial:true,timeout:5000});
+    }
+    report.entry_detail_behavior={entryId,expectedValueVisible:true,approvalControlsActionable:await buttons.count(),
+      wrapperHeight:await root.evaluate(el=>el.getBoundingClientRect().height),status:'PASS'};
   } catch (detailFailure) {
-    // Diagnostic only: preserve the original visibility assertion and failure.
+    // Diagnostic only: preserve the original behavioral assertion and failure.
     // Compare the same synthetic actor and native route with/without GPP.
     const observeDetail = async p => p.evaluate(() => {
       const summarize = node => {
@@ -650,13 +687,13 @@ try {
     } catch (diagnosticError) {
       report.detail_visibility_discriminator_error=String(diagnosticError?.stack||diagnosticError);
     }
-    // A native zero-height wrapper is a retained qualification failure.
-    // Only continue independent controls if the actual entry table/action
-    // are usable in this same authenticated route. Never count check 22 as PASS.
+    // A failed behavioral assertion remains a qualification failure.
+    // Continue independent controls only where the actual table/action are
+    // present in this authenticated route. Never count a failed check 22 as PASS.
     retainedDetailFailure=detailFailure;
     await page.locator('.gravityflow_workflow_detail .entry-detail-view').waitFor({state:'visible',timeout:15000});
     await page.locator('.gravityflow_workflow_detail .gravityflow-action-buttons').waitFor({state:'visible',timeout:15000});
-    report.independent_remainder_after_native_geometry_failure=true;
+    report.independent_remainder_after_entry_detail_behavior_failure=true;
   }
   const detailText = await page.locator('.gravityflow_workflow_detail').innerText();
   assert.doesNotMatch(detailText, /You don't have permission to view this entry\./);
