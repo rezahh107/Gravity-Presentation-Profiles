@@ -30,6 +30,7 @@ const browser = await chromium.launch({headless: true});
 const report = {status: 'FAIL', fixtureVersion: fixture.version, installedVersion: null, checks};
 const errors = [], assets = [], failedRequests = [];
 let primaryExecutionError;
+let retainedDetailFailure;
 try {
   const context = await browser.newContext({viewport: {width: 390, height: 844}});
   const probeUrl = new URL(env.GPP_INBOX2_HTTP_PROBE_URL);
@@ -649,11 +650,17 @@ try {
     } catch (diagnosticError) {
       report.detail_visibility_discriminator_error=String(diagnosticError?.stack||diagnosticError);
     }
-    throw detailFailure;
+    // A native zero-height wrapper is a retained qualification failure.
+    // Only continue independent controls if the actual entry table/action
+    // are usable in this same authenticated route. Never count check 22 as PASS.
+    retainedDetailFailure=detailFailure;
+    await page.locator('.gravityflow_workflow_detail .entry-detail-view').waitFor({state:'visible',timeout:15000});
+    await page.locator('.gravityflow_workflow_detail .gravityflow-action-buttons').waitFor({state:'visible',timeout:15000});
+    report.independent_remainder_after_native_geometry_failure=true;
   }
   const detailText = await page.locator('.gravityflow_workflow_detail').innerText();
   assert.doesNotMatch(detailText, /You don't have permission to view this entry\./);
-  checks.push('authentic_native_entry_detail_renderer_and_navigation');
+  if(!retainedDetailFailure) checks.push('authentic_native_entry_detail_renderer_and_navigation');
 
   await page.goBack({waitUntil: 'domcontentloaded'});
   await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'current');
@@ -878,9 +885,10 @@ try {
   }
   assert.deepEqual(errors, []);
   checks.push('no_page_javascript_exceptions');
+  if(retainedDetailFailure) throw retainedDetailFailure;
   report.status = 'PASS';
 } catch (error) {
-  primaryExecutionError=error;
+  primaryExecutionError=retainedDetailFailure && retainedDetailFailure!==error ? preserveFailures(retainedDetailFailure,[error]) : error;
   report.error = String(error?.stack || error);
   report.failure_evidence = failureEvidence(error);
   console.error('GPP_INBOX2_FAILURE_DIAGNOSTICS ' + JSON.stringify({
