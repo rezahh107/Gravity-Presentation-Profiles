@@ -280,10 +280,12 @@ final class Inbox2Shortcode {
     }
 
 private static function entries( $scope = array(), $batch_size = 40 ) {
-    if ( ! self::hostVersionQualified( defined( 'GRAVITY_FLOW_VERSION' ) ? GRAVITY_FLOW_VERSION : null ) ) {
-        return new \WP_Error( 'ciq2_unsupported_host_version' );
-    }
     if ( ! is_user_logged_in() ) { return new \WP_Error( 'authentication_required' ); }
+    // Public membership is a capability contract, not the private Task Model's version pin.
+    if ( ! is_callable( array( 'Gravity_Flow_Inbox', 'get_defaults' ) )
+        || ! is_callable( array( 'Gravity_Flow_API', 'get_inbox_entries' ) ) ) {
+        return new \WP_Error( 'ciq2_native_inbox_api_unavailable' );
+    }
     // Server-owned identity and form scope. Never trust browser filter_key/user_id.
     $scope = array_intersect_key( $scope, array( 'form_id' => true ) );
     $entries = array();
@@ -298,22 +300,37 @@ private static function entries( $scope = array(), $batch_size = 40 ) {
     for ( $offset = 0; $offset < $max_tasks; $offset += $batch_size ) {
         $args = array( 'form_id' => (int) ( $scope['form_id'] ?? 0 ) );
         $args['paging'] = array( 'offset' => $offset, 'page_size' => $batch_size );
-        $args = apply_filters( 'gravityflow_inbox_args', array_merge( \Gravity_Flow_Inbox::get_defaults(), $args ) );
-        $total = 0;
-        $page = \Gravity_Flow_API::get_inbox_entries( $args, $total );
-        if ( is_wp_error( $page ) || ! is_array( $page ) || count( $page ) > $batch_size ) {
+        try {
+            $defaults = \Gravity_Flow_Inbox::get_defaults();
+            if ( ! is_array( $defaults ) ) { return new \WP_Error( 'host_query_failed' ); }
+            $args = apply_filters( 'gravityflow_inbox_args', array_merge( $defaults, $args ) );
+            if ( ! is_array( $args ) ) { return new \WP_Error( 'host_query_failed' ); }
+            // No implicit zero on failure. The host must explicitly provide a
+            // nonnegative integral count, including for a genuinely empty Inbox.
+            $total = -1;
+            $page = \Gravity_Flow_API::get_inbox_entries( $args, $total );
+        } catch ( \Throwable $error ) {
             return new \WP_Error( 'host_query_failed' );
         }
-        if ( null === $expected ) { $expected = (int) $total; }
+        if ( is_wp_error( $page ) || ! is_array( $page ) || count( $page ) > $batch_size
+            || ( 0 !== $total && '0' !== $total && ! self::validId( $total ) ) ) {
+            return new \WP_Error( 'host_query_failed' );
+        }
+        $total = (int) $total;
+        if ( null === $expected ) { $expected = $total; }
         if ( $expected > $max_tasks ) { return new \WP_Error( 'task_set_bound_exceeded' ); }
-        if ( $expected < 0 || (int) $total !== $expected
+        if ( $total !== $expected
             || ( empty( $page ) && $offset < $expected ) ) {
             return new \WP_Error( 'unstable_or_incomplete_task_set' );
         }
         // A host `gravityflow_inbox_paging` filter that shrinks the page would make
         // the next offset skip tasks. Detect it instead of reporting a partial set.
-        if ( count( $page ) < min( $batch_size, $expected - $offset ) ) {
+        $required = min( $batch_size, $expected - $offset );
+        if ( count( $page ) < $required ) {
             return new \WP_Error( 'host_page_size_reduced' );
+        }
+        if ( count( $page ) > $required ) {
+            return new \WP_Error( 'unstable_or_incomplete_task_set' );
         }
         foreach ( $page as $entry ) {
             if ( ! is_array( $entry ) || ! self::validId( $entry['id'] ?? null ) ) {
@@ -339,7 +356,7 @@ private static function modelCompatible( $model ) {
 }
 
 private static function hostModel() {
-    if ( ! defined( 'GRAVITY_FLOW_VERSION' ) || '3.1.0' !== GRAVITY_FLOW_VERSION
+    if ( ! self::hostVersionQualified( defined( 'GRAVITY_FLOW_VERSION' ) ? GRAVITY_FLOW_VERSION : null )
         || ! function_exists( 'gravity_flow' )
         || ! class_exists( 'Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider' ) ) {
         return new \WP_Error( 'ciq2_unsupported_host_version' );
@@ -379,6 +396,11 @@ private static function plainText( $value ) {
 }
 
 private static function rows( $scope ) {
+    // The combined consumer still requires the qualified private Task Model.
+    // Do not call even the public API on an unadmitted combined host.
+    if ( ! self::hostVersionQualified( defined( 'GRAVITY_FLOW_VERSION' ) ? GRAVITY_FLOW_VERSION : null ) ) {
+        return new \WP_Error( 'ciq2_unsupported_host_version' );
+    }
     $batch_size = 2001;
     $entries = self::entries( $scope, $batch_size );
     $metadata = self::projectNative( $entries, (int) $scope['form_id'] );
