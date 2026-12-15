@@ -29,7 +29,7 @@ jobs:
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
       GPP23_FLOW_VERSION: ${{ matrix.flow }}
-      GPP23_PRODUCT_HEAD: 5121bdf6bbd313709ebe0bf7994ca40d4253633e
+      GPP23_PRODUCT_HEAD: 581130802a9a18618c72bff84e7513ad8c73d3fc
       WU21_WP_PATH: /tmp/srwf-journey-wordpress
       WU21_ARTIFACT_DIR: /tmp/srwf-journey-artifacts
       WU21_PACKAGE_FIXTURE_DIR: tests/fixtures/wu21-packages
@@ -49,7 +49,7 @@ jobs:
           test "$GITHUB_REPOSITORY" = "rezahh107/Gravity-Presentation-Profiles"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git diff --name-only "$GPP23_PRODUCT_HEAD" HEAD)" = ".github/workflows/gpp23-approval-host-exploration.yml"
-          test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = 25e25a458f08d0b76928ec7aeb3bb2308690db35
+          test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = c8b8a93e5cbb360b5d7e0abc42d82b60253c62f4
           test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = ecf48b3e837a3e2e89b1a7454cb4a623fb9574c0
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/srwf-journey-production-mr2-action-state-browser.mjs)" = a9bfc077a7ab43b0a148fbfff9560bfc1e675ff0
           test "$(git rev-parse HEAD:tests/repro-evidence-lab/srwf-journey-host-runtime.php)" = 667b524ce0752a25895d2fa6fdb398940e653dc8
