@@ -73,6 +73,7 @@
         region.prepend(feedback);
 
         let busy = null;
+        let activation = null;
         const pendingText = feedback.textContent;
         const restore = () => {
             if (!busy) return;
@@ -103,11 +104,14 @@
 
             const controls = actions();
             if (!controls.length) return;
-            // Some native handlers submit the form itself. Attribute such a
-            // POST to Review only when every submit control belongs to its
-            // sole action region. An unrelated or ambiguous source stays native.
+            // A native handler may submit the form rather than its button.
+            // Attribute that POST only to a currently dispatching, trusted
+            // Review activation, or to an exclusively Review-owned form.
+            // A completed click cannot authorize a later unrelated POST.
             if (event.sourceElement === form) {
-                if (submitters().length !== controls.length) return;
+                const fromReview = activation && activation.event.eventPhase !== 0
+                    && controls.includes(activation.control);
+                if (!fromReview && submitters().length !== controls.length) return;
             } else if (!controls.includes(event.sourceElement)) return;
 
             const current = {
@@ -130,9 +134,13 @@
         // host still owns its POST, authorization, duplicate/stale actions and
         // result; GPP never disables successful controls or changes payloads.
         form.addEventListener('click', event => {
-            if (!busy) return;
             const control = event.target.closest('button,input');
-            if (!actions().includes(control)) return;
+            const owned = actions().includes(control);
+            // Capture intent, not success. No busy until a trusted actual POST.
+            // eventPhase supplies the dispatch lifetime without a timer or
+            // host-specific function, carrier, version, or confirmation hook.
+            activation = owned && event.isTrusted ? { event, control } : null;
+            if (!busy || !owned) return;
             event.preventDefault();
             event.stopImmediatePropagation();
         }, true);

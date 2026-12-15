@@ -95,6 +95,34 @@ test('ambiguous programmatic form source with unrelated submitter is not admitte
     start(f);
     assertBusy(f);
 });
+test('shared form: only a live trusted Review click attributes a form-source POST', () => {
+    const f = fixture({change: ({allControls, form}) => allControls.push({type: 'submit', form})});
+    const activation = (target, isTrusted = true) => {
+        const event = {target, isTrusted, eventPhase: 1, preventDefault: () => {}, stopImmediatePropagation: () => {}};
+        f.listeners.get('click')(event);
+        return event;
+    };
+    start(f, f.form); assertIdle(f);
+    const expired = activation(f.buttons[0]);
+    expired.eventPhase = 0;
+    start(f, f.form); assertIdle(f);
+    const synthetic = activation(f.buttons[0], false);
+    start(f, f.form); assertIdle(f);
+    synthetic.eventPhase = 0;
+    const unrelated = {closest: () => f.allControls[3]};
+    activation(unrelated);
+    start(f, f.form); assertIdle(f);
+    const active = activation(f.buttons[0]);
+    // Merely recording an activation never changes the UI.
+    assert.equal(busy(f), false);
+    const {controller, event} = start(f, f.form);
+    assertBusy(f);
+    active.eventPhase = 0;
+    event.defaultPrevented = true;
+    controller.abort();
+    assertIdle(f);
+    start(f, f.form); assertIdle(f);
+});
 test('unrelated, non-POST, canceled, untrusted, or already-aborted navigation never enters busy', () => {
     const f = fixture();
     const aborted = new AbortController(); aborted.abort();
