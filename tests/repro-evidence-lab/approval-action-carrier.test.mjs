@@ -20,19 +20,21 @@ function fixture({change = () => {}, mode = 'read-only', supported = true} = {})
         return button;
     });
     const allControls = [...buttons];
+    const carriers = [];
     const region = {...attributes(), dataset: {}, isConnected: true, closest: () => form,
-        contains: button => buttons.includes(button), prepend: feedback => {region.feedback = feedback;}};
+        contains: button => buttons.includes(button), querySelectorAll: () => carriers,
+        prepend: feedback => {region.feedback = feedback;}};
     const regions = [region];
     form.querySelectorAll = () => regions;
     const dossier = {dataset: {gppReviewMode: mode}, closest: () => form, querySelector: () => null};
-    change({form, buttons, region, regions, allControls});
+    change({form, buttons, region, regions, allControls, carriers});
     runInNewContext(source, {
         document: {readyState: 'complete', querySelectorAll: selector => selector === 'button,input' ? allControls : [dossier], createElement: attributes},
         window: {navigation: supported ? {addEventListener: (key, fn) => navigationListeners.set(key, fn)} : undefined,
             NavigateEvent: {prototype: {sourceElement: null, formData: null}},
             addEventListener: (key, fn) => windowListeners.set(key, fn)},
     });
-    return {form, buttons, region, dossier, listeners, navigationListeners, windowListeners, allControls};
+    return {form, buttons, region, dossier, listeners, navigationListeners, windowListeners, allControls, carriers};
 }
 function start(f, sourceElement = f.buttons[0], changes = {}) {
     const controller = new AbortController();
@@ -67,61 +69,78 @@ function assertBusy(f) {
     assert.ok(f.buttons.every(button => button.getAttribute('aria-disabled') === 'true' && !button.disabled));
     assert.equal(click(f), true);
 }
-for (const formSource of [false, true]) {
-    test(`${formSource ? 'exclusive form' : 'native submitter'}: observed POST enters feedback independent of carrier, explicit cancellation restores`, () => {
-        const f = fixture({change: ({buttons, region}) => {
-            buttons[0].setAttribute('aria-disabled', 'false');
-            region.setAttribute('aria-busy', 'false');
-        }});
-        assert.equal(bound(f), true);
-        assert.equal(f.listeners.has('formdata'), false);
-        assert.equal(f.listeners.has('submit'), false);
-        assertIdle(f);
-        const {controller, event} = start(f, formSource ? f.form : f.buttons[0]);
-        assertBusy(f);
-        event.defaultPrevented = true;
-        controller.abort();
-        assertIdle(f);
-        assert.equal(f.buttons[0].getAttribute('aria-disabled'), 'false');
-        assert.equal(f.buttons[1].getAttribute('aria-disabled'), null);
-        assert.equal(f.region.getAttribute('aria-busy'), 'false');
-    });
-}
-test('ambiguous programmatic form source with unrelated submitter is not admitted', () => {
-    const f = fixture({change: ({allControls, form}) => allControls.push({type: 'submit', form})});
-    start(f, f.form);
+test('native submitter: observed POST enters feedback without reading carrier and cancellation restores', () => {
+    const f = fixture({change: ({buttons, region}) => {
+        buttons[0].setAttribute('aria-disabled', 'false');
+        region.setAttribute('aria-busy', 'false');
+    }});
+    assert.equal(bound(f), true);
+    assert.equal(f.listeners.has('formdata'), false);
+    assert.equal(f.listeners.has('submit'), false);
     assertIdle(f);
-    // A real source element would disambiguate the otherwise shared form.
-    start(f);
+    const {controller, event} = start(f);
     assertBusy(f);
-});
-test('shared form: only a live trusted Review click attributes a form-source POST', () => {
-    const f = fixture({change: ({allControls, form}) => allControls.push({type: 'submit', form})});
-    const activation = (target, isTrusted = true) => {
-        const event = {target, isTrusted, eventPhase: 1, preventDefault: () => {}, stopImmediatePropagation: () => {}};
-        f.listeners.get('click')(event);
-        return event;
-    };
-    start(f, f.form); assertIdle(f);
-    const expired = activation(f.buttons[0]);
-    expired.eventPhase = 0;
-    start(f, f.form); assertIdle(f);
-    const synthetic = activation(f.buttons[0], false);
-    start(f, f.form); assertIdle(f);
-    synthetic.eventPhase = 0;
-    const unrelated = {closest: () => f.allControls[3]};
-    activation(unrelated);
-    start(f, f.form); assertIdle(f);
-    const active = activation(f.buttons[0]);
-    // Merely recording an activation never changes the UI.
-    assert.equal(busy(f), false);
-    const {controller, event} = start(f, f.form);
-    assertBusy(f);
-    active.eventPhase = 0;
     event.defaultPrevented = true;
     controller.abort();
     assertIdle(f);
+    assert.equal(f.buttons[0].getAttribute('aria-disabled'), 'false');
+    assert.equal(f.buttons[1].getAttribute('aria-disabled'), null);
+    assert.equal(f.region.getAttribute('aria-busy'), 'false');
+});
+function legacyFixture() {
+    return fixture({change: ({allControls, form, buttons, carriers}) => {
+        buttons.forEach(button => {button.name = '';});
+        allControls.push({type: 'submit', form, name: 'unrelated'});
+        carriers.push({form, disabled: false, name: 'arbitrary-host-field', value: buttons[0].value});
+    }});
+}
+function legacyPost(f, values = [f.carriers[0]?.value], changes = {}) {
+    const carrier = f.carriers[0];
+    const payload = {getAll(name) {
+        assert.equal(name, carrier.name, 'Only the sole native region field may be read');
+        return values;
+    }};
+    return start(f, f.form, {formData: payload, ...changes});
+}
+test('shared form, programmatic actual POST: unique native hidden action permits busy independent of click lifetime', () => {
+    const f = legacyFixture();
+    assertIdle(f);
+    const {controller, event} = legacyPost(f);
+    assertBusy(f);
+    event.defaultPrevented = true;
+    controller.abort();
+    assertIdle(f);
+});
+test('form-origin POST without an explicit action carrier is ambiguous even with exclusive submitters', () => {
+    const f = fixture();
     start(f, f.form); assertIdle(f);
+    f.allControls.push({type: 'submit', form: f.form});
+    start(f, f.form); assertIdle(f);
+    start(f); assertBusy(f);
+});
+test('form-origin POST rejects missing, duplicate, foreign, disabled, stale or non-action carriers', () => {
+    for (const change of [
+        f => f.carriers.pop(),
+        f => f.carriers.push({...f.carriers[0]}),
+        f => {f.carriers[0].form = {};},
+        f => {f.carriers[0].disabled = true;},
+        f => {f.carriers[0].name = '';},
+        f => {f.carriers[0].value = 'unrelated';},
+        f => {f.buttons[1].value = f.buttons[0].value;},
+        f => {f.buttons[1].name = 'named-action';},
+    ]) {
+        const f = legacyFixture(); change(f);
+        // No carrier must be read until it is uniquely qualified.
+        legacyPost(f); assertIdle(f);
+    }
+    const f = legacyFixture();
+    for (const values of [[], ['unrelated'], [f.carriers[0].value, f.carriers[0].value]]) {
+        legacyPost(f, values); assertIdle(f);
+    }
+    // A genuine unrelated submitter cannot borrow the Review carrier.
+    start(f, f.allControls[3], {formData: {getAll: () => [f.carriers[0].value]}});
+    assertIdle(f);
+    legacyPost(f); assertBusy(f);
 });
 test('unrelated, non-POST, canceled, untrusted, or already-aborted navigation never enters busy', () => {
     const f = fixture();

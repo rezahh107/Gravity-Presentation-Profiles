@@ -45,8 +45,8 @@
         if (dossier.dataset.gppReviewMode !== 'read-only') return;
 
         // A formdata event also occurs when code merely serializes a form.
-        // Observe the browser's POST navigation, never the host's carrier
-        // names, action values, confirmation code, or submission handlers.
+        // Observe the browser's POST navigation, never the host's literal
+        // carrier names, action values, confirmation code, or submission handlers.
         const navigation = window.navigation;
         const eventType = window.NavigateEvent?.prototype;
         if (!navigation || !eventType || !('sourceElement' in eventType) || !('formData' in eventType)) return;
@@ -73,7 +73,6 @@
         region.prepend(feedback);
 
         let busy = null;
-        let activation = null;
         const pendingText = feedback.textContent;
         const restore = () => {
             if (!busy) return;
@@ -104,14 +103,23 @@
 
             const controls = actions();
             if (!controls.length) return;
-            // A native handler may submit the form rather than its button.
-            // Attribute that POST only to a currently dispatching, trusted
-            // Review activation, or to an exclusively Review-owned form.
-            // A completed click cannot authorize a later unrelated POST.
+            // A form-origin POST has no submitter identity. Admit it only
+            // when the sole native Review region explicitly carries one of
+            // its unique unnamed action values in a single successful hidden
+            // control. Read that exact field from the actual navigation's
+            // payload, not a serialization event or a guessed click lifetime.
+            // No host-specific field name, action literal, or version is used.
             if (event.sourceElement === form) {
-                const fromReview = activation && activation.event.eventPhase !== 0
-                    && controls.includes(activation.control);
-                if (!fromReview && submitters().length !== controls.length) return;
+                const carriers = [...region.querySelectorAll('input[type="hidden"]')];
+                if (carriers.length !== 1 || controls.some(control => control.name)) return;
+                const carrier = carriers[0];
+                const values = controls.map(control => control.value);
+                if (carrier.form !== form || carrier.disabled || !carrier.name
+                    || values.some(value => typeof value !== 'string' || value === '')
+                    || new Set(values).size !== values.length
+                    || !values.includes(carrier.value)) return;
+                const submitted = event.formData.getAll(carrier.name);
+                if (submitted.length !== 1 || submitted[0] !== carrier.value) return;
             } else if (!controls.includes(event.sourceElement)) return;
 
             const current = {
@@ -134,13 +142,9 @@
         // host still owns its POST, authorization, duplicate/stale actions and
         // result; GPP never disables successful controls or changes payloads.
         form.addEventListener('click', event => {
+            if (!busy) return;
             const control = event.target.closest('button,input');
-            const owned = actions().includes(control);
-            // Capture intent, not success. No busy until a trusted actual POST.
-            // eventPhase supplies the dispatch lifetime without a timer or
-            // host-specific function, carrier, version, or confirmation hook.
-            activation = owned && event.isTrusted ? { event, control } : null;
-            if (!busy || !owned) return;
+            if (!actions().includes(control)) return;
             event.preventDefault();
             event.stopImmediatePropagation();
         }, true);
