@@ -1,0 +1,61 @@
+name: GPP23 isolated Elementor Free composition discriminator
+on:
+  push:
+    branches: [test/gpp23-elementor-free-composition-20261216]
+permissions:
+  contents: read
+jobs:
+  composition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      db:
+        image: mariadb:11.4.8@sha256:bc474f00629f0123c10f9e1bca193a45d18af15a274cf0656acda64f1086c3b6
+        env:
+          MARIADB_ROOT_PASSWORD: composition-test
+          MARIADB_DATABASE: wordpress
+        ports: [3306:3306]
+        options: >-
+          --health-cmd="mariadb-admin ping -h 127.0.0.1 -uroot -pcomposition-test --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: '8.2'
+          extensions: mysqli
+          coverage: none
+      - name: Install only publisher Free Elementor and actual WordPress
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD:tests/visual-regression/fixtures/elementor-host-v1.json)" = 267ce51363c491dad57ab1db6410ba161557a994
+          w="$RUNNER_TEMP/wp"; cli="$RUNNER_TEMP/wp-cli.phar"; zip="$RUNNER_TEMP/elementor.zip"
+          curl -fLS --retry 2 -o "$cli" https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
+          echo "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c  $cli" | sha256sum -c -
+          curl -fLS --retry 2 -o "$zip" https://github.com/elementor/elementor/releases/download/4.3.1/elementor-4.3.1.zip
+          echo "582c6e512db2ef8b04d6dff5b583b71f91f83a41ddfe2adc05be2dc4dc987403  $zip" | sha256sum -c -
+          test "$(stat -c '%s' "$zip")" = 23405733
+          php "$cli" core download --path="$w" --version=6.8.3
+          php "$cli" config create --path="$w" --dbname=wordpress --dbuser=root --dbpass=composition-test --dbhost=127.0.0.1:3306
+          php "$cli" core install --path="$w" --url=http://127.0.0.1:8080 --title=Composition --admin_user=composition --admin_password=disposable-local-composition --admin_email=local@example.invalid --skip-email
+          php "$cli" plugin install "$zip" --activate --path="$w"
+          php "$cli" theme install hello-elementor --version=3.5.1 --activate --path="$w"
+          test "$(php "$cli" plugin get elementor --field=version --path="$w")" = 4.3.1
+          test "$(php "$cli" theme get hello-elementor --field=version --path="$w")" = 3.5.1
+          test ! -e "$w/wp-content/plugins/elementor-pro"
+          mkdir -p "$w/wp-content/mu-plugins"
+          printf '%s\n' '<?php add_shortcode("gpp_free_composition_probe", static fn() => "<div id=\"gpp-free-composition-marker\">SYNTHETIC COMPOSITION ONLY</div>");' > "$w/wp-content/mu-plugins/composition-probe.php"
+          GPP_COMPOSITION_FIXTURE="$GITHUB_WORKSPACE/tests/visual-regression/fixtures/elementor-host-v1.json" php "$cli" --path="$w" eval-file tests/repro-evidence-lab/gpp23-free-composition-probe.php > "$RUNNER_TEMP/composition.json"
+          php "$cli" --path="$w" server --host=127.0.0.1 --port=8080 > "$RUNNER_TEMP/wp-server.log" 2>&1 &
+          for n in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/wp-login.php >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/wp-login.php >/dev/null
+      - name: Actual Chromium composition witness
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund playwright@1.55.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install chromium --with-deps
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" GPP_COMPOSITION_RESULT="$RUNNER_TEMP/composition.json" node tests/repro-evidence-lab/gpp23-free-composition-probe.cjs
