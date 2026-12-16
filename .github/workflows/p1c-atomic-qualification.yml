@@ -122,14 +122,21 @@ jobs:
           php "$WU21_WP_CLI" user create wu21_viewer wu21.viewer@example.invalid --path="$WU21_WP_PATH" --role=subscriber --user_pass='p1c-disposable-viewer' --porcelain
           test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "6.8.3"
 
-      - name: Verify selected synthetic-host GF and Flow baseline
+      - name: Verify selected native Gravity hosts and canonical GPP ZIP
         shell: bash
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          # Identity is derived only from the verified admitted selection. Export
+          # now because installation and native assertions share the same step;
+          # GITHUB_ENV alone becomes available only at the next step.
+          release_emit_wu21_host_identity "$WU21_PACKAGE_DIR/selected-packages.json" > "$WU21_ARTIFACT_DIR/selected-host.env"
+          set -a
+          source "$WU21_ARTIFACT_DIR/selected-host.env"
+          set +a
+          cat "$WU21_ARTIFACT_DIR/selected-host.env" >> "$GITHUB_ENV"
           # Use the canonical build/validation path; never qualify a symlink.
-          source scripts/release/release-lib.sh
           stage="$(mktemp -d)"
           trap 'rm -rf "$stage"' EXIT
           mkdir -p "$stage/source" "$stage/out"
@@ -161,11 +168,23 @@ jobs:
           echo "P1C_INSTALLED_ZIP_IDENTITY version=$version sha256=$digest"
           php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
-            if (!defined("GRAVITY_FLOW_VERSION") || GRAVITY_FLOW_VERSION!=="3.1.0" ||
-                !class_exists("GFAPI") || !shortcode_exists("gpp_inbox_2")) {
-              throw new RuntimeException("P1C_WRONG_NATIVE_HOST_OR_GPP_SHORTCODE");
+            $gf = get_file_data(WP_PLUGIN_DIR . "/gravityforms/gravityforms.php", ["Version"=>"Version"]);
+            $flow = get_file_data(WP_PLUGIN_DIR . "/gravityflow/gravityflow.php", ["Version"=>"Version"]);
+            if (!class_exists("GFAPI") || !class_exists("GFForms") || !defined("GRAVITY_FLOW_VERSION") ||
+                !class_exists("Gravity_Flow_API") || !shortcode_exists("gpp_inbox_2") ||
+                (string)($gf["Version"]??"") !== getenv("WU21_GF_VERSION") ||
+                GFForms::$version !== getenv("WU21_GF_VERSION") ||
+                (string)($flow["Version"]??"") !== getenv("WU21_FLOW_VERSION") ||
+                GRAVITY_FLOW_VERSION !== getenv("WU21_FLOW_VERSION") ||
+                !preg_match("/^[a-f0-9]{64}$/D", (string)getenv("WU21_GF_SHA256")) ||
+                !preg_match("/^[a-f0-9]{64}$/D", (string)getenv("WU21_FLOW_SHA256"))) {
+              throw new RuntimeException("P1C_WRONG_ADMITTED_HOST_OR_NATIVE_GPP_CONTRACT");
             }
-            echo "P1C_NATIVE_HOST_AND_SHORTCODE_PASS\n";
+            $host = ["wordpress"=>get_bloginfo("version"),"php"=>PHP_VERSION,
+                "gravity_forms"=>GFForms::$version,"gravity_flow"=>GRAVITY_FLOW_VERSION,
+                "gravity_forms_zip_sha256"=>getenv("WU21_GF_SHA256"),"gravity_flow_zip_sha256"=>getenv("WU21_FLOW_SHA256")];
+            file_put_contents(getenv("WU21_ARTIFACT_DIR")."/p1c-selected-host-runtime.json",wp_json_encode($host,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");
+            echo "P1C_ADMITTED_NATIVE_HOST_AND_SHORTCODE_PASS\n";
           '
 
       - name: Install and verify official Elementor 4.4.0 Atomic

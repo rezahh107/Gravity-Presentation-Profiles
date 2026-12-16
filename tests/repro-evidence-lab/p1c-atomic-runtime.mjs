@@ -10,6 +10,11 @@ import {chromium} from 'playwright';
 
 const env=process.env, origin=env.WU21_BASE_URL, dir=env.WU21_ARTIFACT_DIR;
 const m=JSON.parse(fs.readFileSync(path.join(dir,'p1c-atomic-fixture.json'),'utf8'));
+const admittedHost=JSON.parse(fs.readFileSync(path.join(dir,'p1c-selected-host-runtime.json'),'utf8'));
+assert.equal(admittedHost.gravity_forms,env.WU21_GF_VERSION,'GF runtime/selected source drift');
+assert.equal(admittedHost.gravity_flow,env.WU21_FLOW_VERSION,'Flow runtime/selected source drift');
+assert.equal(admittedHost.gravity_forms_zip_sha256,env.WU21_GF_SHA256,'GF ZIP provenance drift');
+assert.equal(admittedHost.gravity_flow_zip_sha256,env.WU21_FLOW_SHA256,'Flow ZIP provenance drift');
 const url=origin+'/?page_id='+m.post_id;
 const ajax=origin+'/wp-admin/admin-ajax.php',checks=[];
 function wp(code) {
@@ -914,7 +919,10 @@ try {
 } finally {
   fs.writeFileSync(path.join(dir,'p1c-atomic-runtime.json'),JSON.stringify({
     head:env.GPP_WU21_REPOSITORY_SHA,versions:{
-      wordpress:'6.8.3',gravityforms:'3.1.1.1',gravityflow:'3.1.0',elementor:'4.4.0'},
+      wordpress:admittedHost.wordpress,gravityforms:admittedHost.gravity_forms,
+      gravityflow:admittedHost.gravity_flow,elementor:env.P1C_ELEMENTOR_VERSION},
+    selected_host_package_sha256:{gravityforms:admittedHost.gravity_forms_zip_sha256,
+      gravityflow:admittedHost.gravity_flow_zip_sha256},
     checks,private_requests:requests,private_responses:resources,pageErrors,failure
   },null,2));
   await browser.close();
