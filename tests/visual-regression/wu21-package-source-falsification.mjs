@@ -28,8 +28,19 @@ for(const pkg of manifest.packages){
   assert.equal(crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),pkg.sha256,`SHA-256 mismatch for ${pkg.id}`);
 }
 
-const verify=dir=>spawnSync('php',['tests/repro-evidence-lab/verify-wu21-package-fixtures.php',dir],{encoding:'utf8'});
-assert.equal(verify(root).status,0,'repository package fixtures must validate');
+const verify=(dir,mode='--identity-only')=>spawnSync('php',['tests/repro-evidence-lab/verify-wu21-package-fixtures.php',dir,mode],{encoding:'utf8'});
+assert.equal(verify(root).status,0,'repository package fixture identities must validate');
+// Negative controls for the currently pinned, known-altered fixture bytes.
+// Update these controls alongside legitimate replacement fixtures, not to
+// admit the quarantined inputs.
+for (const mode of ['--runtime=gravityforms,gravityflow','--runtime=gravityforms','--runtime=gravityflow','--runtime=elementor,elementor-pro']) {
+    const result=verify(root,mode);
+    assert.equal(result.status,1,'known altered selected runtime inputs must be rejected');
+    assert.match(result.stderr,/runtime quarantine/);
+}
+for (const mode of ['--runtime=','--runtime=unknown','--runtime=gravityforms,gravityforms','--unknown']) {
+    assert.equal(verify(root,mode).status,1,'invalid selection must fail closed');
+}
 
 const workflow=fs.readFileSync('.github/workflows/wu21-repro-evidence-lab.yml','utf8');
 assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'WU21 must not acquire packages from Google Drive');
@@ -51,6 +62,7 @@ const synthetic={schema_version:'1.0.0',packages:[
 fs.writeFileSync(path.join(tmp,'manifest.json'),JSON.stringify(synthetic));
 for(const pkg of synthetic.packages) fs.writeFileSync(path.join(tmp,pkg.filename),payload);
 assert.equal(verify(tmp).status,0,'synthetic valid package set should validate');
+assert.equal(verify(tmp,'--runtime=gravityforms,gravityflow').status,0,'synthetic identities pass known-alteration check, not host qualification');
 fs.unlinkSync(path.join(tmp,'b.zip'));
 assert.notEqual(verify(tmp).status,0,'missing package must fail closed');
 fs.writeFileSync(path.join(tmp,'b.zip'),payload);

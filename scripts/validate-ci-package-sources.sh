@@ -86,7 +86,7 @@ gpp_validate_ci_package_sources() {
     return 1
   }
 
-  php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$root/tests/fixtures/wu21-packages"
+  php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$root/tests/fixtures/wu21-packages" --identity-only
   echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=7 google_drive=0 network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json"
 }
 

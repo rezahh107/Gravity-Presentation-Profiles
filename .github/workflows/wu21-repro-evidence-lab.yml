@@ -464,7 +464,7 @@ jobs:
           for(const [name,actual,expected] of checks) if(actual!==expected) throw new Error(`VISUAL_TEST_INFRASTRUCTURE_FAILURE: ${name} workflow/contract identity mismatch.`);
           NODE
           fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
+          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root" --runtime=elementor,elementor-pro
           cp "$fixture_root/elementor-4.3.1-owner-supplied-source-package.zip" /tmp/elementor.zip
           cp "$fixture_root/elementor-pro-4.3.0-owner-supplied-modified-package.zip" /tmp/elementor-pro.zip
           curl -L --fail --retry 3 -o /tmp/hello-elementor.tar.gz "https://github.com/elementor/hello-theme/archive/$WU21_HELLO_COMMIT.tar.gz"

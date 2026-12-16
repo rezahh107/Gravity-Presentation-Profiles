@@ -133,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           fixture_root="$GITHUB_WORKSPACE/$SRWF_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
+          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root" --runtime=gravityforms
           cp "$fixture_root/gravityforms-3.1.1.1-owner-supplied-source-package.zip" "$SRWF_GF_ZIP"
           test "$(stat -c '%s' "$SRWF_GF_ZIP")" = "$SRWF_GF_SIZE"
           echo "$SRWF_GF_SHA256  $SRWF_GF_ZIP" | sha256sum -c -

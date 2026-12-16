@@ -24,7 +24,33 @@ if (($manifest['schema_version'] ?? null) !== '1.0.0' || ! is_array($manifest['p
 }
 
 $required = array('gravityforms', 'gravityflow', 'elementor', 'elementor-pro');
+// Identity verification is not authorization to execute a host package.
+// The default is the shared Gravity Forms/Flow runtime. Static consumers must
+// explicitly select identity-only; other runtime consumers name their inputs.
+$mode = $argv[2] ?? '--runtime=gravityforms,gravityflow';
+$runtime = array();
+if ('--identity-only' !== $mode) {
+    if (! str_starts_with($mode, '--runtime=')) {
+        $fail('invalid verification mode.');
+    }
+    $runtime = explode(',', substr($mode, strlen('--runtime=')));
+    if (array_diff($runtime, $required) || count(array_unique($runtime)) !== count($runtime)) {
+        $fail('invalid runtime package selection.');
+    }
+}
+if (count($argv) > 3) {
+    $fail('unexpected verification argument.');
+}
+// Exact known altered inputs, not a version-based compatibility rule or an
+// allowlist. A different digest does not establish publisher origin or rights.
+$quarantined = array(
+    '542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b' => 'Gravity Forms: altered bootstrap',
+    'ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404' => 'Gravity Flow: altered bootstrap',
+    '98ce43da0f783c60403b250c367a75c0661c243a2bb2b725a2b5691177346967' => 'Gravity Flow: altered installation validation',
+    '4745d1688b8533aed8d4bfadbfa03f5ab007bbdfc6cfe705a01a48fbdf82bbe0' => 'Elementor Pro: altered bootstrap',
+);
 $seen = array();
+$blocked = array();
 
 foreach ($manifest['packages'] as $package) {
     if (! is_array($package)) {
@@ -58,10 +84,17 @@ foreach ($manifest['packages'] as $package) {
     if (hash_file('sha256', $path) !== $sha) {
         $fail("package {$id} SHA-256 mismatch.");
     }
+    if (in_array($id, $runtime, true) && isset($quarantined[$sha])) {
+        $blocked[] = $id . ' (' . $quarantined[$sha] . ')';
+    }
 }
 
 if (array_keys($seen) !== $required) {
     $fail('required package set/order mismatch.');
 }
 
-echo 'WU21_PACKAGE_FIXTURES_PASS packages=' . count($seen) . PHP_EOL;
+if ($blocked) {
+    $fail('runtime quarantine: ' . implode('; ', $blocked));
+}
+echo 'WU21_PACKAGE_FIXTURES_PASS packages=' . count($seen) .
+    ' mode=' . ($runtime ? 'runtime-known-alteration-check' : 'identity-only') . PHP_EOL;
