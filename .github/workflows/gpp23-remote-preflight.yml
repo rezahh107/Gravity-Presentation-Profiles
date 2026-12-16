@@ -1,0 +1,48 @@
+name: GPP-23 remote host preflight (trusted branch)
+on:
+  push:
+    branches: [lab/gpp23-authentic-pr202]
+permissions:
+  contents: read
+jobs:
+  validate:
+    name: Validate read-only preflight source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = c8b8a93e5cbb360b5d7e0abc42d82b60253c62f4
+          test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = 17a394da20bb41d16dcfbc243337a14d28b393f4
+          node --check tests/repro-evidence-lab/gpp23-remote-preflight.cjs
+  remote:
+    name: Authorized read-only WordPress host observation
+    needs: validate
+    # Deliberate activation only after the dedicated Environment is restricted and provisioned.
+    if: github.repository == 'rezahh107/Gravity-Presentation-Profiles' && github.ref == 'refs/heads/lab/gpp23-authentic-pr202' && github.event.head_commit.message == 'GPP-23: execute read-only host preflight'
+    environment: gpp23-authentic-qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Prepare previously qualified browser tooling without host secrets
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm install --prefix "$RUNNER_TEMP/gpp23-playwright" --no-save --no-audit --no-fund playwright@1.55.0
+          "$RUNNER_TEMP/gpp23-playwright/node_modules/.bin/playwright" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/gpp23-playwright/node_modules" >> "$GITHUB_ENV"
+      - name: Observe installed host and native access (no installation or fixture writes)
+        env:
+          GPP_TEST_HOST_URL: ${{ secrets.GPP_TEST_HOST_URL }}
+          GPP_TEST_HOST_USERNAME: ${{ secrets.GPP_TEST_HOST_USERNAME }}
+          GPP_TEST_HOST_PASSWORD: ${{ secrets.GPP_TEST_HOST_PASSWORD }}
+        run: node tests/repro-evidence-lab/gpp23-remote-preflight.cjs
