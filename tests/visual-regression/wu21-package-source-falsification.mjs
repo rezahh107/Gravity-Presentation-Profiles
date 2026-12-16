@@ -213,4 +213,7 @@ assert.equal(fs.existsSync(path.join(failInstall.output,'plugins','gravityforms'
 console.log('GPP_SHARED_BASELINE_INSTALL_FALSIFICATION_PASS synthetic_zip_only=true exact_baseline=true source_independent=true wrong_header_missing_corrupt_rejected=true');
 fs.rmSync(tmp,{recursive:true,force:true});
 
+const bundleProof=spawnSync('node',['--test','tests/repro-evidence-lab/inbox-native-bundle-source.test.mjs'],{encoding:'utf8'});
+assert.equal(bundleProof.status,0,bundleProof.stdout+'\n'+bundleProof.stderr);
+console.log('WU21_ADMITTED_NATIVE_BUNDLE_SOURCE_FALSIFICATION_PASS');
 console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS remaining_repository_bytes_verified=true quarantined_absent=3 reintroduction_rejected=true no_google_drive=true missing_fails=true corrupt_fails=true no_network_fallback=true');

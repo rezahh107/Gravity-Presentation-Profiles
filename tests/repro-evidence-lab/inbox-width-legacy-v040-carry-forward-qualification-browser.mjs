@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { artifactDir, wpCli, wpPath, repoRoot, login, waitForGrid } from './inbox-visual-design-v2-browser-lib.mjs';
+import { verifiedCommonInboxBundle } from './inbox-native-bundle-source.mjs';
 
 if (!artifactDir || !wpCli || !wpPath || !repoRoot) throw new Error('Pinned WU21 lab required');
 
@@ -25,7 +26,7 @@ const evidencePath = path.join(artifactDir, 'inbox-width-legacy-v040-carry-forwa
 const expectedLegacyGitBlob = 'd668c65a12af57ac9385e8eae931308e16a7abbb';
 const expectedFlowPackageSha256 = process.env.WU21_FLOW_SHA256;
 assert.match(expectedFlowPackageSha256 || '', /^[a-f0-9]{64}$/);
-const expectedCommonInboxSha256 = 'f5866f71b6cf2dabf62f586998eddc382a2a6a49801ccee7e87536043acfbce4';
+const { path: commonInboxBundle, sha256: expectedCommonInboxSha256 } = verifiedCommonInboxBundle(wpPath);
 
 const sha256Bytes = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const sha256File = file => sha256Bytes(fs.readFileSync(file));
@@ -42,7 +43,6 @@ const legacyBytes = fs.readFileSync(legacyAsset);
 assert.equal(gitBlobSha(legacyBytes), expectedLegacyGitBlob, 'legacy v0.4.0 fixture Git blob identity drifted');
 assert.notEqual(sha256Bytes(repairedBytes), sha256Bytes(legacyBytes), 'legacy fixture unexpectedly equals repaired production asset');
 assert.equal(sha256File(process.env.WU21_FLOW_ZIP), expectedFlowPackageSha256, 'Gravity Flow package identity drifted');
-const commonInboxBundle = path.join(wpPath, 'wp-content/plugins/gravityflow/assets/js/dist/common-inbox.4181e438e8373cc50e14.js');
 assert.equal(sha256File(commonInboxBundle), expectedCommonInboxSha256, 'Gravity Flow common Inbox source identity drifted');
 
 const result = {
