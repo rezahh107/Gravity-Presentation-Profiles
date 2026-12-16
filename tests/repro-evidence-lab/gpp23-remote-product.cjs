@@ -131,126 +131,90 @@ async function main() {
       console.log(JSON.stringify({kind:'GPP_NATIVE_REPLACEMENT_READBACK',expected:to,...state}));
       assert.equal(state.version,to);assert.ok(state.active&&state.gfncrActive);
     }
-    stage='EXISTING_FIXTURE_PENDING';
-    const before=await rest('GET','/gf/v2/entries/'+entryId+'/workflow/status');
-    assert.equal(before.final_status,'pending');assert.equal(num(before.current_step?.id),stepId);
-    stage='BASELINE_GPP_IDENTITY';
-    const baseProduct=await product();assert.equal(baseProduct.version,'0.7.1');assert.ok(baseProduct.active&&baseProduct.gfncrActive);
-    assert.ok(await assetMatches(oldBlob));
-    stage='BASELINE_REVIEW_ADMISSION';
-    await open(reviewPath);
-    assert.equal(await page.locator('.gpp-entry-dossier[data-gpp-entry-detail="ready"][data-gpp-review-mode="read-only"]').count(),1);
-    // Create only exact synthetic pages for form 28, using native WP REST.
-    async function ownedPage(slug,title,content){
-      stage='SCOPED_PAGE_DISCOVERY';
-      let found=await rest('GET','/wp/v2/pages?context=edit&slug='+slug+'&per_page=5');
-      assert.ok(Array.isArray(found)&&found.length<=1);
-      if(!found.length){stage='SCOPED_PAGE_CREATE';const p=await rest('POST','/wp/v2/pages',{slug,title,content,status:'publish'});found=[await rest('GET','/wp/v2/pages/'+num(p.id)+'?context=edit')];}
-      const p=found[0];assert.equal(p.slug,slug);assert.equal(p.title.raw,title);assert.equal(p.content.raw,content);assert.equal(p.status,'publish');assert.equal(new URL(p.link).origin,base.origin);
-      return {id:num(p.id),link:p.link};
+    // Approval is already proven and must not be repeated (run 49774792829).
+    // Preserve its approved entry; add one separate pending record only if absent.
+    stage='PRESERVED_APPROVAL_STATE';
+    const approved=await rest('GET','/gf/v2/entries/2236/workflow/status');
+    assert.equal(approved.final_status,'approved');
+    stage='INBOX_OWNED_ENTRY_DISCOVERY';
+    const list=async()=>{const r=await rest('GET','/gf/v2/forms/28/entries');assert.ok(Array.isArray(r.entries));assert.ok(r.entries.every(x=>Number(x.form_id)===28&&['GPP23-SYN-001','GPP23-SYN-002'].includes(x['3'])));return r.entries.filter(x=>x['3']==='GPP23-SYN-002');};
+    let pending=await list();assert.ok(pending.length<=1);
+    if(!pending.length){
+      stage='INBOX_NATIVE_SYNTHETIC_SUBMISSION';
+      const p=await rest('POST','/gf/v2/forms/28/submissions',{input_1:'GPP23 Synthetic',input_3:'GPP23-SYN-002',input_4:'Inbox',input_5:'Synthetic grade',input_6:'Synthetic school'});assert.equal(p.is_valid,true);
+      stage='INBOX_OWNED_ENTRY_READBACK';pending=await list();
     }
-    const native=await ownedPage('gpp23-pr202-native-28','GPP23 PR202 synthetic native 28','[gravityflow page="inbox" form="28"]');
-    const custom=await ownedPage('gpp23-pr202-inbox2-28','GPP23 PR202 synthetic Inbox2 28','[gpp_inbox_2 form="28" native_page="'+native.id+'"]');
-    console.log(JSON.stringify({kind:'GPP23_OWNED_PAGES',native:native.id,inbox2:custom.id}));
-    const normalize=s=>s.replace(/\s+/g,' ').trim();
+    assert.equal(pending.length,1);const id=num(pending[0].id);
+    const status=await rest('GET','/gf/v2/entries/'+id+'/workflow/status');
+    assert.equal(status.final_status,'pending');assert.equal(num(status.current_step?.id),18);
+    console.log('GPP23_INBOX_PENDING_FIXTURE_PASS entry='+id);
+    const pages=[];
+    for(const [pid,slug,content]of [[951,'gpp23-pr202-native-28','[gravityflow page="inbox" form="28"]'],[952,'gpp23-pr202-inbox2-28','[gpp_inbox_2 form="28" native_page="951"]']]){
+      stage='EXISTING_SCOPED_PAGE_READBACK';
+      const p=await rest('GET','/wp/v2/pages/'+pid+'?context=edit');
+      assert.equal(num(p.id),pid);assert.equal(p.slug,slug);assert.equal(p.content.raw,content);assert.equal(p.status,'publish');assert.equal(new URL(p.link).origin,base.origin);pages.push({id:pid,link:p.link});
+    }
+    const [native,custom]=pages;
+    const baseline=await product();assert.equal(baseline.version,'0.7.1');assert.ok(baseline.active&&baseline.gfncrActive&&await assetMatches(oldBlob));
     async function nativeRow(){
-      const r=await page.goto(native.link,{waitUntil:'domcontentloaded',timeout:30000});sameOrigin();assert.ok(r?.ok());
-      const row=page.locator('[data-js="gflow-inbox"] .ag-center-cols-container .ag-row[row-id="2236"]');
-      await row.waitFor({state:'visible',timeout:30000});assert.equal(await row.count(),1);
-      const cells=await row.evaluate(r=>Object.fromEntries([...r.querySelectorAll('.ag-cell[col-id]')].map(c=>[c.getAttribute('col-id'),c.textContent.replace(/\s+/g,' ').trim()])));
-      assert.ok(cells['1']&&cells['3']&&cells['6']);assert.equal(cells['3'],'GPP23-SYN-001');
-      const link=row.locator('.gflow-inbox__entry-cell-link');assert.equal(await link.count(),1);
-      const u=new URL(await link.getAttribute('href'),page.url());assert.equal(u.origin,base.origin);
-      assert.equal(u.searchParams.get('id'),'28');assert.equal(u.searchParams.get('lid'),'2236');
-      return {name:cells['1'],nid:cells['3'],school:cells['6'],ids:[2236]};
+      stage='NATIVE_PAGE_NAVIGATION';
+      const r=await page.goto(native.link,{waitUntil:'domcontentloaded',timeout:30000});sameOrigin();
+      console.log(JSON.stringify({kind:'NATIVE_PAGE_OBSERVATION',status:r?.status()??0,grid:await page.locator('[data-js="gflow-inbox"]').count(),legacy:await page.locator('table.gravityflow-inbox').count(),login:await page.locator('#loginform').count()}));
+      assert.ok(r?.ok());
+      stage='NATIVE_EXACT_TASK_ROW';
+      const row=page.locator('[data-js="gflow-inbox"] .ag-center-cols-container .ag-row[row-id="'+id+'"]');
+      await row.waitFor({state:'visible',timeout:20000});assert.equal(await row.count(),1);
+      const observation=await row.evaluate(r=>{
+        const cells=[...r.querySelectorAll('.ag-cell[col-id]')].map(c=>({id:c.getAttribute('col-id'),text:c.textContent.replace(/\s+/g,' ').trim()}));
+        const links=[...r.querySelectorAll('a[href]')].map(a=>{const u=new URL(a.href,location.href);return{same:u.origin===location.origin,form:u.searchParams.get('id'),entry:u.searchParams.get('lid'),view:u.searchParams.get('view'),nativeClass:a.classList.contains('gflow-inbox__entry-cell-link')}});
+        return {cells,links};
+      });
+      console.log(JSON.stringify({kind:'NATIVE_SYNTHETIC_ROW_OBSERVATION',id,...observation}));
+      const cells=Object.fromEntries(observation.cells.map(c=>[c.id,c.text]));
+      stage='NATIVE_FINAL_CELL_IDENTITY';
+      assert.equal(Object.keys(cells).length,observation.cells.length);
+      // Actual column IDs are explicitly mapped by GPP to fields 1, 3 and 6.
+      assert.ok(cells['1']&&cells['3']&&cells['6']);assert.equal(cells['3'],'GPP23-SYN-002');
+      stage='NATIVE_DETAIL_TARGET';
+      const links=observation.links.filter(x=>x.nativeClass&&x.same&&x.form==='28'&&x.entry===String(id)&&x.view==='entry');
+      assert.equal(links.length,1);
+      return {name:cells['1'],nid:cells['3'],school:cells['6']};
     }
-    let baselineNative=null;
-    try{stage='BASELINE_NATIVE_LIST';baselineNative=await nativeRow();console.log('GPP23_NATIVE_INBOX_BASELINE_PASS entry=2236');}
-    catch{console.log('GPP23_NATIVE_INBOX_BASELINE_INCOMPLETE stage='+stage);}
-    const results={inbox:false,approval:false,rollback:false};
+    let expected;
+    try{expected=await nativeRow();console.log('GPP23_BASELINE_NATIVE_ROW_PASS entry='+id);}
+    catch{console.log('GPP23_BASELINE_NATIVE_ROW_INCOMPLETE stage='+stage);throw Error('NATIVE_ORACLE_NOT_READY');}
+    const results={inbox:false,rollback:false};
     let installAttempted=false;
     try{
-      installAttempted=true;
-      await replace(candidate,'0.7.1','0.7.2');
+      installAttempted=true;await replace(candidate,'0.7.1','0.7.2');
       stage='CANDIDATE_RUNTIME_IDENTITY';
       assert.ok(await assetMatches(newBlob));
-      // Read the exact installed PHP through the native editor; do not edit.
       await open('wp-admin/plugin-editor.php?plugin='+encodeURIComponent(slug)+'&file='+encodeURIComponent('gravity-presentation-profiles/src/SRWF/GravityFlow/Inbox2Shortcode.php'));
       const editor=page.locator('textarea#newcontent');assert.equal(await editor.count(),1);
-      const identity=await page.locator('input[name="file"]').evaluateAll(x=>x.map(n=>n.value));
-      assert.deepEqual(identity,['gravity-presentation-profiles/src/SRWF/GravityFlow/Inbox2Shortcode.php']);
+      assert.deepEqual(await page.locator('input[name="file"]').evaluateAll(x=>x.map(n=>n.value)),['gravity-presentation-profiles/src/SRWF/GravityFlow/Inbox2Shortcode.php']);
       assert.equal(gitBlob(Buffer.from(await editor.inputValue(),'utf8')),'17a394da20bb41d16dcfbc243337a14d28b393f4');
-      console.log('GPP23_EXACT_CANDIDATE_RUNTIME_BYTES_PASS');
-      try{
-        stage='CANDIDATE_NATIVE_INBOX_WITNESS';
-        const expected=await nativeRow();
-        if(baselineNative)assert.deepEqual(expected,baselineNative);
-        stage='CANDIDATE_INBOX2_CONSUMER';
-        const r=await page.goto(custom.link,{waitUntil:'domcontentloaded',timeout:30000});sameOrigin();assert.ok(r?.ok());
-        const root=page.locator('[data-ciq2-root][data-ciq2-form="28"]');await root.waitFor({state:'visible',timeout:30000});
-        await page.waitForFunction(()=>document.querySelector('[data-ciq2-root][data-ciq2-form="28"]')?.dataset.ciq2State==='current',null,{timeout:30000});
-        const cards=root.locator('[data-ciq2-entry]');assert.equal(await cards.count(),1);
-        assert.equal(await cards.first().getAttribute('data-ciq2-entry'),'2236');
-        const text=async s=>normalize(await cards.first().locator(s).innerText());
-        assert.deepEqual({name:await text('[data-ciq2-name]'),nid:await text('[data-ciq2-national-id]'),school:await text('[data-ciq2-school-grade]')},{name:expected.name,nid:expected.nid,school:expected.school});
-        const link=new URL(await cards.first().locator('[data-ciq2-detail]').getAttribute('href'),page.url());
-        assert.equal(link.origin,base.origin);assert.equal(link.searchParams.get('id'),'28');assert.equal(link.searchParams.get('lid'),'2236');
-        console.log('GPP23_INBOX2_EXACT_NATIVE_CELL_PARITY_PASS entry=2236 cells=3');
-        const anon=await browser.newContext({serviceWorkers:'block'});await anon.route('**/*',r=>new URL(r.request().url()).origin===base.origin?r.continue():r.abort());
-        try{const p=await anon.newPage();await p.goto(custom.link,{waitUntil:'domcontentloaded',timeout:30000});assert.equal(await p.locator('[data-ciq2-entry]').count(),0);assert.equal(await p.getByText('GPP23-SYN-001',{exact:true}).count(),0);console.log('GPP23_INBOX2_ANONYMOUS_DENIAL_PASS');}finally{await anon.close();}
-        results.inbox=true;
-      }catch{console.log('GPP23_INBOX2_INCOMPLETE stage='+stage);}
-      try{
-        stage='CANDIDATE_APPROVAL_SURFACE';
-        await open(reviewPath);
-        const dossier=page.locator('.gpp-entry-dossier[data-gpp-entry-detail="ready"][data-gpp-review-mode="read-only"]');
-        assert.equal(await dossier.count(),1);
-        await page.waitForFunction(()=>document.querySelector('.gpp-entry-dossier[data-gpp-review-mode="read-only"]')?.dataset.gppReviewActionBusyBound==='1',null,{timeout:15000});
-        const idle=()=>page.evaluate(()=>{const d=document.querySelector('.gpp-entry-dossier[data-gpp-review-mode="read-only"]'),r=d?.closest('form')?.querySelector('.gravityflow-action-buttons');return {busy:r?.dataset.gppReviewActionBusy??null,aria:r?.getAttribute('aria-busy')??null,hidden:r?.querySelector('.gpp-review-action-busy-feedback')?.hidden===true}});
-        assert.deepEqual(await idle(),{busy:null,aria:null,hidden:true});
-        await page.evaluate(()=>new FormData(document.querySelector('.gpp-entry-dossier[data-gpp-review-mode="read-only"]').closest('form')));
-        assert.deepEqual(await idle(),{busy:null,aria:null,hidden:true});
-        console.log('GPP23_APPROVAL_SERIALIZATION_DOES_NOT_MARK_BUSY_PASS');
-        const events=[],listener=m=>{const t=m.text();if(t.startsWith('GPP23_BUSY_WITNESS '))try{events.push(JSON.parse(t.slice('GPP23_BUSY_WITNESS '.length)))}catch{}};
-        page.on('console',listener);
-        await page.evaluate(()=>{
-          const form=document.querySelector('.gpp-entry-dossier[data-gpp-review-mode="read-only"]').closest('form'),region=form.querySelector('.gravityflow-action-buttons');
-          let entered=false;
-          new MutationObserver(()=>{
-            if(entered||region.dataset.gppReviewActionBusy!=='1')return;entered=true;
-            const feedback=region.querySelector('.gpp-review-action-busy-feedback'),buttons=[...region.querySelectorAll('button[type="submit"]')];
-            let duplicateClicks=0;const b=buttons.find(x=>x.value==='approved');b.addEventListener('click',()=>duplicateClicks++);
-            b.click();b.click();
-            console.log('GPP23_BUSY_WITNESS '+JSON.stringify({aria:region.getAttribute('aria-busy'),feedbackVisible:!feedback.hidden,role:feedback.getAttribute('role'),live:feedback.getAttribute('aria-live'),buttons:buttons.length,allAriaDisabled:buttons.every(x=>x.getAttribute('aria-disabled')==='true'&&!x.disabled),duplicateClicks}));
-          }).observe(region,{attributes:true,attributeFilter:['data-gpp-review-action-busy']});
-        });
-        const posts=[],onRequest=req=>{if(req.method()==='POST'&&req.isNavigationRequest()&&new URL(req.url()).origin===base.origin)posts.push(true)};
-        const onDialog=async d=>{if(d.type()==='confirm')await d.accept();else await d.dismiss();};
-        page.on('request',onRequest);page.on('dialog',onDialog);
-        stage='CANDIDATE_NATIVE_APPROVAL_SUBMIT';
-        const button=page.locator('.gravityflow-action-buttons button[type="submit"][value="approved"]').filter({visible:true});
-        assert.equal(await button.count(),1);
-        try{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:45000}),button.click()]);}
-        finally{page.off('request',onRequest);page.off('dialog',onDialog);page.off('console',listener);}
-        stage='CANDIDATE_APPROVAL_STATE_READBACK';
-        const final=await rest('GET','/gf/v2/entries/'+entryId+'/workflow/status');
-        console.log(JSON.stringify({kind:'GPP23_APPROVAL_REAL_OBSERVATION',posts:posts.length,busyEvents:events,finalStatus:String(final.final_status??'').match(/^[a-z_-]{1,32}$/i)?.[0]??'UNRECOGNIZED'}));
-        assert.equal(final.final_status,'approved');assert.equal(posts.length,1);assert.equal(events.length,1);
-        assert.ok(events[0].aria==='true'&&events[0].feedbackVisible&&events[0].role==='status'&&events[0].live==='polite'&&events[0].allAriaDisabled&&events[0].duplicateClicks===0);
-        results.approval=true;console.log('GPP23_NATIVE_APPROVAL_ACTUAL_POST_AND_STATE_PASS entry=2236');
-      }catch{console.log('GPP23_APPROVAL_INCOMPLETE stage='+stage);}
+      const finalNative=await nativeRow();assert.deepEqual(finalNative,expected);
+      stage='CANDIDATE_INBOX2_CONSUMER';
+      const r=await page.goto(custom.link,{waitUntil:'domcontentloaded',timeout:30000});sameOrigin();assert.ok(r?.ok());
+      const root=page.locator('[data-ciq2-root][data-ciq2-form="28"]');await root.waitFor({state:'visible',timeout:20000});
+      await page.waitForFunction(()=>document.querySelector('[data-ciq2-root][data-ciq2-form="28"]')?.dataset.ciq2State==='current',null,{timeout:20000});
+      const cards=root.locator('[data-ciq2-entry]');assert.equal(await cards.count(),1);assert.equal(await cards.first().getAttribute('data-ciq2-entry'),String(id));
+      const text=async s=>(await cards.first().locator(s).innerText()).replace(/\s+/g,' ').trim();
+      const actual={name:await text('[data-ciq2-name]'),nid:await text('[data-ciq2-national-id]'),school:await text('[data-ciq2-school-grade]')};
+      console.log(JSON.stringify({kind:'INBOX2_SYNTHETIC_CELL_WITNESS',id,actual,expected}));
+      assert.deepEqual(actual,expected);
+      const link=new URL(await cards.first().locator('[data-ciq2-detail]').getAttribute('href'),page.url());assert.equal(link.origin,base.origin);assert.equal(link.searchParams.get('id'),'28');assert.equal(link.searchParams.get('lid'),String(id));
+      assert.equal(await root.locator('[data-ciq2-entry="2236"]').count(),0);
+      console.log('GPP23_INBOX2_NATIVE_CELL_AND_MEMBERSHIP_PASS entry='+id+' approvedExcluded=true');
+      stage='CANDIDATE_ANONYMOUS_DENIAL';
+      const anon=await browser.newContext({serviceWorkers:'block'});await anon.route('**/*',r=>new URL(r.request().url()).origin===base.origin?r.continue():r.abort());
+      try{const p=await anon.newPage();await p.goto(custom.link,{waitUntil:'domcontentloaded',timeout:30000});assert.equal(await p.locator('[data-ciq2-entry]').count(),0);assert.equal(await p.getByText('GPP23-SYN-002',{exact:true}).count(),0);console.log('GPP23_INBOX2_ANONYMOUS_DENIAL_PASS');}finally{await anon.close();}
+      results.inbox=true;
     }finally{
-      if(installAttempted){
-        stage='RESTORE_BASELINE';
-        const p=await product();
-        if(p.version==='0.7.2')await replace(rollback,'0.7.2','0.7.1');
-        else assert.equal(p.version,'0.7.1');
-        const restored=await product();assert.equal(restored.version,'0.7.1');assert.ok(restored.active&&restored.gfncrActive&&await assetMatches(oldBlob));
-        results.rollback=true;console.log('GPP23_BASELINE_RESTORED_PASS');
-      }
+      if(installAttempted){stage='RESTORE_BASELINE';const p=await product();if(p.version==='0.7.2')await replace(rollback,'0.7.2','0.7.1');else assert.equal(p.version,'0.7.1');const restored=await product();assert.equal(restored.version,'0.7.1');assert.ok(restored.active&&restored.gfncrActive&&await assetMatches(oldBlob));results.rollback=true;console.log('GPP23_BASELINE_RESTORED_PASS');}
     }
-    console.log(JSON.stringify({kind:'GPP23_SCOPED_PRODUCT_QUALIFICATION',...results}));
-    if(!Object.values(results).every(Boolean))throw Error('PRODUCT_QUALIFICATION_INCOMPLETE');
+    console.log(JSON.stringify({kind:'GPP23_INBOX2_QUALIFICATION',...results}));
+    if(!Object.values(results).every(Boolean))throw Error('INBOX2_QUALIFICATION_INCOMPLETE');
   } catch { throw Error('REMOTE_HOST_PREFLIGHT_FAILED stage=' + stage); }
   finally { await browser.close(); }
 }
