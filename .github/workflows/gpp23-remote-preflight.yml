@@ -46,14 +46,16 @@ jobs:
           "$RUNNER_TEMP/gpp23-playwright/node_modules/.bin/playwright" install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/gpp23-playwright/node_modules" >> "$GITHUB_ENV"
       - name: Observe installed host and native access (no installation or fixture writes)
-        if: github.event.head_commit.message == 'GPP-23: execute read-only host preflight'
+        if: >-
+          github.event.head_commit.message == 'GPP-23: execute read-only host preflight'
         env:
           GPP_TEST_HOST_URL: ${{ secrets.GPP_TEST_HOST_URL }}
           GPP_TEST_HOST_USERNAME: ${{ secrets.GPP_TEST_HOST_USERNAME }}
           GPP_TEST_HOST_PASSWORD: ${{ secrets.GPP_TEST_HOST_PASSWORD }}
         run: node tests/repro-evidence-lab/gpp23-remote-preflight.cjs
       - name: Create and independently read back a scoped synthetic native fixture
-        if: github.event.head_commit.message == 'GPP-23: create scoped native fixture'
+        if: >-
+          github.event.head_commit.message == 'GPP-23: create scoped native fixture'
         env:
           GPP_TEST_HOST_URL: ${{ secrets.GPP_TEST_HOST_URL }}
           GPP_TEST_HOST_USERNAME: ${{ secrets.GPP_TEST_HOST_USERNAME }}
