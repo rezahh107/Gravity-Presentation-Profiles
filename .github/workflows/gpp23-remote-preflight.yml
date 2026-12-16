@@ -21,6 +21,58 @@ jobs:
           test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = 17a394da20bb41d16dcfbc243337a14d28b393f4
           node --check tests/repro-evidence-lab/gpp23-remote-preflight.cjs
           node --check tests/repro-evidence-lab/gpp23-remote-fixture.cjs
+  qualification-package:
+    name: Build exact PR202 and verify rollback release (no host secrets)
+    if: >-
+      github.repository == 'rezahh107/Gravity-Presentation-Profiles' &&
+      github.ref == 'refs/heads/lab/gpp23-authentic-pr202' &&
+      github.event.head_commit.message == 'GPP-23: prepare exact qualification packages'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c8c3f3b6b8d0b98af125e68467be79ff088e7810
+          persist-credentials: false
+      - name: Build and verify existing canonical GPP package
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = c8c3f3b6b8d0b98af125e68467be79ff088e7810
+          stage="$RUNNER_TEMP/gpp23-package"
+          out="$RUNNER_TEMP/gpp23-out"
+          mkdir -p "$stage" "$out"
+          source scripts/release/release-lib.sh
+          release_runtime_files "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/gpp23-inventory"
+          while IFS= read -r file; do
+            mkdir -p "$stage/$(dirname "$file")"
+            cp "$file" "$stage/$file"
+          done < "$RUNNER_TEMP/gpp23-inventory"
+          cp CHANGELOG.md "$stage/CHANGELOG.md"
+          php scripts/release/prepare-candidate.php --root="$stage" --version=0.7.2 --date=2026-12-16
+          bash scripts/release/build-release.sh "$stage" 0.7.2 "$out"
+          zip="$out/gravity-presentation-profiles-0.7.2.zip"
+          bash scripts/release/validate-release.sh "$stage" "$zip" 0.7.2
+          test "$(unzip -p "$zip" gravity-presentation-profiles/assets/js/srwf-gravity-flow-entry-detail.js | git hash-object --stdin)" = c8b8a93e5cbb360b5d7e0abc42d82b60253c62f4
+          test "$(unzip -p "$zip" gravity-presentation-profiles/src/SRWF/GravityFlow/Inbox2Shortcode.php | git hash-object --stdin)" = 17a394da20bb41d16dcfbc243337a14d28b393f4
+          printf 'subject=c8c3f3b6b8d0b98af125e68467be79ff088e7810\nstatus=TEST_ONLY_NOT_RELEASED\n' > "$out/qualification-identity.txt"
+          sha256sum "$zip" | awk '{print "candidate_sha256="$1}' >> "$out/qualification-identity.txt"
+      - name: Verify the already published GPP 0.7.1 rollback ZIP
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/gpp23-out"
+          curl --fail --location --silent --show-error --max-time 90 --proto '=https' --proto-redir '=https' --output "$out/gravity-presentation-profiles-0.7.1.zip" 'https://github.com/rezahh107/Gravity-Presentation-Profiles/releases/download/v0.7.1/gravity-presentation-profiles-0.7.1.zip'
+          printf '%s  %s\n' db3a4365f43a696a3ca129703ce8872d8475212a4e691f532275cbb534aa34d3 "$out/gravity-presentation-profiles-0.7.1.zip" | sha256sum -c -
+          unzip -tq "$out/gravity-presentation-profiles-0.7.1.zip"
+          echo 'rollback_sha256=db3a4365f43a696a3ca129703ce8872d8475212a4e691f532275cbb534aa34d3' >> "$out/qualification-identity.txt"
+      - name: Retain product-only qualification inputs (not a release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gpp23-pr202-test-only-packages
+          path: ${{ runner.temp }}/gpp23-out/
+          if-no-files-found: error
+          retention-days: 7
   remote:
     name: Authorized read-only WordPress host observation
     needs: validate
