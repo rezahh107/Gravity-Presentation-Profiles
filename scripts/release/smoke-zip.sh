@@ -20,7 +20,7 @@ IFS=$'\t' read -r SERVER_HOST SERVER_PORT <<<"$SMOKE_ENDPOINT"
 [[ -f "$ZIP" ]] || { echo "Missing release ZIP: $ZIP" >&2; exit 1; }
 [[ -f "$LAB_CONFIG" ]] || { echo "Missing pinned runtime config: $LAB_CONFIG" >&2; exit 1; }
 [[ -f "$PACKAGE_MANIFEST" ]] || { echo "Missing repository package manifest: $PACKAGE_MANIFEST" >&2; exit 1; }
-SELECTED_PACKAGES="$(release_select_host_baseline "$ROOT" gravityforms,gravityflow)"
+SELECTED_PACKAGES="$(release_select_host_packages "$ROOT" gravityforms,gravityflow)"
 
 json_value() {
     local expression="$1"
@@ -59,7 +59,7 @@ php "$WPCLI" core download --path="$WP_PATH" --version="$WP_VERSION" --force
 php "$WPCLI" config create --path="$WP_PATH" --dbname="$DB_NAME" --dbuser="$DB_USER" --dbpass="$DB_PASS" --dbhost="$DB_HOST" --skip-check
 php "$WPCLI" core install --path="$WP_PATH" --url="$BASE_URL" --title='GPP Release ZIP Smoke' --admin_user=release_admin --admin_password='gpp-release-smoke-2026' --admin_email='release@example.invalid' --skip-email
 
-release_install_selected_host_baseline "$ROOT" "$WORK" "$WP_PATH/wp-content/plugins" gravityforms,gravityflow
+release_install_selected_host_packages "$ROOT" "$WORK" "$WP_PATH/wp-content/plugins" gravityforms,gravityflow
 
 php "$WPCLI" plugin install "$ZIP" --path="$WP_PATH" --force
 php "$WPCLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WP_PATH"
@@ -79,6 +79,7 @@ echo "GPP_RELEASE_RUNTIME_ASSERT_PASS\n";
 BEHAVIOR_DIR="$ROOT/build/release/behavioral-production-reachability"
 rm -rf "$BEHAVIOR_DIR"
 mkdir -p "$BEHAVIOR_DIR"
+cp "$WORK/selected-packages.json" "$BEHAVIOR_DIR/host-selection.json"
 printf 'GPP_RELEASE_SMOKE_ENDPOINT base_url=%s bind_host=%s bind_port=%s\n' "$BASE_URL" "$SERVER_HOST" "$SERVER_PORT"
 php "$WPCLI" server --path="$WP_PATH" --host="$SERVER_HOST" --port="$SERVER_PORT" >"$WORK/wp-server.log" 2>&1 &
 SERVER_PID=$!

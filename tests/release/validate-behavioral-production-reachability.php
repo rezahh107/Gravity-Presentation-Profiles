@@ -68,8 +68,18 @@ $assert( false === ( $artifact_meta['installed_plugin_dir_is_link'] ?? true ), '
 $assert( 0 === strpos( (string) $pre['plugin']['gpp_plugin_realpath'], (string) $artifact_meta['installed_plugin_path'] . '/' ), 'Loaded GPP entrypoint escaped installed ZIP directory.' );
 $assert( 0 === strpos( (string) $pre['plugin']['addon_file'], (string) $artifact_meta['installed_plugin_path'] . '/' ), 'Loaded GPP AddOn escaped installed ZIP directory.' );
 $assert( '6.8.3' === ( $pre['plugin']['wordpress_version'] ?? null ), 'Behavioral runtime WordPress version drifted from the admitted release baseline.' );
-$assert( '3.1.1.1' === ( $pre['plugin']['gravity_forms_version'] ?? null ), 'Behavioral runtime Gravity Forms version drifted from the admitted release baseline.' );
-$assert( '3.1.0' === ( $pre['plugin']['gravity_flow_version'] ?? null ), 'Behavioral runtime Gravity Flow version drifted from the admitted release baseline.' );
+// Bind the installed host to the admitted selection, not to an unrelated
+// historical version. Other explicit floor qualification lanes remain required.
+$selection = $load( 'host-selection' );
+$manifest = json_decode( file_get_contents( __DIR__ . '/../fixtures/wu21-packages/manifest.json' ), true, 512, JSON_THROW_ON_ERROR );
+$floors = json_decode( file_get_contents( __DIR__ . '/../../release/compatibility.json' ), true, 512, JSON_THROW_ON_ERROR );
+$selected = array_column( $manifest['selected_packages'] ?? array(), null, 'id' );
+foreach ( array( 'gravityforms' => 'gravity_forms', 'gravityflow' => 'gravity_flow' ) as $id => $prefix ) {
+    $package = $selection[$id] ?? null;
+    $assert( is_array( $package ) && $package === ( $selected[$id] ?? null ), 'Host selection does not match the candidate manifest: ' . $id );
+    $assert( is_string( $package['version'] ?? null ) && is_string( $floors[$prefix . '_min'] ?? null ) && version_compare( $package['version'], $floors[$prefix . '_min'], '>=' ), 'Selected host is below the declared compatibility minimum: ' . $id );
+    $assert( $package['version'] === ( $pre['plugin'][$prefix . '_version'] ?? null ), 'Installed host differs from selected package identity: ' . $id );
+}
 $assert( ( $artifact_meta['overlay_version'] ?? null ) === ( $pre['plugin']['gpp_version'] ?? null ), 'Installed GPP version does not match the canonical dry-run overlay.' );
 echo "GPP_BEHAVIORAL_STEP exact_zip_installed PASS\n";
 
@@ -265,6 +275,7 @@ $summary = array(
         'student_first_name' => $inbox_rerun['binding']['student_first_name'],
     ),
     'runtime' => $runtime['runtime'],
+    'host_selection' => $selection,
     'status' => array(
         'behavioral_artifact_identity' => 'PASS',
         'real_host_runtime' => 'PASS',
