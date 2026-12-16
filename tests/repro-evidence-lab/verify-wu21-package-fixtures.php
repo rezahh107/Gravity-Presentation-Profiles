@@ -51,6 +51,8 @@ $quarantined = array(
 );
 $seen = array();
 $blocked = array();
+$verified_present = 0;
+$quarantined_absent = 0;
 
 foreach ($manifest['packages'] as $package) {
     if (! is_array($package)) {
@@ -75,6 +77,18 @@ foreach ($manifest['packages'] as $package) {
 
     $seen[$id] = true;
     $path = rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $filename;
+    // Retain historical identity in the manifest, not the disqualified bytes.
+    // Only the exact known quarantined identities may be absent.
+    if (isset($quarantined[$sha])) {
+        if (file_exists($path) || is_link($path)) {
+            $fail("quarantined package {$id} must be absent from active fixtures.");
+        }
+        ++$quarantined_absent;
+        if (in_array($id, $runtime, true)) {
+            $blocked[] = $id . ' (' . $quarantined[$sha] . ')';
+        }
+        continue;
+    }
     if (! is_file($path)) {
         $fail("package {$id} is missing.");
     }
@@ -84,9 +98,7 @@ foreach ($manifest['packages'] as $package) {
     if (hash_file('sha256', $path) !== $sha) {
         $fail("package {$id} SHA-256 mismatch.");
     }
-    if (in_array($id, $runtime, true) && isset($quarantined[$sha])) {
-        $blocked[] = $id . ' (' . $quarantined[$sha] . ')';
-    }
+    ++$verified_present;
 }
 
 if (array_keys($seen) !== $required) {
@@ -96,5 +108,7 @@ if (array_keys($seen) !== $required) {
 if ($blocked) {
     $fail('runtime quarantine: ' . implode('; ', $blocked));
 }
-echo 'WU21_PACKAGE_FIXTURES_PASS packages=' . count($seen) .
+$marker = $quarantined_absent ? 'WU21_PACKAGE_METADATA_PASS' : 'WU21_PACKAGE_FIXTURES_PASS';
+echo $marker . ' packages=' . count($seen) .
+    ' verified_present=' . $verified_present . ' quarantined_absent=' . $quarantined_absent .
     ' mode=' . ($runtime ? 'runtime-known-alteration-check' : 'identity-only') . PHP_EOL;

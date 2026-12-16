@@ -81,13 +81,13 @@ gpp_validate_ci_package_sources() {
     echo "WU21 lab config still declares Google Drive package authority." >&2
     return 1
   fi
-  [[ "$(grep -Fc '"acquisition": "REPOSITORY_TRACKED_FIXTURE"' "$config")" -eq 2 ]] || {
-    echo "WU21 lab config does not truthfully record repository-tracked Gravity package acquisition." >&2
+  [[ "$(grep -Fc '"acquisition": "QUARANTINED_METADATA_ONLY"' "$config")" -eq 2 ]] || {
+    echo "WU21 lab config does not truthfully record the quarantined Gravity package availability." >&2
     return 1
   }
 
   php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$root/tests/fixtures/wu21-packages" --identity-only
-  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=7 google_drive=0 network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json"
+  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=7 google_drive=0 network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json host_qualification=QUARANTINED"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

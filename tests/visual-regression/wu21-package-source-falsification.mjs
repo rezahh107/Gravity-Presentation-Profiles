@@ -24,12 +24,18 @@ for(const pkg of manifest.packages){
     `manifest identity drift for ${pkg.id}`
   );
   const file=path.join(root,pkg.filename);
+  if (pkg.id !== 'elementor') {
+    assert.throws(()=>fs.lstatSync(file),{code:'ENOENT'},`quarantined bytes must be absent: ${pkg.id}`);
+    continue;
+  }
   assert.equal(fs.statSync(file).size,pkg.size_bytes,`size mismatch for ${pkg.id}`);
   assert.equal(crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),pkg.sha256,`SHA-256 mismatch for ${pkg.id}`);
 }
 
 const verify=(dir,mode='--identity-only')=>spawnSync('php',['tests/repro-evidence-lab/verify-wu21-package-fixtures.php',dir,mode],{encoding:'utf8'});
-assert.equal(verify(root).status,0,'repository package fixture identities must validate');
+const metadata=verify(root);
+assert.equal(metadata.status,0,'historical identities and remaining fixture bytes must validate');
+assert.match(metadata.stdout,/WU21_PACKAGE_METADATA_PASS packages=4 verified_present=1 quarantined_absent=3/);
 // Negative controls for the currently pinned, known-altered fixture bytes.
 // Update these controls alongside legitimate replacement fixtures, not to
 // admit the quarantined inputs.
@@ -68,6 +74,17 @@ assert.notEqual(verify(tmp).status,0,'missing package must fail closed');
 fs.writeFileSync(path.join(tmp,'b.zip'),payload);
 fs.writeFileSync(path.join(tmp,'c.zip'),Buffer.from('corrupt-bytes'));
 assert.notEqual(verify(tmp).status,0,'corrupted package must fail closed');
+fs.writeFileSync(path.join(tmp,'c.zip'),payload);
+synthetic.packages[0].sha256=expected.gravityforms.sha256;
+fs.writeFileSync(path.join(tmp,'manifest.json'),JSON.stringify(synthetic));
+const reintroduced=verify(tmp);
+assert.equal(reintroduced.status,1,'quarantined fixture path must not be reintroduced');
+assert.match(reintroduced.stderr,/quarantined package gravityforms must be absent/);
+fs.unlinkSync(path.join(tmp,'a.zip'));
+assert.equal(verify(tmp).status,0,'absent known quarantine is recorded as metadata only');
+const blocked=verify(tmp,'--runtime=gravityforms');
+assert.equal(blocked.status,1,'absent quarantine cannot qualify runtime');
+assert.match(blocked.stderr,/runtime quarantine/);
 fs.rmSync(tmp,{recursive:true,force:true});
 
-console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS repository_bytes_verified=true no_google_drive=true missing_fails=true corrupt_fails=true no_network_fallback=true');
+console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS remaining_repository_bytes_verified=true quarantined_absent=3 reintroduction_rejected=true no_google_drive=true missing_fails=true corrupt_fails=true no_network_fallback=true');
