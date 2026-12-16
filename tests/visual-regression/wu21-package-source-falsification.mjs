@@ -54,7 +54,9 @@ assert.match(workflow,/WU21_PACKAGE_FIXTURE_DIR: tests\/fixtures\/wu21-packages/
 for(const id of ['elementor','elementor-pro']) assert.ok(!workflow.includes(expected[id].filename),'historical visual packages must not be executed');
 assert.ok(workflow.includes('https://github.com/elementor/elementor/releases/download/'));
 assert.doesNotMatch(workflow,/plugin activate elementor-pro/);
-assert.match(workflow,/release_install_selected_host_baseline .* gravityforms,gravityflow/);
+assert.match(workflow,/release_install_selected_host_packages .* gravityforms,gravityflow/,'WU21 must install the admitted selected host pair');
+assert.match(workflow,/release_select_host_baseline .* gravityflow/,'WU21 must retain the source-specific historical Flow witness');
+assert.doesNotMatch(workflow,/release_select_host_baseline .* gravityforms,gravityflow/,'WU21 must not reintroduce GF historical equality through the shared baseline selector');
 for(const id of ['gravityforms','gravityflow']) assert.ok(!workflow.includes(expected[id].filename));
 assert.doesNotMatch(workflow,/download if missing|package fallback/i,'workflow must not declare a package network fallback');
 
