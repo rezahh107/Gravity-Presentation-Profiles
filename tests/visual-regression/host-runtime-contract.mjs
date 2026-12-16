@@ -27,7 +27,7 @@ export function assertIntegratedHostIdentity(host, contract) {
 
   assertPackage('Hello Elementor', host.hello_elementor, contract.hello_elementor, { commit: contract.hello_elementor.commit });
   assertPackage('Elementor', host.elementor, contract.elementor);
-  assertPackage('Elementor Pro', host.elementor_pro, contract.elementor_pro, { classification: contract.elementor_pro.classification });
+  if (contract.elementor_pro?.registered !== false || contract.elementor_pro?.active !== false || host.elementor_pro?.registered !== false || host.elementor_pro?.active !== false) fail('Elementor Pro absence was not established.');
   assertVazirAuthorityIdentity(host.vazir_font, contract.vazir_font);
   return true;
 }
