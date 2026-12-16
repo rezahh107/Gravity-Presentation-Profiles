@@ -116,6 +116,38 @@ async function main() {
       gfEntries:routes.includes('/gf/v2/entries'),
       flowRouteCount:routes.filter(x=>/^\/gravityflow(?:\/|$)/.test(x)).length,
       routePresenceIsNotWritePermission:true}));
+    // Observe real native REST authorization, without retaining any form contents.
+    stage='NATIVE_FORM_READ_AUTHORIZATION';
+    const forms=await getRest(restUrl('/gf/v2/forms',{_fields:'id',page_size:'1'}));
+    console.log(JSON.stringify({kind:'NATIVE_GF_FORMS_HTTP',status:forms.status(),readAllowed:forms.ok()}));
+    await forms.dispose();
+    // Distinguish the existing GPP baseline from a merely matching version label.
+    // Compare served public Approval JS with the v0.7.1 Git blob, without emitting host URL or bytes.
+    stage='GPP_BASELINE_PUBLIC_ASSET';
+    const asset=await context.request.get(url('wp-content/plugins/gravity-presentation-profiles/assets/js/srwf-gravity-flow-entry-detail.js'),{maxRedirects:0});
+    const crypto=require('node:crypto');
+    const gitBlob=bytes=>crypto.createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+    const matches=asset.ok() && gitBlob(await asset.body())==='28669598fb3775a368fbf8cdfa0cb3e9a9271fe6';
+    console.log(JSON.stringify({kind:'GPP_BASELINE_APPROVAL_ASSET',status:asset.status(),matchesV071:matches}));
+    await asset.dispose();
+    // Only the two relevant GPP files, via the native editor GET path, never edit or submit.
+    // The editor may be disabled on this host; that is a capability limit, not a product failure.
+    stage='GPP_BASELINE_EDITOR_READ';
+    const files=[['assets/js/srwf-gravity-flow-entry-detail.js','28669598fb3775a368fbf8cdfa0cb3e9a9271fe6'],['src/SRWF/GravityFlow/Inbox2Shortcode.php','879950f2b443b7f31fef7e496057e0bdc26671fe']];
+    for (const [file,expected] of files) {
+      const plugin='gravity-presentation-profiles/gravity-presentation-profiles.php';
+      const target='wp-admin/plugin-editor.php?plugin='+encodeURIComponent(plugin)+'&file='+encodeURIComponent('gravity-presentation-profiles/'+file);
+      const response=await page.goto(url(target),{waitUntil:'domcontentloaded',timeout:25000});
+      sameOrigin();
+      const contents=page.locator('textarea#newcontent');
+      const available=!!response?.ok() && await contents.count()===1;
+      // Refuse to hash a different file selected by the editor's fallback.
+      const current=await page.locator('input[name="file"]').evaluateAll(nodes=>nodes.map(n=>n.value));
+      const identity= current.length===1 && current[0]==='gravity-presentation-profiles/'+file;
+      let match=null;
+      if(available && identity) match=gitBlob(Buffer.from(await contents.inputValue(),'utf8'))===expected;
+      console.log(JSON.stringify({kind:'GPP_BASELINE_EDITOR_FILE',file,status:response?.status()??0,available,identity,matchesV071:match}));
+    }
     console.log('GPP_REMOTE_PREFLIGHT_PASS scope=read_only versions_observed=true provenance_and_product_behavior=NOT_PROVEN');
   } catch { throw Error('REMOTE_HOST_PREFLIGHT_FAILED stage=' + stage); }
   finally { await browser.close(); }
