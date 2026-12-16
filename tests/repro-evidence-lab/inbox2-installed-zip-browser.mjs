@@ -32,6 +32,7 @@ const report = {status: 'FAIL', fixtureVersion: fixture.version, installedVersio
 const errors = [], assets = [], failedRequests = [];
 let primaryExecutionError;
 let retainedDetailFailure;
+let retainedWitnessFailure;
 try {
   const context = await browser.newContext({viewport: {width: 390, height: 844}});
   const probeUrl = new URL(env.GPP_INBOX2_HTTP_PROBE_URL);
@@ -243,8 +244,8 @@ try {
     assert.equal(nativeResponse.status(), 200);
     assert.equal(new URL(nativeResponse.url()).origin, env.WU21_BASE_URL);
     assert.equal(new URL(nativePage.url()).pathname, new URL(witness.url).pathname, 'NATIVE_CELL_WITNESS_ROUTE');
-    report.native_cell_witness = await observeNativeCellParity(nativePage,
-      fixture.native_witness_columns, fixture.expected_native_ids, actualCells);
+    report.native_cell_witness = {status:'PASS', ...await observeNativeCellParity(nativePage,
+      fixture.native_witness_columns, fixture.expected_native_ids, actualCells)};
     checks.push('installed_shortcode_exact_native_rendered_cell_parity');
   } catch (error) {
     witnessFailure = error;
@@ -255,7 +256,14 @@ try {
     try { wp('if(!wp_delete_post('+witness.id+',true)||get_post('+witness.id+')){throw new RuntimeException("NATIVE_CELL_WITNESS_PAGE_CLEANUP");}'); }
     catch (error) { cleanupFailures.push(stagedFailure('NATIVE_CELL_WITNESS_PAGE_CLEANUP', error)); }
     const failure = preserveFailures(witnessFailure, cleanupFailures);
-    if (failure) throw failure;
+    if (failure) {
+      report.native_cell_witness = {status:'FAIL',failure_evidence:failureEvidence(failure)};
+      // Do not lose independent installed-ZIP checks because the new witness
+      // is unavailable or disagrees. Never accept its failure or continue
+      // from unconfirmed cleanup of the disposable witness context/page.
+      if (cleanupFailures.length) throw failure;
+      retainedWitnessFailure = failure;
+    }
   }
 
 
@@ -957,11 +965,13 @@ try {
   assert.deepEqual(errors, []);
   checks.push('no_page_javascript_exceptions');
   if(retainedDetailFailure) throw retainedDetailFailure;
+  if(retainedWitnessFailure) throw retainedWitnessFailure;
   report.status = 'PASS';
 } catch (error) {
-  primaryExecutionError=retainedDetailFailure && retainedDetailFailure!==error ? preserveFailures(retainedDetailFailure,[error]) : error;
-  report.error = String(error?.stack || error);
-  report.failure_evidence = failureEvidence(error);
+  const [primary,...secondary] = [...new Set([retainedWitnessFailure,retainedDetailFailure,error].filter(Boolean))];
+  primaryExecutionError=preserveFailures(primary,secondary);
+  report.error = String(primaryExecutionError?.stack || primaryExecutionError);
+  report.failure_evidence = failureEvidence(primaryExecutionError);
   console.error('GPP_INBOX2_FAILURE_DIAGNOSTICS ' + JSON.stringify({
     head: env.GPP_WU21_REPOSITORY_SHA || null,
     version: fixture.version, initial: report.initial_observation ?? null,
