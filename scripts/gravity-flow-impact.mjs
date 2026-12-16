@@ -90,6 +90,16 @@ contracts.push(
     behavior:'Stable host capabilities and per-request authorization, binding identity and retained readiness across unrelated changes.',fallback:'Do not publish unsupported availability or duplicate workflow truth.',
     tests:[test('gpp18-connected-admin-browser.mjs','Connected Inbox/Print setup and retained readiness'),test('wu18-runtime-tests.php','Actual Entry Detail runtime and setup contract')],paths:['^includes/class-(api|common)\\.php$','^includes/pages/class-(inbox|entry-detail)\\.php$','^includes/blocks/'],workflows:[wf('wu21-repro-evidence-lab'),wf('wu18-entry-detail-runtime')]}
 );
+// A change to native display hooks can affect both Inbox2 consumers even if
+// the private Task Model class or API symbol itself is unchanged.
+const inboxValueSeams = ['gravityflow_columns_inbox_table', 'gravityflow_inbox_field_value', 'gravityflow_entry_url_inbox_table', 'gravityflow_entry_link_inbox_table'];
+for (const id of ['inbox-task-model', 'native-inbox-composition', 'atomic-inbox-consumer']) {
+  const contract = byId(id);
+  for (const seam of inboxValueSeams) if (!contract.signals.includes(seam)) contract.signals.push(seam);
+}
+byId('inbox-task-model').tests.push(test('inbox-table-header-browser.mjs',
+  'Complementary native rendered cell text, search, pager and entry-link witness',
+  'Existing native browser control observes a scoped row; it does not yet replace all-cell Inbox2 Task Model or Atomic parity.'));
 byId('native-inbox-composition').consumers.push(src+'InboxPresentationModel.php');
 byId('entry-detail-layout').consumers.push(src+'EntryDetailPresentationModel.php',src+'EntryDetailVisualVariant.php');
 byId('entry-timeline').consumers.push(src+'PersianDateFormatter.php');
