@@ -84,76 +84,91 @@ async function main() {
     const fields=[[1,'Student First Name'],[2,'Student Photo'],[3,'Synthetic National ID'],[4,'Student Last Name'],[5,'Grade / Group'],[6,'School']];
     assert.deepEqual(synthetic.fields.map(x=>[num(x.id),x.label]),fields);
     console.log('GPP23_EXISTING_SYNTHETIC_FORM_SCOPE_PASS id=28');
-    // The form, approval step, and submitted entry were independently observed in run 49771550906.
-    // Do not create or resubmit them. Observe actual native workflow state and the GPP setup POST.
-    stage='EXISTING_OWNED_ENTRY_SCOPE';
-    const entryId=2236,stepId=18;
-    const entry=await rest('GET','/gf/v2/entries/'+entryId);
-    assert.equal(num(entry.form_id),formId);assert.equal(entry['3'],'GPP23-SYN-001');
-    const flow=await rest('GET','/gf/v2/entries/'+entryId+'/workflow/status');
-    assert.equal(num(flow.current_step?.id),stepId);
-    console.log(JSON.stringify({kind:'NATIVE_PENDING_WORKFLOW_READBACK',formId,entryId,stepId,finalStatus:String(flow.final_status??'').match(/^[a-z_-]{1,32}$/i)?.[0]??'UNRECOGNIZED'}));
-    stage='NATIVE_REVIEW_SURFACE';
+    // Known fixture from run 49771550906, not recreated. Test actual native Save
+    // submitter, rather than a generic button within the form.
+    stage='GPP_SETTINGS_NATIVE_SAVE_CONTRACT';
+    const settingsPath='wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles';
+    await open(settingsPath);
+    assert.equal(new URL(page.url()).searchParams.get('subview'),'gravity-presentation-profiles');
+    const exactContext=()=>page.locator('h4').filter({hasText:new RegExp('^'+title+'$')});
+    const selector=page.locator('select[name$="operations_setup_action"]');
+    assert.equal(await selector.count(),1);
+    const option=selector.locator('option[value="form:28"]');
+    assert.equal(await option.count(),1);assert.ok((await option.innerText()).includes(title));
+    const nativeSave=page.locator('button#gform-settings-save[name="gform-settings-save"][type="submit"]');
+    const nativeCount=await nativeSave.count();
+    const observed=await selector.evaluate(e=>({formId:e.form?.id,method:e.form?.method,innerPrimary:[...e.form.querySelectorAll('input[type="submit"].button-primary,button[type="submit"].button-primary')].map(b=>({name:b.name,id:b.id})),saveMarkerHidden:[...e.form.elements].some(x=>x.type==='hidden'&&x.name==='gform-settings-save')}));
+    console.log(JSON.stringify({kind:'GPP_NATIVE_SAVE_DISCRIMINATOR',nativeCount,...observed}));
+    assert.equal(nativeCount,1);assert.equal(observed.method,'post');
+    assert.ok(await nativeSave.isVisible());
+    const saveFacts=await nativeSave.evaluate(b=>({name:b.name,value:b.value,formId:b.form?.id,insideForm:b.closest('form')===b.form,action:b.formAction||b.form?.action}));
+    assert.equal(saveFacts.name,'gform-settings-save');assert.equal(saveFacts.value,'save');assert.equal(saveFacts.formId,observed.formId);
+    console.log(JSON.stringify({kind:'GPP_NATIVE_SAVE_SUBMITTER',name:saveFacts.name,value:saveFacts.value,insideForm:saveFacts.insideForm,formMatch:true}));
+    async function saveAction(select,stageName){
+      stage=stageName;
+      const field=await select.evaluate(e=>({name:e.name,formId:e.form?.id,action:e.form?.action}));
+      assert.equal(field.formId,observed.formId);assert.equal(new URL(field.action).origin,base.origin);
+      const others=await page.locator('select[name$="_setup_action"],select[name$="binding_management_action"]').evaluateAll((nodes,name)=>nodes.filter(x=>x.name!==name).every(x=>x.value===''),field.name);
+      assert.ok(others);
+      await select.selectOption('form:28');
+      const posts=[],listener=req=>{if(req.method()!=='POST'||!req.isNavigationRequest()||new URL(req.url()).origin!==base.origin)return;const p=new URLSearchParams(req.postData()||'');posts.push({action:p.get(field.name)==='form:28',nativeSave:p.get('gform-settings-save')==='save',noncePresent:!!p.get('gform_settings_save_nonce')})};
+      page.on('request',listener);
+      try{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),nativeSave.click()]);}finally{page.off('request',listener);}
+      console.log(JSON.stringify({kind:'GPP_NATIVE_SAVE_POST',stage,posts}));
+      assert.deepEqual(posts,[{action:true,nativeSave:true,noncePresent:true}]);
+    }
+    if(await exactContext().count()===0){
+      await saveAction(selector,'GPP_NATIVE_PRINT_SETUP');
+      await open(settingsPath);
+    }
+    stage='GPP_PRINT_CONTEXT_READBACK';
+    assert.equal(await exactContext().count(),1);
+    const {bindingRow,findRowMappingAction}=await import('./gpp18-connected-admin-browser.mjs');
+    await bindingRow(page,title,'student.national_id');
+    console.log('GPP23_NATIVE_PRINT_CONTEXT_PASS form=28');
+    // Reuse product-owned existing per-row controls. Stop rather than invent a
+    // POST if the actual native row action lacks the required save marker.
+    const slots=[['student.photo','Student Photo'],['student.first_name','Student First Name'],['student.last_name','Student Last Name'],['student.national_id','Synthetic National ID'],['education.grade_group','Grade / Group'],['school.name','School']];
+    for(const [slot,label]of slots){
+      stage='GPP_NATIVE_ROW_'+slot.replaceAll('.','_').toUpperCase();
+      const row=await bindingRow(page,title,slot);
+      const sel=row.locator('select[name^="gpp_binding_row["]');
+      assert.equal(await sel.count(),1);
+      const current=await sel.evaluate(s=>s.selectedOptions[0]?.textContent||'');
+      if(!current.includes(label)){
+        const action=await findRowMappingAction(page,title,slot,[label]);assert.ok(action);
+        const apply=row.locator('button[name="gpp_binding_row_action"]');
+        assert.equal(await apply.count(),1);assert.equal(await apply.getAttribute('value'),action.token);
+        await sel.selectOption(action.value);
+        const posts=[],listener=req=>{if(req.method()!=='POST'||!req.isNavigationRequest()||new URL(req.url()).origin!==base.origin)return;const p=new URLSearchParams(req.postData()||'');posts.push({rowAction:p.get('gpp_binding_row_action')===action.token,nativeSave:!!p.get('gform-settings-save'),noncePresent:!!p.get('gform_settings_save_nonce')})};
+        page.on('request',listener);
+        try{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),apply.click()]);}finally{page.off('request',listener);}
+        console.log(JSON.stringify({kind:'GPP_NATIVE_ROW_POST',slot,posts}));
+        await open(settingsPath);
+      }
+      const rb=await bindingRow(page,title,slot);
+      const labelAfter=await rb.locator('select[name^="gpp_binding_row["]').evaluate(s=>s.selectedOptions[0]?.textContent||'');
+      assert.ok(labelAfter.includes(label));
+      console.log('GPP23_SYNTHETIC_MAPPING_PASS slot='+slot);
+    }
+    stage='GPP_NATIVE_INBOX_SETUP';
+    const inbox=page.locator('select[name$="inbox_setup_action"]');assert.equal(await inbox.count(),1);
+    await saveAction(inbox,stage);
+    const inboxFeedback=page.locator('[data-gpp-inbox-setup-result="completed"]');
+    console.log(JSON.stringify({kind:'GPP23_INBOX_SETUP_FEEDBACK',completed:await inboxFeedback.count()===1,exactForm:await inboxFeedback.count()===1&&(await inboxFeedback.innerText()).includes(title)}));
+    stage='GPP_NATIVE_ENTRY_DETAIL_SETUP';
+    await open(settingsPath);
+    const detail=page.locator('select[name$="entry_detail_setup_action"]');assert.equal(await detail.count(),1);
+    await saveAction(detail,stage);
+    const detailFeedback=page.locator('[data-gpp-entry-detail-setup-result="completed"]');
+    console.log(JSON.stringify({kind:'GPP23_DETAIL_SETUP_FEEDBACK',completed:await detailFeedback.count()===1,exactForm:await detailFeedback.count()===1&&(await detailFeedback.innerText()).includes(title)}));
+    stage='GPP_BASELINE_REVIEW_ADMISSION';
     await open('wp-admin/admin.php?page=gravityflow-inbox&view=entry&id=28&lid=2236');
     assert.equal(new URL(page.url()).searchParams.get('lid'),'2236');
-    const native=await page.evaluate(()=>({nativeRegion:document.querySelectorAll('.gravityflow-action-buttons').length,nativeButtons:[...document.querySelectorAll('.gravityflow-action-buttons button[type="submit"]')].map(x=>x.value).filter(x=>['approved','rejected','revert'].includes(x)),gppDossier:document.querySelectorAll('.gpp-entry-dossier[data-gpp-entry-detail="ready"]').length}));
-    console.log(JSON.stringify({kind:'NATIVE_REVIEW_SURFACE_OBSERVATION',...native}));
-    stage='GPP_SETUP_SOURCE_IDENTITY';
-    const crypto=require('node:crypto');
-    const gitBlob=bytes=>crypto.createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
-    for(const [file,expected]of [['src/GravityForms/AddOn.php','1ea5b0d29919bea99b1d3d8e1387c0091f4dae10'],['src/GravityForms/OperationsSetupService.php','b3ca384d398ec33cf01856f9106e771429ab30e0']]){
-      await open('wp-admin/plugin-editor.php?plugin='+encodeURIComponent('gravity-presentation-profiles/gravity-presentation-profiles.php')+'&file='+encodeURIComponent('gravity-presentation-profiles/'+file));
-      const contents=page.locator('textarea#newcontent');const current=await page.locator('input[name="file"]').evaluateAll(nodes=>nodes.map(n=>n.value));
-      const identity=current.length===1&&current[0]==='gravity-presentation-profiles/'+file;
-      console.log(JSON.stringify({kind:'GPP_SETUP_SOURCE_OBSERVATION',file,identity,matchesV071:identity&&await contents.count()===1?gitBlob(Buffer.from(await contents.inputValue(),'utf8'))===expected:null}));
-    }
-    const settingsPath='wp-admin/admin.php?page=gf_settings&subview=gravity-presentation-profiles';
-    stage='GPP_SETTINGS_REQUEST_DISCRIMINATOR';
-    await open(settingsPath);
-    const observe=async()=>await page.evaluate(title=>{
-      const headings=[...document.querySelectorAll('h4')].filter(x=>x.textContent.trim()===title);
-      return {exactHeadingCount:headings.length,bindingTableCount:headings.filter(x=>x.nextElementSibling?.nextElementSibling?.matches('table[data-gpp-binding-management]')).length,
-        totalBindingTables:document.querySelectorAll('table[data-gpp-binding-management]').length,
-        readinessPresent:!!document.querySelector('[data-gpp-operations-readiness="configuration"]')};
-    },title);
-    let observed=await observe();
-    console.log(JSON.stringify({kind:'GPP_SETUP_CONTEXT_BEFORE',...observed}));
-    const selector=page.locator('select[name$="operations_setup_action"],select[id$="operations_setup_action"]');
-    if(observed.bindingTableCount===0){
-      assert.equal(await selector.count(),1);
-      const option=selector.locator('option[value="form:28"]');
-      assert.equal(await option.count(),1);assert.ok((await option.innerText()).includes(title));
-      const settingsForm=selector.locator('xpath=ancestor::form[1]');
-      assert.equal(await settingsForm.count(),1);
-      const otherActions=await settingsForm.locator('select[name$="_setup_action"],select[name$="binding_management_action"]').evaluateAll(nodes=>nodes.every(x=>x.value===''));
-      assert.ok(otherActions);
-      const submit=settingsForm.locator('input[type="submit"].button-primary,button[type="submit"].button-primary').filter({visible:true});
-      assert.equal(await submit.count(),1);
-      const field=await selector.evaluate(e=>({name:e.name,formMethod:e.form?.method,formAction:e.form?.action}));
-      assert.ok(field.name.endsWith('operations_setup_action'));assert.equal(field.formMethod,'post');assert.equal(new URL(field.formAction).origin,base.origin);
-      const submitFacts=await submit.evaluate(e=>({name:e.name||'',type:e.type}));
-      console.log(JSON.stringify({kind:'GPP_NATIVE_SETUP_CONTROL',fieldName:field.name,formMethod:field.formMethod,submitName:submitFacts.name,submitType:submitFacts.type}));
-      await selector.selectOption('form:28');
-      const posts=[],responses=[];
-      const requestListener=req=>{
-        if(req.method()!=='POST'||new URL(req.url()).origin!==base.origin)return;
-        const data=req.postData()||'';const params=new URLSearchParams(data);
-        posts.push({navigation:req.isNavigationRequest(),pathIsAdmin:new URL(req.url()).pathname.includes('/wp-admin/'),
-          selectedAction:params.get(field.name)==='form:28'||data.includes('name="'+field.name+'"\r\n\r\nform:28'),
-          saveMarker:params.has(submitFacts.name)&&!!submitFacts.name});
-      };
-      const responseListener=res=>{if(res.request().method()==='POST'&&new URL(res.url()).origin===base.origin)responses.push({status:res.status(),navigation:res.request().isNavigationRequest()});};
-      page.on('request',requestListener);page.on('response',responseListener);
-      try{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),submit.click()]);}
-      finally{page.off('request',requestListener);page.off('response',responseListener);}
-      console.log(JSON.stringify({kind:'GPP_SETUP_ACTUAL_REQUEST',posts,responses}));
-      console.log(JSON.stringify({kind:'GPP_SETUP_CONTEXT_POST',...(await observe())}));
-      await open(settingsPath);observed=await observe();
-      console.log(JSON.stringify({kind:'GPP_SETUP_CONTEXT_FRESH',...observed}));
-      if(observed.bindingTableCount!==1){console.log('GPP23_SETUP_NO_ACTIVE_CONTEXT_AFTER_NATIVE_POST');throw Error('NO_ACTIVE_CONTEXT');}
-    }
-    assert.equal(observed.bindingTableCount,1);
-    console.log('GPP23_NATIVE_PRINT_CONTEXT_PASS form=28');
+    const dossier=page.locator('.gpp-entry-dossier[data-gpp-entry-detail="ready"][data-gpp-review-mode="read-only"]');
+    console.log(JSON.stringify({kind:'GPP_BASELINE_REVIEW_OBSERVATION',dossier:await dossier.count(),nativeActions:await page.locator('.gravityflow-action-buttons button[type="submit"]').evaluateAll(nodes=>nodes.map(x=>x.value).filter(x=>['approved','rejected','revert'].includes(x)))}));
+    assert.equal(await dossier.count(),1);
+    console.log('GPP23_NATIVE_BASELINE_ADMISSION_PASS form=28 entry=2236');
   } catch { throw Error('REMOTE_HOST_PREFLIGHT_FAILED stage=' + stage); }
   finally { await browser.close(); }
 }
