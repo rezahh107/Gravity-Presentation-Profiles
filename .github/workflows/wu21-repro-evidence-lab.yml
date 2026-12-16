@@ -191,7 +191,7 @@ jobs:
               $fail("wp_login_url() escaped the root URL contract.");
           }
           if (! str_starts_with($urls["rest_url"], $expected . "/wp-json/")) {
-              $fail("rest_url() does not expose the rewrite-backed wp-json route required by Gravity Flow 3.1.0.");
+              $fail("rest_url() does not expose the rewrite-backed wp-json route required by the admitted Gravity Flow host.");
           }
           if (! str_starts_with($urls["gravityflow_inbox_admin_url"], $expected . "/wp-admin/") || str_contains($urls["gravityflow_inbox_admin_url"], "/wu21-wordpress")) {
               $fail("Gravity Flow Inbox admin_url() escaped the root URL contract.");
