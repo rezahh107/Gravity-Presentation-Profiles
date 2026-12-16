@@ -223,16 +223,23 @@ FILES
 }
 
 
-# Existing release lanes qualify the declared minimum-version baseline.
+# Generic selection verifies the declared floor and actual admitted identity.
 # The caller stages actually admitted inputs; no acquisition or fallback.
-release_select_host_baseline() {
+release_select_host_packages() {
     local root="$1" ids="$2" selected
     [[ -n "${GPP_HOST_PACKAGE_ROOT:-}" && -d "$GPP_HOST_PACKAGE_ROOT" && ! -L "$GPP_HOST_PACKAGE_ROOT" ]] || {
         release_fail 'Explicit admitted host package directory GPP_HOST_PACKAGE_ROOT is required.'
         return 1
     }
-    selected="$(php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" \
-        "$root/tests/fixtures/wu21-packages" "--selected-runtime=$ids" "$GPP_HOST_PACKAGE_ROOT")" || return 1
+    php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" \
+        "$root/tests/fixtures/wu21-packages" "--selected-runtime=$ids" "$GPP_HOST_PACKAGE_ROOT"
+}
+
+# Explicit baseline qualification only: never infer a floor-version witness from
+# a newer selected host. Behavioral smoke is not a floor-version witness.
+release_select_host_baseline() {
+    local root="$1" ids="$2" selected
+    selected="$(release_select_host_packages "$root" "$ids")" || return 1
     printf '%s' "$selected" | php -r '
         $s=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
         $c=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);
@@ -247,11 +254,15 @@ release_select_host_baseline() {
     ' "$root/release/compatibility.json"
 }
 
-release_install_selected_host_baseline() {
-    local root="$1" work="$2" plugins="$3" ids="$4"
+release_install_selected_host_packages() {
+    local root="$1" work="$2" plugins="$3" ids="$4" scope="${5:-selected}"
     local receipt id fields filename version size sha zip
     local -a packages
-    receipt="$(release_select_host_baseline "$root" "$ids")" || return 1
+    case "$scope" in
+        selected) receipt="$(release_select_host_packages "$root" "$ids")" || return 1 ;;
+        baseline) receipt="$(release_select_host_baseline "$root" "$ids")" || return 1 ;;
+        *) release_fail 'Unknown host qualification scope.'; return 1 ;;
+    esac
     IFS=',' read -r -a packages <<<"$ids"
     mkdir -p "$work" "$plugins" || return 1
     for id in "${packages[@]}"; do
@@ -279,9 +290,12 @@ release_install_selected_host_baseline() {
         }
     done
     printf '%s\n' "$receipt" > "$work/selected-packages.json" || return 1
-    echo "GPP_SELECTED_HOST_BASELINE_STAGED ids=$ids (identity, not runtime qualification)"
+    echo "GPP_SELECTED_HOST_STAGED ids=$ids scope=$scope (identity, not runtime qualification)"
 }
 
+release_install_selected_host_baseline() {
+    release_install_selected_host_packages "$1" "$2" "$3" "$4" baseline
+}
 
 # Existing WU21 probes consume these expected identity variables. Populate
 # them from the verified selection, not the historical package hashes.

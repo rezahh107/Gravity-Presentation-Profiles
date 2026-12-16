@@ -22,8 +22,13 @@ $fail = static function ( $message ) {
 	throw new RuntimeException( 'VISUAL_TEST_INFRASTRUCTURE_FAILURE: ' . $message );
 };
 
-if ( 'hello-elementor' !== get_option( 'stylesheet' ) || ! is_plugin_active( 'elementor/elementor.php' ) || ! is_plugin_active( 'elementor-pro/elementor-pro.php' ) || ! is_plugin_active( 'vazir-font-wp/vazir-font-wp.php' ) ) {
-	$fail( 'pinned Hello Elementor + Elementor + Elementor Pro + Vazir host is not active.' );
+if ( 'hello-elementor' !== get_option( 'stylesheet' ) || ! is_plugin_active( 'elementor/elementor.php' ) || ! is_plugin_active( 'vazir-font-wp/vazir-font-wp.php' ) ) {
+	$fail( 'pinned Hello Elementor + Free Elementor + Vazir host is not active.' );
+}
+$pro_registered = isset( get_plugins()['elementor-pro/elementor-pro.php'] );
+$pro_active = is_plugin_active( 'elementor-pro/elementor-pro.php' ) || is_plugin_active_for_network( 'elementor-pro/elementor-pro.php' ) || defined( 'ELEMENTOR_PRO_VERSION' );
+if ( $pro_registered || $pro_active || file_exists( WP_PLUGIN_DIR . '/elementor-pro/elementor-pro.php' ) ) {
+    $fail( 'Elementor Pro must be absent in the Free-only qualification host.' );
 }
 $registered_host_companions = array_values(
 	array_filter(
@@ -200,7 +205,6 @@ foreach ( $page_bindings as $family => $page_id ) {
 
 $theme         = wp_get_theme();
 $elementor     = get_file_data( WP_PLUGIN_DIR . '/elementor/elementor.php', array( 'version' => 'Version' ) );
-$elementor_pro = get_file_data( WP_PLUGIN_DIR . '/elementor-pro/elementor-pro.php', array( 'version' => 'Version' ) );
 $identity      = array(
 	'classification'             => 'INTEGRATED_SRWF_VISUAL_HOST',
 	'composition_authority'      => 'VERSIONED_ELEMENTOR_HOST_FIXTURE',
@@ -221,7 +225,7 @@ $identity      = array(
 	),
 	'hello_elementor'            => array( 'version' => $theme->get( 'Version' ), 'commit' => getenv( 'WU21_HELLO_COMMIT' ), 'expected_package_sha256' => getenv( 'WU21_HELLO_SHA256' ), 'actual_package_sha256' => getenv( 'WU21_HELLO_ACTUAL_SHA256' ) ),
 	'elementor'                  => array( 'version' => $elementor['version'], 'expected_package_sha256' => getenv( 'WU21_ELEMENTOR_SHA256' ), 'actual_package_sha256' => getenv( 'WU21_ELEMENTOR_ACTUAL_SHA256' ) ),
-	'elementor_pro'              => array( 'version' => $elementor_pro['version'], 'classification' => 'OWNER_SUPPLIED_MODIFIED_PACKAGE', 'expected_package_sha256' => getenv( 'WU21_ELEMENTOR_PRO_SHA256' ), 'actual_package_sha256' => getenv( 'WU21_ELEMENTOR_PRO_ACTUAL_SHA256' ) ),
+	'elementor_pro'              => array( 'registered' => $pro_registered, 'active' => $pro_active ),
 	'page_template'              => $contract['host_runtime']['page_template'],
 	'elementor_recognized'       => true,
 	'page_ids'                   => $page_ids,

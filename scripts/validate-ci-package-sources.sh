@@ -39,8 +39,10 @@ gpp_require_fixture_consumer() {
   [[ -f "$file" ]] || { echo "Missing CI package consumer: $rel" >&2; return 1; }
   local ids='gravityforms,gravityflow'
   [[ "$mode" != 'gf-only' ]] || ids='gravityforms'
-  grep -Eq "release_install_selected_host_baseline .* $ids[[:space:]]*$" "$file" || {
-    echo "$rel does not consume the shared selected minimum-version installer." >&2; return 1;
+  local installer=release_install_selected_host_baseline
+  [[ "$rel" != 'scripts/release/smoke-zip.sh' ]] || installer=release_install_selected_host_packages
+  grep -Eq "$installer .* $ids[[:space:]]*$" "$file" || {
+    echo "$rel does not consume its explicit shared selected host installer." >&2; return 1;
   }
   gpp_reject_package_network_fallback_file "$file"
   if grep -Eq 'gravityforms-3\.1\.1\.1-owner-supplied-source-package\.zip|gravityflow-3\.1\.0-owner-supplied-source-package\.zip' "$file"; then

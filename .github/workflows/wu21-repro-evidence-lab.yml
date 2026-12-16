@@ -54,11 +54,8 @@ jobs:
       WU21_BASE_URL: http://127.0.0.1:8080
       WU21_PERMALINK_STRUCTURE: '/%postname%/'
       WU21_ELEMENTOR_VERSION: '4.3.1'
-      WU21_ELEMENTOR_SHA256: 9e947ce507a6c76d22ec7c710da96b65ecc7da18703dc662a6940f5443491c8d
-      WU21_ELEMENTOR_SIZE: '23188841'
-      WU21_ELEMENTOR_PRO_VERSION: '4.3.0'
-      WU21_ELEMENTOR_PRO_SHA256: 4745d1688b8533aed8d4bfadbfa03f5ab007bbdfc6cfe705a01a48fbdf82bbe0
-      WU21_ELEMENTOR_PRO_SIZE: '3446055'
+      WU21_ELEMENTOR_SHA256: 582c6e512db2ef8b04d6dff5b583b71f91f83a41ddfe2adc05be2dc4dc987403
+      WU21_ELEMENTOR_SIZE: '23405733'
       WU21_HELLO_VERSION: '3.5.1'
       WU21_HELLO_COMMIT: e86d30a7d64b2ab59373422a14933bba3621ee04
       WU21_HELLO_SOURCE_PATH: /tmp/hello-theme
@@ -439,8 +436,6 @@ jobs:
           const checks=[
             ['Elementor version',env.WU21_ELEMENTOR_VERSION,contract.elementor.version],
             ['Elementor SHA-256',env.WU21_ELEMENTOR_SHA256,contract.elementor.sha256],
-            ['Elementor Pro version',env.WU21_ELEMENTOR_PRO_VERSION,contract.elementor_pro.version],
-            ['Elementor Pro SHA-256',env.WU21_ELEMENTOR_PRO_SHA256,contract.elementor_pro.sha256],
             ['Hello Elementor version',env.WU21_HELLO_VERSION,contract.hello_elementor.version],
             ['Hello Elementor commit',env.WU21_HELLO_COMMIT,contract.hello_elementor.commit],
             ['Hello Elementor SHA-256',env.WU21_HELLO_SHA256,contract.hello_elementor.sha256],
@@ -450,18 +445,13 @@ jobs:
           ];
           for(const [name,actual,expected] of checks) if(actual!==expected) throw new Error(`VISUAL_TEST_INFRASTRUCTURE_FAILURE: ${name} workflow/contract identity mismatch.`);
           NODE
-          fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root" --runtime=elementor,elementor-pro
-          cp "$fixture_root/elementor-4.3.1-owner-supplied-source-package.zip" /tmp/elementor.zip
-          cp "$fixture_root/elementor-pro-4.3.0-owner-supplied-modified-package.zip" /tmp/elementor-pro.zip
+          # Verified publisher Free distribution; no alternate source.
+          curl -L --fail --retry 3 -o /tmp/elementor.zip "https://github.com/elementor/elementor/releases/download/$WU21_ELEMENTOR_VERSION/elementor-$WU21_ELEMENTOR_VERSION.zip"
           curl -L --fail --retry 3 -o /tmp/hello-elementor.tar.gz "https://github.com/elementor/hello-theme/archive/$WU21_HELLO_COMMIT.tar.gz"
           export WU21_ELEMENTOR_ACTUAL_SHA256="$(sha256sum /tmp/elementor.zip | cut -d' ' -f1)"
-          export WU21_ELEMENTOR_PRO_ACTUAL_SHA256="$(sha256sum /tmp/elementor-pro.zip | cut -d' ' -f1)"
           export WU21_HELLO_ACTUAL_SHA256="$(sha256sum /tmp/hello-elementor.tar.gz | cut -d' ' -f1)"
           test "$(stat -c '%s' /tmp/elementor.zip)" = "$WU21_ELEMENTOR_SIZE"
-          test "$(stat -c '%s' /tmp/elementor-pro.zip)" = "$WU21_ELEMENTOR_PRO_SIZE"
           test "$WU21_ELEMENTOR_ACTUAL_SHA256" = "$WU21_ELEMENTOR_SHA256"
-          test "$WU21_ELEMENTOR_PRO_ACTUAL_SHA256" = "$WU21_ELEMENTOR_PRO_SHA256"
           test "$WU21_HELLO_ACTUAL_SHA256" = "$WU21_HELLO_SHA256"
 
           rm -rf "$WU21_VAZIR_SOURCE_PATH" "$WU21_DESIGN_AUTHORITY_DIR" "$WU21_WP_PATH/wp-content/plugins/vazir-font-wp"
@@ -513,7 +503,6 @@ jobs:
           NODE
 
           unzip -q /tmp/elementor.zip -d "$WU21_WP_PATH/wp-content/plugins"
-          unzip -q /tmp/elementor-pro.zip -d "$WU21_WP_PATH/wp-content/plugins"
           mkdir -p "$WU21_HELLO_SOURCE_PATH"
           tar -xzf /tmp/hello-elementor.tar.gz -C "$WU21_HELLO_SOURCE_PATH" --strip-components=1
           # The commit-pinned GitHub archive is SOURCE, not a distributable
@@ -533,20 +522,18 @@ jobs:
           mv "$hello_built" "$WU21_WP_PATH/wp-content/themes/hello-elementor"
           php "$WU21_WP_CLI" config set WP_HTTP_BLOCK_EXTERNAL true --raw --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" config set WP_ACCESSIBLE_HOSTS '127.0.0.1,localhost' --path="$WU21_WP_PATH"
-          WU21_EXPECTED_ELEMENTOR_VERSION="$WU21_ELEMENTOR_VERSION" WU21_EXPECTED_ELEMENTOR_PRO_VERSION="$WU21_ELEMENTOR_PRO_VERSION" WU21_EXPECTED_HELLO_VERSION="$WU21_HELLO_VERSION" php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
+          WU21_EXPECTED_ELEMENTOR_VERSION="$WU21_ELEMENTOR_VERSION" WU21_EXPECTED_HELLO_VERSION="$WU21_HELLO_VERSION" php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
           $elementor = get_file_data(WP_PLUGIN_DIR . "/elementor/elementor.php", ["version" => "Version"]);
-          $elementor_pro = get_file_data(WP_PLUGIN_DIR . "/elementor-pro/elementor-pro.php", ["version" => "Version"]);
           $hello = wp_get_theme("hello-elementor");
           if (
               $elementor["version"] !== getenv("WU21_EXPECTED_ELEMENTOR_VERSION")
-              || $elementor_pro["version"] !== getenv("WU21_EXPECTED_ELEMENTOR_PRO_VERSION")
+              || file_exists(WP_PLUGIN_DIR . "/elementor-pro/elementor-pro.php")
               || $hello->get("Version") !== getenv("WU21_EXPECTED_HELLO_VERSION")
           ) {
-              throw new RuntimeException("Pinned Elementor/Elementor Pro/Hello package identity mismatch.");
+              throw new RuntimeException("Pinned Free Elementor/Hello package identity mismatch or Pro unexpectedly installed.");
           }
           '
           php "$WU21_WP_CLI" plugin activate elementor --path="$WU21_WP_PATH"
-          php "$WU21_WP_CLI" plugin activate elementor-pro --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" plugin activate vazir-font-wp/vazir-font-wp.php --path="$WU21_WP_PATH"
           WU21_EXPECTED_VAZIR_VERSION="$WU21_VAZIR_PLUGIN_VERSION" php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
           $plugin = get_file_data(WP_PLUGIN_DIR . "/vazir-font-wp/vazir-font-wp.php", ["version" => "Version"]);

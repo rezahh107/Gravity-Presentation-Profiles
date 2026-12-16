@@ -21,13 +21,15 @@ const authenticHost={
   vazir_font:vazir,
   hello_elementor:{version:hostContract.hello_elementor.version,commit:hostContract.hello_elementor.commit,expected_package_sha256:hostContract.hello_elementor.sha256,actual_package_sha256:hostContract.hello_elementor.sha256},
   elementor:{version:hostContract.elementor.version,expected_package_sha256:hostContract.elementor.sha256,actual_package_sha256:hostContract.elementor.sha256},
-  elementor_pro:{version:hostContract.elementor_pro.version,classification:hostContract.elementor_pro.classification,expected_package_sha256:hostContract.elementor_pro.sha256,actual_package_sha256:hostContract.elementor_pro.sha256},
+  elementor_pro:{registered:false,active:false},
 };
 assert.doesNotThrow(()=>assertIntegratedHostIdentity(authenticHost,hostContract));
 const wrongHash=structuredClone(authenticHost);wrongHash.elementor.actual_package_sha256='0'.repeat(64);
 assert.throws(()=>assertIntegratedHostIdentity(wrongHash,hostContract),/Elementor SHA-256/);
-const wrongPro=structuredClone(authenticHost);wrongPro.elementor_pro.version='0.0.0';
-assert.throws(()=>assertIntegratedHostIdentity(wrongPro,hostContract),/Elementor Pro version/);
+for(const mutation of [{registered:true,active:false},{registered:false,active:true},undefined]) {
+  const wrongPro=structuredClone(authenticHost);wrongPro.elementor_pro=mutation;
+  assert.throws(()=>assertIntegratedHostIdentity(wrongPro,hostContract),/Elementor Pro absence/);
+}
 const wrongTemplate=structuredClone(authenticHost);wrongTemplate.page_template='elementor_canvas';
 assert.throws(()=>assertIntegratedHostIdentity(wrongTemplate,hostContract),/page template/);
 const companion=structuredClone(authenticHost);companion.srwf_host_companion_active=true;

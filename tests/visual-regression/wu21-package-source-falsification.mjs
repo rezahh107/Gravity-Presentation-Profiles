@@ -51,7 +51,9 @@ for (const mode of ['--runtime=','--runtime=unknown','--runtime=gravityforms,gra
 const workflow=fs.readFileSync('.github/workflows/wu21-repro-evidence-lab.yml','utf8');
 assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'legacy WU21 consumer must not gain an unvalidated direct acquisition path');
 assert.match(workflow,/WU21_PACKAGE_FIXTURE_DIR: tests\/fixtures\/wu21-packages/);
-for(const id of ['elementor','elementor-pro']) assert.ok(workflow.includes(expected[id].filename));
+for(const id of ['elementor','elementor-pro']) assert.ok(!workflow.includes(expected[id].filename),'historical visual packages must not be executed');
+assert.ok(workflow.includes('https://github.com/elementor/elementor/releases/download/'));
+assert.doesNotMatch(workflow,/plugin activate elementor-pro/);
 assert.match(workflow,/release_install_selected_host_baseline .* gravityforms,gravityflow/);
 for(const id of ['gravityforms','gravityflow']) assert.ok(!workflow.includes(expected[id].filename));
 assert.doesNotMatch(workflow,/download if missing|package fallback/i,'workflow must not declare a package network fallback');
@@ -144,9 +146,9 @@ fixtures.selected_packages=[makeZip('gravityforms','3.1.1.1','clean-baseline-gf.
 const writeBaseline=()=>fs.writeFileSync(path.join(hist,'manifest.json'),JSON.stringify(fixtures));
 writeBaseline();
 let seq=0;
-const install=(ids='gravityforms,gravityflow',env=input)=>{
+const install=(ids='gravityforms,gravityflow',env=input,scope='baseline')=>{
   const output=path.join(tmp,'install-'+(++seq));fs.mkdirSync(output);
-  const result=spawnSync('bash',['-c','source scripts/release/release-lib.sh; release_install_selected_host_baseline "$1" "$2" "$3" "$4"','test',repoFixture,path.join(output,'work'),path.join(output,'plugins'),ids],{encoding:'utf8',env:{...process.env,GPP_HOST_PACKAGE_ROOT:env}});
+  const result=spawnSync('bash',['-c','source scripts/release/release-lib.sh; release_install_selected_host_packages "$1" "$2" "$3" "$4" "$5"','test',repoFixture,path.join(output,'work'),path.join(output,'plugins'),ids,scope],{encoding:'utf8',env:{...process.env,GPP_HOST_PACKAGE_ROOT:env}});
   return {result,output};
 };
 const pass=install();assert.equal(pass.result.status,0,pass.result.stderr);
@@ -160,6 +162,12 @@ assert.equal(install('gravityforms,gravityflow','').result.status,1);
 const baseFlow=fixtures.selected_packages[1];
 fixtures.selected_packages[1]=makeZip('gravityflow','3.1.2','newer-flow.zip');writeBaseline();
 assert.match(install().result.stderr,/does not cover the current minimum-version qualification lane/);
+const newer=install('gravityforms,gravityflow',input,'selected');
+assert.equal(newer.result.status,0,newer.result.stderr);
+assert.equal(JSON.parse(fs.readFileSync(path.join(newer.output,'work','selected-packages.json'),'utf8')).gravityflow.version,'3.1.2');
+assert.equal(install('gravityforms,gravityflow',input,'unknown').result.status,1);
+fixtures.selected_packages[1]=makeZip('gravityflow','3.0.9','below-floor-flow.zip');writeBaseline();
+assert.match(install('gravityforms,gravityflow',input,'selected').result.stderr,/compatibility minimum/);
 fixtures.selected_packages[1]=makeZip('gravityflow','3.1.0','wrong-header.zip','3.1.2');writeBaseline();
 assert.match(install().result.stderr,/Installed host version header mismatch/);
 fixtures.selected_packages[1]=baseFlow;writeBaseline();

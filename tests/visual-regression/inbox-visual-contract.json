@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.3.1",
+  "schema_version": "1.3.2",
   "mode": "PREVIEW_DIAGNOSTIC",
   "approved_visual_contract_activated": false,
   "comparator": {
@@ -34,12 +34,11 @@
     },
     "elementor": {
       "version": "4.3.1",
-      "sha256": "9e947ce507a6c76d22ec7c710da96b65ecc7da18703dc662a6940f5443491c8d"
+      "sha256": "582c6e512db2ef8b04d6dff5b583b71f91f83a41ddfe2adc05be2dc4dc987403"
     },
     "elementor_pro": {
-      "version": "4.3.0",
-      "sha256": "4745d1688b8533aed8d4bfadbfa03f5ab007bbdfc6cfe705a01a48fbdf82bbe0",
-      "classification": "OWNER_SUPPLIED_MODIFIED_PACKAGE"
+      "registered": false,
+      "active": false
     },
     "srwf_host_companion_active": false,
     "srwf_host_companion_registered": false,
