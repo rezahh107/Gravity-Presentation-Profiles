@@ -177,7 +177,11 @@ async function main() {
       assert.ok(cells['1']&&cells['3']&&cells['6']);assert.equal(cells['3'],'GPP23-SYN-002');
       stage='NATIVE_DETAIL_TARGET';
       const links=observation.links.filter(x=>x.nativeClass&&x.same&&x.form==='28'&&x.entry===String(id)&&x.view==='entry');
-      assert.equal(links.length,1);
+      // Native Grid repeats the same authorized entry link in every cell.
+      // Require a nonempty set and agreement of every native entry-link identity.
+      assert.ok(links.length>=1);
+      assert.equal(links.length,observation.links.filter(x=>x.nativeClass).length);
+      console.log('GPP23_NATIVE_DETAIL_TARGET_PARITY_PASS links='+links.length);
       return {name:cells['1'],nid:cells['3'],school:cells['6']};
     }
     let expected;
