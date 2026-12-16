@@ -33,6 +33,13 @@ function wpEval(code) {
 const manifest = JSON.parse(wpEval('echo wp_json_encode(get_option("gpp_wu19_fixture_manifest"), JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);'));
 if (!manifest?.alpha?.entry_id) throw new Error('WU03 print fixture manifest is incomplete.');
 const alpha = manifest.alpha;
+const observedHost = JSON.parse(wpEval(
+  'if (!class_exists("GFForms") || !defined("GRAVITY_FLOW_VERSION")) throw new RuntimeException("Native Gravity host unavailable."); echo wp_json_encode(["gravity_forms"=>GFForms::$version,"gravity_flow"=>GRAVITY_FLOW_VERSION]);'
+));
+if (!process.env.WU21_GF_VERSION || !process.env.WU21_FLOW_VERSION ||
+    observedHost.gravity_forms !== process.env.WU21_GF_VERSION ||
+    observedHost.gravity_flow !== process.env.WU21_FLOW_VERSION)
+  throw new Error('Observed native host does not match the admitted package selection');
 
 // WP-CLI eval is a separate request lifecycle and is not authoritative for
 // hooks registered later in an HTTP Print request. Use it only for immutable
@@ -201,8 +208,8 @@ const evidence = {
   ],
   runtime: {
     wordpress: '6.8.3',
-    gravity_forms: process.env.WU21_GF_VERSION,
-    gravity_flow: process.env.WU21_FLOW_VERSION,
+    gravity_forms: observedHost.gravity_forms,
+    gravity_flow: observedHost.gravity_flow,
     node: process.version,
     playwright: playwrightVersion,
     dossier_css_sha256: cssSha256,

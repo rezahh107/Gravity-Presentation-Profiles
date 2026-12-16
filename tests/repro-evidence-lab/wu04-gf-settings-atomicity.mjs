@@ -497,6 +497,13 @@ const outcome = classifyAtomicity({
 const qualificationProcessExitCode = qualificationExitCode(outcome);
 const qualificationProcessStatus = qualificationStatus(outcome);
 
+const observedHost = JSON.parse(wpEval(
+  'if (!class_exists("GFForms") || !defined("GRAVITY_FLOW_VERSION")) throw new RuntimeException("Native Gravity host unavailable."); echo wp_json_encode(["gravity_forms"=>GFForms::$version,"gravity_flow"=>GRAVITY_FLOW_VERSION]);'
+));
+if (!process.env.WU21_GF_VERSION || !process.env.WU21_FLOW_VERSION ||
+    observedHost.gravity_forms !== process.env.WU21_GF_VERSION ||
+    observedHost.gravity_flow !== process.env.WU21_FLOW_VERSION)
+  throw new Error('Observed native host does not match the admitted package selection');
 const evidence = {
   schema_version: '1.2.0',
   work_unit: 'GPP-RP-WU-04-GF-SETTINGS-ATOMICITY',
@@ -507,8 +514,8 @@ const evidence = {
   non_goals: ['production transaction repair', 'controller-only testing', 'settings UI redesign'],
   runtime: {
     wordpress: '7.1.1',
-    gravity_forms: process.env.WU21_GF_VERSION,
-    gravity_flow: process.env.WU21_FLOW_VERSION,
+    gravity_forms: observedHost.gravity_forms,
+    gravity_flow: observedHost.gravity_flow,
     node: process.version,
     playwright: playwrightVersion,
   },
