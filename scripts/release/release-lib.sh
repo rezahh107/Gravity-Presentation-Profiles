@@ -281,3 +281,17 @@ release_install_selected_host_baseline() {
     printf '%s\n' "$receipt" > "$work/selected-packages.json" || return 1
     echo "GPP_SELECTED_HOST_BASELINE_STAGED ids=$ids (identity, not runtime qualification)"
 }
+
+
+# Existing WU21 probes consume these expected identity variables. Populate
+# them from the verified selection, not the historical package hashes.
+release_emit_wu21_host_identity() {
+    php -r '
+        $s=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);
+        foreach (["gravityforms"=>"GF","gravityflow"=>"FLOW"] as $id=>$prefix) {
+            $p=$s[$id]??null;
+            if (!is_array($p) || !preg_match("/^[a-f0-9]{64}$/D",$p["sha256"]??"") || !is_int($p["size_bytes"]??null)) exit(1);
+            printf("WU21_%s_SHA256=%s\nWU21_%s_SIZE=%d\n",$prefix,$p["sha256"],$prefix,$p["size_bytes"]);
+        }
+    ' "$1"
+}

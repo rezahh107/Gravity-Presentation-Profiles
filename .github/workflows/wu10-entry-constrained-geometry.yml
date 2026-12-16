@@ -97,6 +97,7 @@ jobs:
           set -euo pipefail
           source scripts/release/release-lib.sh
           release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_emit_wu21_host_identity "$WU21_PACKAGE_DIR/selected-packages.json" >> "$GITHUB_ENV"
 
       - name: Build authentic WU18 Entry Detail fixture
         shell: bash
