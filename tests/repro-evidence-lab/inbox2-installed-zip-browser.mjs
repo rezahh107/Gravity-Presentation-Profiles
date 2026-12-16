@@ -30,6 +30,7 @@ const browser = await chromium.launch({headless: true});
 const report = {status: 'FAIL', fixtureVersion: fixture.version, installedVersion: null, checks};
 const errors = [], assets = [], failedRequests = [];
 let primaryExecutionError;
+let retainedDetailFailure;
 try {
   const context = await browser.newContext({viewport: {width: 390, height: 844}});
   const probeUrl = new URL(env.GPP_INBOX2_HTTP_PROBE_URL);
@@ -584,12 +585,119 @@ try {
   assert.equal(native.searchParams.get('view'), 'entry');
   assert.equal(Number(native.searchParams.get('id')), fixture.form_id);
   assert.ok(received.includes(Number(native.searchParams.get('lid'))));
-  await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.locator('a[data-ciq2-detail]').first().click()]);
-  assert.equal(new URL(page.url()).searchParams.get('view'), 'entry');
-  await page.locator('.gravityflow_workflow_detail').waitFor({timeout: 15000});
+  const [detailResponse] = await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.locator('a[data-ciq2-detail]').first().click()]);
+  assert.equal(detailResponse?.status(), 200);
+  const landed = new URL(page.url());
+  assert.equal(landed.origin, native.origin);
+  for (const key of ['page', 'view', 'id', 'lid']) assert.equal(landed.searchParams.get(key), native.searchParams.get(key));
+  try {
+    // The host may float children out of a zero-height wrapper. Qualify
+    // the actual native content and controls, not the wrapper's box.
+    const entryId = Number(native.searchParams.get('lid'));
+    const expectedId = fixture.expected_final_cells[String(entryId)]?.national_id?.trim();
+    assert.ok(expectedId, 'Independent native task oracle lacks national ID');
+    const root = page.locator('.gravityflow_workflow_detail');
+    assert.equal(await root.count(), 1);
+    const table = root.locator('.entry-detail-view');
+    await table.waitFor({state:'visible', timeout:15000});
+    const heading = table.locator('thead th').first();
+    await heading.waitFor({state:'visible'});
+    const headingText = await heading.innerText();
+    assert.match(headingText, new RegExp('(^|\\D)' + entryId + '(\\D|$)'), 'Native detail heading has wrong entry identity');
+    const nationalId = table.getByText(expectedId, {exact:true});
+    await nationalId.waitFor({state:'visible',timeout:15000});
+    await nationalId.scrollIntoViewIfNeeded();
+    assert.ok(await nationalId.evaluate(el => {
+      for (let n=el;n;n=n.parentElement) {
+        const s=getComputedStyle(n);
+        if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0) return false;
+      }
+      const range=document.createRange(); range.selectNodeContents(el);
+      return [...range.getClientRects()].some(r=>{
+        const x=(r.left+r.right)/2, y=(r.top+r.bottom)/2;
+        return r.width>0&&r.height>0&&x>=0&&y>=0&&x<innerWidth&&y<innerHeight&&el.contains(document.elementFromPoint(x,y));
+      });
+    }), 'Expected entry value is clipped or covered');
+    const buttons = root.locator('.gravityflow-action-buttons').locator('button:visible,input[type="submit"]:visible,input[type="button"]:visible');
+    assert.ok(await buttons.count() >= 2, 'Expected native approval controls missing');
+    for (const control of await buttons.all()) {
+      assert.ok(await control.isEnabled(), 'Native approval control disabled');
+      await control.click({trial:true,timeout:5000});
+    }
+    report.entry_detail_behavior={entryId,expectedValueVisible:true,approvalControlsActionable:await buttons.count(),
+      wrapperHeight:await root.evaluate(el=>el.getBoundingClientRect().height),status:'PASS'};
+  } catch (detailFailure) {
+    // Diagnostic only: preserve the original behavioral assertion and failure.
+    // Compare the same synthetic actor and native route with/without GPP.
+    const observeDetail = async p => p.evaluate(() => {
+      const summarize = node => {
+        if (!node) return null;
+        const cs = getComputedStyle(node), rect = node.getBoundingClientRect();
+        return {tag:node.tagName,id:node.id,className:String(node.className),hidden:node.hidden,
+          display:cs.display,visibility:cs.visibility,opacity:cs.opacity,
+          width:rect.width,height:rect.height,inline:node.getAttribute('style')};
+      };
+      const root = document.querySelector('.gravityflow_workflow_detail');
+      const chain = [];
+      for(let node=root;node;node=node.parentElement) chain.push(summarize(node));
+      const matches=[];
+      for(const sheet of document.styleSheets) {
+        try {
+          const walk = rules => {
+            for(const rule of rules) {
+              if(rule.selectorText && rule.style && /(?:display|visibility|height|opacity)\s*:/.test(rule.style.cssText)) {
+                for(let node=root;node;node=node.parentElement) {
+                  try {if(node.matches(rule.selectorText)) matches.push({node:node.tagName,id:node.id,selector:rule.selectorText,style:rule.style.cssText,source:sheet.href});} catch {}
+                }
+              }
+              if(rule.cssRules) walk(rule.cssRules);
+            }
+          };
+          walk(sheet.cssRules);
+        } catch {}
+      }
+      return {url:location.href,chain,matchedRules:matches.slice(0,120),form:summarize(root?.querySelector('form')),
+        action:summarize(root?.querySelector('.gravityflow-action-buttons')),
+        dossier:summarize(root?.querySelector('.gpp-entry-dossier')),
+        poststuff:summarize(root?.querySelector('#poststuff')),postBody:summarize(root?.querySelector('#post-body')),
+        content:summarize(root?.querySelector('#post-body-content')),entryView:summarize(root?.querySelector('.entry-detail-view')),
+        sidebar:summarize(root?.querySelector('#postbox-container-1')),
+        rootTextLength:root?.innerText.length ?? 0};
+    });
+    try {
+      report.detail_visibility_discriminator={with_gpp:await observeDetail(page)};
+      const targetUrl=page.url();
+      assert.equal(new URL(targetUrl).origin,env.WU21_BASE_URL);
+      const plugin='gravity-presentation-profiles/gravity-presentation-profiles.php';
+      const originalActive=JSON.parse(wp('echo wp_json_encode(array_values(get_option("active_plugins")));'));
+      assert.ok(originalActive.includes(plugin));
+      try {
+        wp('deactivate_plugins("'+plugin+'");');
+        const active=JSON.parse(wp('echo wp_json_encode(array_values(get_option("active_plugins")));'));
+        assert.ok(!active.includes(plugin));
+        const bare=await context.newPage();
+        try {
+          const response=await bare.goto(targetUrl,{waitUntil:'networkidle'});
+          report.detail_visibility_discriminator.without_gpp={status:response?.status(),...await observeDetail(bare)};
+        } finally {await bare.close();}
+      } finally {
+        wp('activate_plugin("'+plugin+'");');
+        assert.deepEqual(JSON.parse(wp('echo wp_json_encode(array_values(get_option("active_plugins")));')).sort(),originalActive.sort());
+      }
+    } catch (diagnosticError) {
+      report.detail_visibility_discriminator_error=String(diagnosticError?.stack||diagnosticError);
+    }
+    // A failed behavioral assertion remains a qualification failure.
+    // Continue independent controls only where the actual table/action are
+    // present in this authenticated route. Never count a failed check 22 as PASS.
+    retainedDetailFailure=detailFailure;
+    await page.locator('.gravityflow_workflow_detail .entry-detail-view').waitFor({state:'visible',timeout:15000});
+    await page.locator('.gravityflow_workflow_detail .gravityflow-action-buttons').waitFor({state:'visible',timeout:15000});
+    report.independent_remainder_after_entry_detail_behavior_failure=true;
+  }
   const detailText = await page.locator('.gravityflow_workflow_detail').innerText();
   assert.doesNotMatch(detailText, /You don't have permission to view this entry\./);
-  checks.push('authentic_native_entry_detail_renderer_and_navigation');
+  if(!retainedDetailFailure) checks.push('authentic_native_entry_detail_renderer_and_navigation');
 
   await page.goBack({waitUntil: 'domcontentloaded'});
   await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'current');
@@ -814,9 +922,10 @@ try {
   }
   assert.deepEqual(errors, []);
   checks.push('no_page_javascript_exceptions');
+  if(retainedDetailFailure) throw retainedDetailFailure;
   report.status = 'PASS';
 } catch (error) {
-  primaryExecutionError=error;
+  primaryExecutionError=retainedDetailFailure && retainedDetailFailure!==error ? preserveFailures(retainedDetailFailure,[error]) : error;
   report.error = String(error?.stack || error);
   report.failure_evidence = failureEvidence(error);
   console.error('GPP_INBOX2_FAILURE_DIAGNOSTICS ' + JSON.stringify({

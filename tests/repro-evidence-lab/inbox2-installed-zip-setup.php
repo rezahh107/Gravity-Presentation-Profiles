@@ -18,8 +18,13 @@ $assert( is_string( $expected_version ) && preg_match( '/^(0|[1-9][0-9]*)\.(0|[1
 $addon = \GravityPresentationProfiles\GravityForms\AddOn::get_instance();
 $version_property = new ReflectionProperty( $addon, '_version' );
 $assert( $expected_version === $header['version'] && $expected_version === $version_property->getValue( $addon ), 'VERSION_IDENTITY_MISMATCH' );
-$assert( defined( 'GRAVITY_FLOW_VERSION' )
-    && '3.1.0' === GRAVITY_FLOW_VERSION && shortcode_exists( 'gpp_inbox_2' ), 'BOOTSTRAP_OR_HOST_UNSUPPORTED' );
+// Historical WU21 keeps its exact 3.1.0 default. Independent host
+// exploration must explicitly supply the selected, hash-verified version.
+$expected_flow = getenv( 'GPP_INBOX2_EXPECTED_FLOW_VERSION' );
+$expected_flow = false === $expected_flow ? '3.1.0' : $expected_flow;
+$assert( is_string( $expected_flow ) && preg_match( '/^[0-9]+\.[0-9]+\.[0-9]+$/D', $expected_flow )
+    && defined( 'GRAVITY_FLOW_VERSION' ) && $expected_flow === GRAVITY_FLOW_VERSION
+    && shortcode_exists( 'gpp_inbox_2' ), 'BOOTSTRAP_OR_HOST_UNSUPPORTED' );
 $assert( ! file_exists( WPMU_PLUGIN_DIR . '/wu21-lab-plugin.php' ), 'TEST_MU_PLUGIN_STILL_PRESENT' );
 $form_id = (int) $manifest['forms'][0]['form_id'];
 // The shared WU21 fixture distributes 25 entries across two forms. Add only
@@ -67,9 +72,11 @@ $assert( is_array( $contract ) && count( $contract['column_ids'] ?? array() ) ==
 $args = apply_filters( 'gravityflow_inbox_args', array_merge( Gravity_Flow_Inbox::get_defaults(), array(
     'form_id' => $form_id, 'paging' => array( 'offset' => 0, 'page_size' => 2001 ),
 ) ) );
-$total = 0;
+$total = -1;
 $native = Gravity_Flow_API::get_inbox_entries( $args, $total );
-$assert( is_array( $native ) && count( $native ) >= 25 && (int) $total <= 2000,
+$assert( is_array( $native ) && count( $native ) >= 25
+    && ( is_int( $total ) || ( is_string( $total ) && preg_match( '/^[1-9][0-9]*$/D', $total ) ) )
+    && (int) $total === count( $native ) && (int) $total <= 2000,
     'NATIVE_AUTHORIZED_PAGING_TASKS_MISSING' );
 $ordered = $native;
 usort( $ordered, static function ( $a, $b ) {
@@ -79,6 +86,12 @@ usort( $ordered, static function ( $a, $b ) {
 $expected_fifo_ids = array_map( 'intval', array_column( $ordered, 'id' ) );
 $ids = array_map( 'intval', array_column( $native, 'id' ) );
 sort( $ids, SORT_NUMERIC );
+$seeded_ids = array_merge( array_map( static function ( $record ) { return (int) $record['entry_id']; },
+    array_filter( $manifest['entry_records'], static function ( $record ) use ( $form_id ) {
+        return (int) $record['form_id'] === $form_id;
+    } ) ), $extra['ids'] );
+sort( $seeded_ids, SORT_NUMERIC );
+$assert( $ids === $seeded_ids && count( array_unique( $ids ) ) === count( $ids ), 'NATIVE_SEEDED_MEMBERSHIP_MISMATCH' );
 // Independent direct Native Task Model oracle for the exact final cell texts.
 // No Entry field reads and no GPP Inbox2Shortcode private helper is invoked.
 $model = gravity_flow()->container()->get( \Gravity_Flow\Gravity_Flow\Inbox\Inbox_Service_Provider::TASK_MODEL );
@@ -139,7 +152,7 @@ $multi_page = wp_insert_post( array(
 ), true );
 $assert( ! is_wp_error( $multi_page ) && (int) $multi_page > 0, 'MULTI_SHORTCODE_PAGE_NOT_CREATED' );
 $fixture = array(
-    'status' => 'SETUP_PASS', 'version' => $header['version'],
+    'status' => 'SETUP_PASS', 'version' => $header['version'], 'gravity_flow' => GRAVITY_FLOW_VERSION,
     'url' => get_permalink( (int) $page_id ), 'multi_url' => get_permalink( (int) $multi_page ), 'page_id' => (int) $page_id,
     'form_id' => $form_id, 'native_page_id' => $native_page,
     'operator_id' => $operator, 'viewer_id' => (int) $manifest['viewer']['id'],
