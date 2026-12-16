@@ -104,6 +104,20 @@ async function main() {
     const saveFacts=await nativeSave.evaluate(b=>({name:b.name,value:b.value,formId:b.form?.id,insideForm:b.closest('form')===b.form,action:b.formAction||b.form?.action}));
     assert.equal(saveFacts.name,'gform-settings-save');assert.equal(saveFacts.value,'save');assert.equal(saveFacts.formId,observed.formId);
     console.log(JSON.stringify({kind:'GPP_NATIVE_SAVE_SUBMITTER',name:saveFacts.name,value:saveFacts.value,insideForm:saveFacts.insideForm,formMatch:true}));
+    function postedField(req,key){
+      const data=req.postData()||'',type=req.headers()['content-type']||'';
+      if(!type.includes('multipart/form-data'))return new URLSearchParams(data).get(key);
+      const boundary=type.match(/boundary=(?:"([^"]+)"|([^;\s]+))/);
+      if(!boundary)return null;
+      const parts=data.split('--'+(boundary[1]||boundary[2]));
+      const values=[];
+      for(const part of parts){
+        const split=part.indexOf('\r\n\r\n');if(split<0)continue;
+        const header=part.slice(0,split),name=header.match(/(?:^|;)\s*name="([^"]+)"/m);
+        if(name?.[1]===key)values.push(part.slice(split+4).replace(/\r\n$/,''));
+      }
+      return values.length===1?values[0]:null;
+    }
     async function saveAction(select,stageName){
       stage=stageName;
       const field=await select.evaluate(e=>({name:e.name,formId:e.form?.id,action:e.form?.action}));
@@ -111,17 +125,19 @@ async function main() {
       const others=await page.locator('select[name$="_setup_action"],select[name$="binding_management_action"]').evaluateAll((nodes,name)=>nodes.filter(x=>x.name!==name).every(x=>x.value===''),field.name);
       assert.ok(others);
       await select.selectOption('form:28');
-      const posts=[],listener=req=>{if(req.method()!=='POST'||!req.isNavigationRequest()||new URL(req.url()).origin!==base.origin)return;const p=new URLSearchParams(req.postData()||'');posts.push({action:p.get(field.name)==='form:28',nativeSave:p.get('gform-settings-save')==='save',noncePresent:!!p.get('gform_settings_save_nonce')})};
+      const posts=[],listener=req=>{if(req.method()!=='POST'||!req.isNavigationRequest()||new URL(req.url()).origin!==base.origin)return;posts.push({action:postedField(req,field.name)==='form:28',nativeSave:postedField(req,'gform-settings-save')==='save',noncePresent:!!postedField(req,'gform_settings_save_nonce')})};
       page.on('request',listener);
       try{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),nativeSave.click()]);}finally{page.off('request',listener);}
       console.log(JSON.stringify({kind:'GPP_NATIVE_SAVE_POST',stage,posts}));
       assert.deepEqual(posts,[{action:true,nativeSave:true,noncePresent:true}]);
     }
+    console.log(JSON.stringify({kind:'GPP23_NATIVE_PRINT_CONTEXT_BEFORE',count:await exactContext().count()}));
     if(await exactContext().count()===0){
       await saveAction(selector,'GPP_NATIVE_PRINT_SETUP');
       await open(settingsPath);
     }
     stage='GPP_PRINT_CONTEXT_READBACK';
+    console.log(JSON.stringify({kind:'GPP23_NATIVE_PRINT_CONTEXT_AFTER',count:await exactContext().count()}));
     assert.equal(await exactContext().count(),1);
     const {bindingRow,findRowMappingAction}=await import('./gpp18-connected-admin-browser.mjs');
     await bindingRow(page,title,'student.national_id');
@@ -140,7 +156,7 @@ async function main() {
         const apply=row.locator('button[name="gpp_binding_row_action"]');
         assert.equal(await apply.count(),1);assert.equal(await apply.getAttribute('value'),action.token);
         await sel.selectOption(action.value);
-        const posts=[],listener=req=>{if(req.method()!=='POST'||!req.isNavigationRequest()||new URL(req.url()).origin!==base.origin)return;const p=new URLSearchParams(req.postData()||'');posts.push({rowAction:p.get('gpp_binding_row_action')===action.token,nativeSave:!!p.get('gform-settings-save'),noncePresent:!!p.get('gform_settings_save_nonce')})};
+        const posts=[],listener=req=>{if(req.method()!=='POST'||!req.isNavigationRequest()||new URL(req.url()).origin!==base.origin)return;posts.push({rowAction:postedField(req,'gpp_binding_row_action')===action.token,nativeSave:!!postedField(req,'gform-settings-save'),noncePresent:!!postedField(req,'gform_settings_save_nonce')})};
         page.on('request',listener);
         try{await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),apply.click()]);}finally{page.off('request',listener);}
         console.log(JSON.stringify({kind:'GPP_NATIVE_ROW_POST',slot,posts}));
