@@ -98,10 +98,10 @@ async function main() {
       console.log('GPP23_OWNED_SYNTHETIC_FORM_FOUND id='+formId);
     }
     stage='FIXTURE_FORM_READBACK';
-    const form=await rest('GET','/gf/v2/forms/'+formId);
-    assert.equal(num(form.id),formId);assert.equal(form.title,title);assert.equal(form.description,description);
-    assert.deepEqual(form.fields.map(f=>[num(f.id),f.type,f.label]),[[1,'text','Student First Name'],[2,'fileupload','Student Photo'],[3,'text','Synthetic National ID'],[4,'text','Student Last Name'],[5,'text','Grade / Group'],[6,'text','School']]);
-    assert.ok(noNotifications(form),'unexpected active form notification');
+    const syntheticForm=await rest('GET','/gf/v2/forms/'+formId);
+    assert.equal(num(syntheticForm.id),formId);assert.equal(syntheticForm.title,title);assert.equal(syntheticForm.description,description);
+    assert.deepEqual(syntheticForm.fields.map(f=>[num(f.id),f.type,f.label]),[[1,'text','Student First Name'],[2,'fileupload','Student Photo'],[3,'text','Synthetic National ID'],[4,'text','Student Last Name'],[5,'text','Grade / Group'],[6,'text','School']]);
+    assert.ok(noNotifications(syntheticForm),'unexpected active form notification');
     console.log('GPP23_SYNTHETIC_FORM_READBACK_PASS id='+formId+' fields=6 activeNotifications=false');
     stage='FIXTURE_EXISTING_FEEDS';
     const feeds=await rest('GET','/gf/v2/forms/'+formId+'/feeds');
