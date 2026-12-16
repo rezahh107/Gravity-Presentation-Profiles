@@ -21,6 +21,7 @@ jobs:
           test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = 17a394da20bb41d16dcfbc243337a14d28b393f4
           node --check tests/repro-evidence-lab/gpp23-remote-preflight.cjs
           node --check tests/repro-evidence-lab/gpp23-remote-fixture.cjs
+          node --check tests/repro-evidence-lab/gpp23-remote-product.cjs
   qualification-package:
     name: Build exact PR202 and verify rollback release (no host secrets)
     if: >-
@@ -81,10 +82,14 @@ jobs:
       github.repository == 'rezahh107/Gravity-Presentation-Profiles' &&
       github.ref == 'refs/heads/lab/gpp23-authentic-pr202' &&
       (github.event.head_commit.message == 'GPP-23: execute read-only host preflight' ||
-      github.event.head_commit.message == 'GPP-23: create scoped native fixture')
+      github.event.head_commit.message == 'GPP-23: create scoped native fixture' ||
+      github.event.head_commit.message == 'GPP-23: qualify exact product on scoped host')
     environment: gpp23-authentic-qualification
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -113,3 +118,27 @@ jobs:
           GPP_TEST_HOST_USERNAME: ${{ secrets.GPP_TEST_HOST_USERNAME }}
           GPP_TEST_HOST_PASSWORD: ${{ secrets.GPP_TEST_HOST_PASSWORD }}
         run: node tests/repro-evidence-lab/gpp23-remote-fixture.cjs
+
+      - name: Recover already verified test-only packages (no host secrets)
+        if: >-
+          github.event.head_commit.message == 'GPP-23: qualify exact product on scoped host'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/gpp23-pkg"
+          curl --fail --location --silent --show-error --max-time 90 --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" --output "$RUNNER_TEMP/gpp23-artifact.zip" "https://api.github.com/repos/rezahh107/Gravity-Presentation-Profiles/actions/artifacts/16985471303/zip"
+          printf '%s  %s\n' 67e643ab480a3f14e78aee5814e10fc097aaaf40fc11d0354b1ac7905f6599f8 "$RUNNER_TEMP/gpp23-artifact.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gpp23-artifact.zip" -d "$RUNNER_TEMP/gpp23-pkg"
+          printf '%s  %s\n' 0caa81fdb6136e48c2194fdd19705b9f655c4ed53bfdd1be4a7ac88c232aed06 "$RUNNER_TEMP/gpp23-pkg/gravity-presentation-profiles-0.7.2.zip" | sha256sum -c -
+          printf '%s  %s\n' db3a4365f43a696a3ca129703ce8872d8475212a4e691f532275cbb534aa34d3 "$RUNNER_TEMP/gpp23-pkg/gravity-presentation-profiles-0.7.1.zip" | sha256sum -c -
+          echo "GPP_TEST_PACKAGE_DIR=$RUNNER_TEMP/gpp23-pkg" >> "$GITHUB_ENV"
+      - name: Qualify exact product and restore baseline (synthetic only)
+        if: >-
+          github.event.head_commit.message == 'GPP-23: qualify exact product on scoped host'
+        env:
+          GPP_TEST_HOST_URL: ${{ secrets.GPP_TEST_HOST_URL }}
+          GPP_TEST_HOST_USERNAME: ${{ secrets.GPP_TEST_HOST_USERNAME }}
+          GPP_TEST_HOST_PASSWORD: ${{ secrets.GPP_TEST_HOST_PASSWORD }}
+        run: node tests/repro-evidence-lab/gpp23-remote-product.cjs
