@@ -1,6 +1,11 @@
 import{chromium}from'playwright';import{spawnSync}from'node:child_process';import fs from'node:fs';import path from'node:path';import crypto from'node:crypto';
 const B=process.env.WU21_BASE_URL||'http://127.0.0.1:8080',A=process.env.WU21_ARTIFACT_DIR,W=process.env.WU21_WP_PATH,C=process.env.WU21_WP_CLI,R=process.env.GITHUB_WORKSPACE,F=process.env.WU21_GRAVITYFLOW_SOURCE||path.join(W,'wp-content/plugins/gravityflow'),U=`${B}/wp-admin/admin.php?page=gravityflow-inbox`,E='/wp-json/gravityflow/internal/inbox/changes',G='[data-js="gflow-inbox"] .ag-root-wrapper',Q='[data-js="gflow-inbox-search"]',ROWS='[data-js="gflow-inbox"] .ag-center-cols-container .ag-row';
-const out={runtime:{gravity_forms:'3.1.1.1',gravity_flow:'3.1.0'},source:{},scenarios:[],evidence_ceiling:'REPRODUCIBLE_PINNED_RUNTIME_NOT_TARGET_PRODUCTION'};let made=[],assignmentFixtureActive=false;
+const selected=JSON.parse(fs.readFileSync(path.join(A,'runtime.json'),'utf8'));
+if (!process.env.WU21_GF_VERSION || !process.env.WU21_FLOW_VERSION ||
+    selected.plugins?.gravity_forms?.runtime_version !== process.env.WU21_GF_VERSION ||
+    selected.plugins?.gravity_flow?.runtime_version !== process.env.WU21_FLOW_VERSION)
+  throw new Error('Live Refresh selected-host/runtime identity mismatch');
+const out={runtime:{gravity_forms:selected.plugins.gravity_forms.runtime_version,gravity_flow:selected.plugins.gravity_flow.runtime_version},source:{},scenarios:[],evidence_ceiling:'REPRODUCIBLE_PINNED_RUNTIME_NOT_TARGET_PRODUCTION'};let made=[],assignmentFixtureActive=false;
 const rec=(id,status,details={})=>out.scenarios.push({id,status,details}),sleep=ms=>new Promise(r=>setTimeout(r,ms)),clip=(x,n=3000)=>String(x??'').slice(0,n);
 function wp(args){let p=spawnSync('php',[C,`--path=${W}`,...args],{cwd:R,env:process.env,encoding:'utf8'});if(p.status)throw Error(p.stderr||p.stdout);return p.stdout.trim()}const ev=s=>wp(['eval',s]);
 function cookies(){return JSON.parse(ev(`$u=get_user_by('login','bootstrap_admin');$x=time()+1800;echo wp_json_encode([['name'=>AUTH_COOKIE,'value'=>wp_generate_auth_cookie($u->ID,$x,'auth')],['name'=>LOGGED_IN_COOKIE,'value'=>wp_generate_auth_cookie($u->ID,$x,'logged_in')]]);`)).map(x=>({...x,url:B}))}

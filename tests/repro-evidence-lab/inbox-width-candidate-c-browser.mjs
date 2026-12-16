@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { artifactDir, wpCli, wpPath, repoRoot, login, waitForGrid } from './inbox-visual-design-v2-browser-lib.mjs';
+import { verifiedCommonInboxBundle } from './inbox-native-bundle-source.mjs';
 
 if (!artifactDir || !wpCli || !wpPath || !repoRoot) throw new Error('Pinned WU21 lab required');
 const fixture = JSON.parse(fs.readFileSync(path.join(artifactDir, 'fixture-manifest.json')));
@@ -31,9 +32,7 @@ const result = {
 
 assert.match(process.env.WU21_FLOW_SHA256 || '', /^[a-f0-9]{64}$/);
 assert.equal(hash(process.env.WU21_FLOW_ZIP), process.env.WU21_FLOW_SHA256);
-const bundle = path.join(wpPath, 'wp-content/plugins/gravityflow/assets/js/dist/common-inbox.4181e438e8373cc50e14.js');
-const originalBundle = hash(bundle);
-assert.equal(originalBundle, 'f5866f71b6cf2dabf62f586998eddc382a2a6a49801ccee7e87536043acfbce4');
+const { path: bundle, sha256: originalBundle } = verifiedCommonInboxBundle(wpPath);
 
 let wpEvalSequence = 0;
 function wp(code) {

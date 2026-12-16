@@ -61,7 +61,7 @@ echo wp_json_encode(array(
 ),JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 `));
 
-if (host.gravity_forms_version !== '3.1.1.1' || host.gravity_flow_version !== '3.1.0') {
+if (!process.env.WU21_GF_VERSION || host.gravity_forms_version !== process.env.WU21_GF_VERSION || host.gravity_flow_version !== '3.1.0') {
   throw new Error(`WU11 host version drift: ${JSON.stringify(host)}`);
 }
 if (host.ag_grid_25_2_0_banner !== true) throw new Error('WU11 exact AG Grid 25.2.0 banner is missing.');

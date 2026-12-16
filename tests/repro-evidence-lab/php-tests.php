@@ -56,12 +56,18 @@ function wu21_record_for_form( $manifest, $form_id ) {
     throw new RuntimeException( 'Fixture record for form not found.' );
 }
 
-wu21_test( 'WU21-PHP-001', 'exact runtime plugin versions', function () {
+wu21_test( 'WU21-PHP-001', 'admitted Gravity host runtime identities and source-specific Flow witness', function () {
     $gf = get_file_data( WP_PLUGIN_DIR . '/gravityforms/gravityforms.php', array( 'Version' => 'Version' ) );
     $flow = get_file_data( WP_PLUGIN_DIR . '/gravityflow/gravityflow.php', array( 'Version' => 'Version' ) );
-    wu21_assert( '3.1.1.1' === $gf['Version'], 'Gravity Forms runtime version mismatch.' );
-    wu21_assert( '3.1.0' === $flow['Version'], 'Gravity Flow runtime version mismatch.' );
-    return array( 'gravity_forms' => $gf['Version'], 'gravity_flow' => $flow['Version'] );
+    wu21_assert( is_string( getenv( 'WU21_GF_VERSION' ) ) && '' !== getenv( 'WU21_GF_VERSION' )
+        && (string) $gf['Version'] === getenv( 'WU21_GF_VERSION' )
+        && class_exists( 'GFForms' ) && (string) GFForms::$version === getenv( 'WU21_GF_VERSION' ), 'Gravity Forms did not match the admitted host identity.' );
+    wu21_assert( is_string( getenv( 'WU21_FLOW_VERSION' ) ) && '3.1.0' === getenv( 'WU21_FLOW_VERSION' )
+        && (string) $flow['Version'] === getenv( 'WU21_FLOW_VERSION' )
+        && defined( 'GRAVITY_FLOW_VERSION' ) && GRAVITY_FLOW_VERSION === getenv( 'WU21_FLOW_VERSION' ), 'Gravity Flow source-specific baseline identity drifted.' );
+    return array( 'gravity_forms' => $gf['Version'], 'gravity_flow' => $flow['Version'],
+        'gravity_forms_package_sha256' => getenv( 'WU21_GF_SHA256' ),
+        'gravity_flow_package_sha256' => getenv( 'WU21_FLOW_SHA256' ) );
 } );
 
 wu21_test( 'WU21-PHP-002', 'source-backed native Inbox ownership seams exist in exact Gravity Flow 3.1.0 package', function () use ( $flow_source ) {

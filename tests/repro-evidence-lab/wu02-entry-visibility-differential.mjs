@@ -357,6 +357,11 @@ if (failedStates.some(state => state.subset_assertion === false || state.hidden_
   disposition = 'QUALIFIED_FOR_PINNED_RUNTIME';
 }
 
+if (!process.env.WU21_GF_VERSION || !process.env.WU21_FLOW_VERSION ||
+    fixture.gravity_forms_version !== process.env.WU21_GF_VERSION ||
+    fixture.gravity_flow_version !== process.env.WU21_FLOW_VERSION) {
+  throw new Error('WU02 observed host identity does not match the selected host receipt');
+}
 const evidence = {
   schema_version: '1.1.0',
   work_unit: 'GPP-RP-WU-02-ENTRY-VISIBILITY-DIFFERENTIAL',
@@ -367,8 +372,8 @@ const evidence = {
   non_goals: ['production visibility repair', 'duplicate nativeDisplayStep implementation', 'CSS visibility as oracle', 'label-based oracle'],
   runtime: {
     wordpress: '7.1.1',
-    gravity_forms: fixture.gravity_forms_version || '3.1.1.1',
-    gravity_flow: fixture.gravity_flow_version || '3.1.0',
+    gravity_forms: fixture.gravity_forms_version,
+    gravity_flow: fixture.gravity_flow_version,
     node: process.version,
     playwright: playwrightVersion,
   },
@@ -389,7 +394,7 @@ const evidence = {
     result: 'PASS',
   },
   mirrored_branch_scope: {
-    pinned_gravity_flow: '3.1.0',
+    pinned_gravity_flow: fixture.gravity_flow_version,
     current_assignee: stateByName.current_assignee_active_step_get?.qualification === 'NOT_PROVEN' ? 'NOT_PROVEN' : 'covered',
     ordinary_non_post: stateByName.current_assignee_active_step_get?.qualification === 'NOT_PROVEN' ? 'NOT_PROVEN' : 'covered',
     authentic_post: stateByName.ordinary_post?.qualification === 'NOT_PROVEN' ? 'NOT_PROVEN' : 'covered',
@@ -403,7 +408,7 @@ const evidence = {
   production_direction: disposition === 'CONFIRMED_DEFECT'
     ? 'Next repair must be bounded to EntryDetailFieldVisibility/native seam selection and preserve Gravity Flow as the visibility authority.'
     : disposition === 'QUALIFIED_FOR_PINNED_RUNTIME'
-      ? 'No production visibility repair is established for Gravity Flow 3.1.0; retain an exact-version qualification gate and re-qualify on host-version change.'
+      ? 'No production visibility repair is established beyond the observed qualified Gravity Flow host; re-qualify the affected capability on host change.'
       : null,
 };
 
