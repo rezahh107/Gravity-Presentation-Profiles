@@ -191,7 +191,7 @@ jobs:
               $fail("wp_login_url() escaped the root URL contract.");
           }
           if (! str_starts_with($urls["rest_url"], $expected . "/wp-json/")) {
-              $fail("rest_url() does not expose the rewrite-backed wp-json route required by Gravity Flow 3.1.0.");
+              $fail("rest_url() does not expose the rewrite-backed wp-json route required by the admitted Gravity Flow host.");
           }
           if (! str_starts_with($urls["gravityflow_inbox_admin_url"], $expected . "/wp-admin/") || str_contains($urls["gravityflow_inbox_admin_url"], "/wu21-wordpress")) {
               $fail("Gravity Flow Inbox admin_url() escaped the root URL contract.");
@@ -200,15 +200,13 @@ jobs:
           echo wp_json_encode($urls, JSON_UNESCAPED_SLASHES) . PHP_EOL;
           '
 
-      - name: Install admitted Gravity hosts, preserving source-specific Flow witness
+      - name: Install admitted Gravity hosts for capability qualification
         shell: bash
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          # Only the historical Flow source/AG Grid assertions need their exact
-          # source witness. Check it *before* extracting anything. GF's minimum
-          # is a compatibility floor, not this source-specific evidence witness.
-          release_select_host_baseline "$GITHUB_WORKSPACE" gravityflow >/dev/null
+          # The verified selection and approved floors control admission. The
+          # actual WU21 behavior/source assertions below decide qualification.
           release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
           release_emit_wu21_host_identity "$WU21_PACKAGE_DIR/selected-packages.json" >> "$GITHUB_ENV"
           echo "WU21_GRAVITYFLOW_SOURCE=$WU21_WP_PATH/wp-content/plugins/gravityflow" >> "$GITHUB_ENV"

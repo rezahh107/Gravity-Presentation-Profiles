@@ -467,7 +467,7 @@ try {
   result.execution_status = 'PASS';
   result.remaining_not_proven = [
     'Owner production-site/theme acceptance is not established by the pinned WU21 lab.',
-    'Host versions/shapes outside the admitted Gravity Flow 3.1.0 runtime remain outside this exact-runtime proof.',
+    `Host shapes/capabilities outside the admitted Gravity Flow ${process.env.WU21_FLOW_VERSION || 'unknown'} runtime remain outside this exact-runtime proof.`,
   ];
 } catch (error) {
   result.execution_status = 'ERROR';
