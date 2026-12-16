@@ -24,7 +24,10 @@ jobs:
     name: Authorized read-only WordPress host observation
     needs: validate
     # Deliberate activation only after the dedicated Environment is restricted and provisioned.
-    if: github.repository == 'rezahh107/Gravity-Presentation-Profiles' && github.ref == 'refs/heads/lab/gpp23-authentic-pr202' && github.event.head_commit.message == 'GPP-23: execute read-only host preflight'
+    if: >-
+      github.repository == 'rezahh107/Gravity-Presentation-Profiles' &&
+      github.ref == 'refs/heads/lab/gpp23-authentic-pr202' &&
+      github.event.head_commit.message == 'GPP-23: execute read-only host preflight'
     environment: gpp23-authentic-qualification
     runs-on: ubuntu-24.04
     timeout-minutes: 10
