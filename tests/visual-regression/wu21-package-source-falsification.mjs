@@ -122,6 +122,51 @@ assert.equal(select().status,1,'symlink cannot be selected');
 fs.unlinkSync(path.join(selected,filename));fs.writeFileSync(path.join(selected,filename),payload);
 assert.equal(select().status,0);
 console.log('GPP_SELECTED_PACKAGE_IDENTITY_FALSIFICATION_PASS explicit_selection=true historical_no_fallback=true renamed_new_versions=true separate_stage=true missing_corrupt_quarantine_floor_rights_symlink_rejected=true identity_only=true');
+
+// Execute the actual common install boundary using only synthetic ZIPs.
+// The fake PHP files are never executed; this is not publisher/host qualification.
+const repoFixture=path.join(tmp,'repo');const hist=path.join(repoFixture,'tests/fixtures/wu21-packages');
+fs.mkdirSync(hist,{recursive:true});fs.mkdirSync(path.join(repoFixture,'tests/repro-evidence-lab'),{recursive:true});fs.mkdirSync(path.join(repoFixture,'release'),{recursive:true});
+fs.copyFileSync('tests/repro-evidence-lab/verify-wu21-package-fixtures.php',path.join(repoFixture,'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'));
+fs.copyFileSync('release/compatibility.json',path.join(repoFixture,'release/compatibility.json'));
+const fixtures=structuredClone(synthetic);delete fixtures.selected_packages;
+for(const item of fixtures.packages)if(item.sha256!==expected.gravityforms.sha256)fs.copyFileSync(path.join(tmp,item.filename),path.join(hist,item.filename));
+const input=path.join(tmp,'baseline-input');fs.mkdirSync(input);
+const makeZip=(id,version,filename,header=version)=>{
+  const src=fs.mkdtempSync(path.join(tmp,'zip-src-'));fs.mkdirSync(path.join(src,id));
+  fs.writeFileSync(path.join(src,id,id+'.php'),'<?php\n/*\nVersion: '+header+'\n*/\n');
+  const file=path.join(input,filename);
+  const zipped=spawnSync('zip',['-qr',file,id],{cwd:src,encoding:'utf8'});assert.equal(zipped.status,0,zipped.stderr);
+  const bytes=fs.readFileSync(file);
+  return {...selectedSpec(id,version,filename),size_bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};
+};
+fixtures.selected_packages=[makeZip('gravityforms','3.1.1.1','clean-baseline-gf.zip'),makeZip('gravityflow','3.1.0','clean-baseline-flow.zip')];
+const writeBaseline=()=>fs.writeFileSync(path.join(hist,'manifest.json'),JSON.stringify(fixtures));
+writeBaseline();
+let seq=0;
+const install=(ids='gravityforms,gravityflow',env=input)=>{
+  const output=path.join(tmp,'install-'+(++seq));fs.mkdirSync(output);
+  const result=spawnSync('bash',['-c','source scripts/release/release-lib.sh; release_install_selected_host_baseline "$1" "$2" "$3" "$4"','test',repoFixture,path.join(output,'work'),path.join(output,'plugins'),ids],{encoding:'utf8',env:{...process.env,GPP_HOST_PACKAGE_ROOT:env}});
+  return {result,output};
+};
+const pass=install();assert.equal(pass.result.status,0,pass.result.stderr);
+for(const p of fixtures.selected_packages){
+  const copy=fs.readFileSync(path.join(pass.output,'work',p.id+'.zip'));
+  assert.equal(crypto.createHash('sha256').update(copy).digest('hex'),p.sha256);
+  assert.match(fs.readFileSync(path.join(pass.output,'plugins',p.id,p.id+'.php'),'utf8'),/Version:/);
+}
+assert.equal(install('gravityforms').result.status,0);
+assert.equal(install('gravityforms,gravityflow','').result.status,1);
+const baseFlow=fixtures.selected_packages[1];
+fixtures.selected_packages[1]=makeZip('gravityflow','3.1.2','newer-flow.zip');writeBaseline();
+assert.match(install().result.stderr,/does not cover the current minimum-version qualification lane/);
+fixtures.selected_packages[1]=makeZip('gravityflow','3.1.0','wrong-header.zip','3.1.2');writeBaseline();
+assert.match(install().result.stderr,/Installed host version header mismatch/);
+fixtures.selected_packages[1]=baseFlow;writeBaseline();
+fs.writeFileSync(path.join(input,baseFlow.filename),'corrupt');
+const failInstall=install();assert.equal(failInstall.result.status,1);
+assert.equal(fs.existsSync(path.join(failInstall.output,'plugins','gravityforms')),false);
+console.log('GPP_SHARED_BASELINE_INSTALL_FALSIFICATION_PASS synthetic_zip_only=true exact_baseline=true source_independent=true wrong_header_missing_corrupt_rejected=true');
 fs.rmSync(tmp,{recursive:true,force:true});
 
 console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS remaining_repository_bytes_verified=true quarantined_absent=3 reintroduction_rejected=true no_google_drive=true missing_fails=true corrupt_fails=true no_network_fallback=true');
