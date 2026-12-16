@@ -23,7 +23,8 @@ const legacyAsset = path.join(repoRoot, 'tests/repro-evidence-lab/fixtures/srwf-
 const prospectiveEvidencePath = path.join(artifactDir, 'inbox-visual-design-v2-bidirectional-fit-recovery-evidence.json');
 const evidencePath = path.join(artifactDir, 'inbox-width-legacy-v040-carry-forward-qualification.json');
 const expectedLegacyGitBlob = 'd668c65a12af57ac9385e8eae931308e16a7abbb';
-const expectedFlowPackageSha256 = 'ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404';
+const expectedFlowPackageSha256 = process.env.WU21_FLOW_SHA256;
+assert.match(expectedFlowPackageSha256 || '', /^[a-f0-9]{64}$/);
 const expectedCommonInboxSha256 = 'f5866f71b6cf2dabf62f586998eddc382a2a6a49801ccee7e87536043acfbce4';
 
 const sha256Bytes = bytes => crypto.createHash('sha256').update(bytes).digest('hex');

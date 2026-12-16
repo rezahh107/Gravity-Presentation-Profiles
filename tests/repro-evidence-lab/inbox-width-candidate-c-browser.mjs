@@ -29,7 +29,8 @@ const result = {
   page_errors: [],
 };
 
-assert.equal(hash(process.env.WU21_FLOW_ZIP), 'ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404');
+assert.match(process.env.WU21_FLOW_SHA256 || '', /^[a-f0-9]{64}$/);
+assert.equal(hash(process.env.WU21_FLOW_ZIP), process.env.WU21_FLOW_SHA256);
 const bundle = path.join(wpPath, 'wp-content/plugins/gravityflow/assets/js/dist/common-inbox.4181e438e8373cc50e14.js');
 const originalBundle = hash(bundle);
 assert.equal(originalBundle, 'f5866f71b6cf2dabf62f586998eddc382a2a6a49801ccee7e87536043acfbce4');

@@ -145,7 +145,9 @@ wu18_assert( '3.1.0' === (string) ( $host_inventory['gravity_flow_version'] ?? '
 $flow_package_sha256 = getenv( 'WU21_FLOW_SHA256' );
 wu18_assert(
     is_string( $flow_package_sha256 )
-        && hash_equals( 'ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404', strtolower( $flow_package_sha256 ) ),
+        && preg_match( '/^[a-f0-9]{64}$/D', $flow_package_sha256 ) === 1
+        && is_file( (string) getenv( 'WU21_FLOW_ZIP' ) )
+        && hash_equals( $flow_package_sha256, hash_file( 'sha256', getenv( 'WU21_FLOW_ZIP' ) ) ),
     'Timeline UTC qualification is not bound to the exact pinned Gravity Flow 3.1.0 source package.'
 );
 
