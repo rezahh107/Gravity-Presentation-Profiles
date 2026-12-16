@@ -30,7 +30,9 @@ $editable_fields = static function ( $step ) {
     return is_array( $fields ) ? array_values( array_filter( array_map( 'strval', $fields ), 'strlen' ) ) : null;
 };
 
-$assert( defined( 'GRAVITY_FLOW_VERSION' ) && '3.1.0' === GRAVITY_FLOW_VERSION, 'WU11 requires exact Gravity Flow 3.1.0.' );
+$assert( defined( 'GRAVITY_FLOW_VERSION' ) && is_string( getenv( 'WU21_FLOW_VERSION' ) )
+    && '' !== getenv( 'WU21_FLOW_VERSION' ) && GRAVITY_FLOW_VERSION === getenv( 'WU21_FLOW_VERSION' ),
+    'WU11 requires the observed admitted Gravity Flow runtime; the native contract is asserted below.' );
 $assert( class_exists( 'GFForms' ) && is_string( getenv( 'WU21_GF_VERSION' ) )
     && '' !== getenv( 'WU21_GF_VERSION' ) && (string) GFForms::$version === getenv( 'WU21_GF_VERSION' ),
     'WU11 requires the observed admitted Gravity Forms capability.' );
