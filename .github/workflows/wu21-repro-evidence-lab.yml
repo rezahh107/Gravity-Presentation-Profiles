@@ -200,12 +200,16 @@ jobs:
           echo wp_json_encode($urls, JSON_UNESCAPED_SLASHES) . PHP_EOL;
           '
 
-      - name: Verify and install selected minimum-version Gravity packages
+      - name: Install admitted Gravity hosts, preserving source-specific Flow witness
         shell: bash
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          # Only the historical Flow source/AG Grid assertions need their exact
+          # source witness. The GF minimum is a compatibility floor, not this
+          # source-specific witness; admitted newer GF must still pass all tests.
+          release_select_host_baseline "$GITHUB_WORKSPACE" gravityflow >/dev/null
           release_emit_wu21_host_identity "$WU21_PACKAGE_DIR/selected-packages.json" >> "$GITHUB_ENV"
           echo "WU21_GRAVITYFLOW_SOURCE=$WU21_WP_PATH/wp-content/plugins/gravityflow" >> "$GITHUB_ENV"
 

@@ -18,11 +18,14 @@ $assert( is_string( $expected_version ) && preg_match( '/^(0|[1-9][0-9]*)\.(0|[1
 $addon = \GravityPresentationProfiles\GravityForms\AddOn::get_instance();
 $version_property = new ReflectionProperty( $addon, '_version' );
 $assert( $expected_version === $header['version'] && $expected_version === $version_property->getValue( $addon ), 'VERSION_IDENTITY_MISMATCH' );
-// Historical WU21 keeps its exact 3.1.0 default. Independent host
-// exploration must explicitly supply the selected, hash-verified version.
+// Select the qualified host, not a hardcoded test fallback. Independent
+// exploration may supply its own explicit expected host identity; when the
+// shared installer selected a host the two identities must agree.
+$selected_flow = getenv( 'WU21_FLOW_VERSION' );
 $expected_flow = getenv( 'GPP_INBOX2_EXPECTED_FLOW_VERSION' );
-$expected_flow = false === $expected_flow ? '3.1.0' : $expected_flow;
+$expected_flow = false === $expected_flow ? $selected_flow : $expected_flow;
 $assert( is_string( $expected_flow ) && preg_match( '/^[0-9]+\.[0-9]+\.[0-9]+$/D', $expected_flow )
+    && ( false === $selected_flow || $selected_flow === $expected_flow )
     && defined( 'GRAVITY_FLOW_VERSION' ) && $expected_flow === GRAVITY_FLOW_VERSION
     && shortcode_exists( 'gpp_inbox_2' ), 'BOOTSTRAP_OR_HOST_UNSUPPORTED' );
 $assert( ! file_exists( WPMU_PLUGIN_DIR . '/wu21-lab-plugin.php' ), 'TEST_MU_PLUGIN_STILL_PRESENT' );

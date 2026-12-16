@@ -184,6 +184,22 @@ const invalidReceipt=path.join(tmp,'invalid-receipt.json');
 fs.writeFileSync(invalidReceipt,JSON.stringify({...receipt,gravityflow:{...receipt.gravityflow,version:'3.1.2\nUNEXPECTED=1'}}));
 const invalid=emit(invalidReceipt);assert.notEqual(invalid.status,0);assert.equal(invalid.stdout,'','invalid identity must not produce partial environment');
 assert.notEqual(emit(receiptPath,'gravityforms,gravityforms').status,0);
+// The pre-existing baseline selector can qualify the historically
+// source-sensitive Flow alone, without imposing GF's historical floor row.
+fixtures.selected_packages[1]=baseFlow;writeBaseline();
+const flowOnlyBaseline=()=>{
+  const r=spawnSync('bash',['-c','source scripts/release/release-lib.sh; release_select_host_baseline "$1" gravityflow','test',repoFixture],{
+    encoding:'utf8',env:{...process.env,GPP_HOST_PACKAGE_ROOT:input}});
+  return r;
+};
+const admittedGfNewer=install('gravityforms,gravityflow',input,'selected');
+assert.equal(admittedGfNewer.result.status,0,admittedGfNewer.result.stderr);
+const historicalFlowProof=flowOnlyBaseline();
+assert.equal(historicalFlowProof.status,0,historicalFlowProof.stderr);
+assert.equal(JSON.parse(historicalFlowProof.stdout).gravityflow.version,'3.1.0');
+assert.equal(install().result.status,1,'full minimum matrix must not be inferred from newer GF');
+fixtures.selected_packages[1]=makeZip('gravityflow','3.1.2','newer-flow-for-source-gate.zip');writeBaseline();
+assert.notEqual(flowOnlyBaseline().status,0,'source-specific Flow baseline must reject a newer unproven bundle');
 fixtures.selected_packages[0]=baseGf;writeBaseline();
 assert.equal(install('gravityforms,gravityflow',input,'unknown').result.status,1);
 fixtures.selected_packages[1]=makeZip('gravityflow','3.0.9','below-floor-flow.zip');writeBaseline();

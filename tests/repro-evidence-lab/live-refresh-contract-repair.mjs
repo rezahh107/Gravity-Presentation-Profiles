@@ -5,7 +5,7 @@ import { reduceQualificationState, runReducerFalsification } from './live-refres
 const EXPECTED_RUNTIME = {
   wordpress: '6.8.3',
   php: '8.2.x',
-  gravity_forms: '3.1.1.1',
+  gravity_forms: process.env.WU21_GF_VERSION,
   gravity_flow: '3.1.0',
   gravity_flow_package_sha256: process.env.WU21_FLOW_SHA256,
   node: 'v22.19.0',

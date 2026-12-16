@@ -201,8 +201,8 @@ const evidence = {
   ],
   runtime: {
     wordpress: '6.8.3',
-    gravity_forms: '3.1.1.1',
-    gravity_flow: '3.1.0',
+    gravity_forms: process.env.WU21_GF_VERSION,
+    gravity_flow: process.env.WU21_FLOW_VERSION,
     node: process.version,
     playwright: playwrightVersion,
     dossier_css_sha256: cssSha256,

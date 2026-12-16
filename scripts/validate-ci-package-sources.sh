@@ -41,7 +41,7 @@ gpp_require_fixture_consumer() {
   [[ "$mode" != 'gf-only' ]] || ids='gravityforms'
   local installer=release_install_selected_host_baseline
   case "$rel" in
-    scripts/release/smoke-zip.sh|.github/workflows/srwf-registration-runtime.yml|.github/workflows/srwf-journey-host-qualification.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml|.github/workflows/p1c-atomic-qualification.yml)
+    scripts/release/smoke-zip.sh|.github/workflows/srwf-registration-runtime.yml|.github/workflows/srwf-journey-host-qualification.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml|.github/workflows/p1c-atomic-qualification.yml|.github/workflows/wu21-repro-evidence-lab.yml)
       installer=release_install_selected_host_packages ;;
   esac
   grep -Eq "$installer .* $ids[[:space:]]*$" "$file" || {

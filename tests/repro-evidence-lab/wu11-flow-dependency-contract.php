@@ -31,7 +31,9 @@ $editable_fields = static function ( $step ) {
 };
 
 $assert( defined( 'GRAVITY_FLOW_VERSION' ) && '3.1.0' === GRAVITY_FLOW_VERSION, 'WU11 requires exact Gravity Flow 3.1.0.' );
-$assert( class_exists( 'GFForms' ) && '3.1.1.1' === (string) GFForms::$version, 'WU11 requires exact Gravity Forms 3.1.1.1.' );
+$assert( class_exists( 'GFForms' ) && is_string( getenv( 'WU21_GF_VERSION' ) )
+    && '' !== getenv( 'WU21_GF_VERSION' ) && (string) GFForms::$version === getenv( 'WU21_GF_VERSION' ),
+    'WU11 requires the observed admitted Gravity Forms capability.' );
 if ( ! class_exists( 'Gravity_Flow_Entry_Detail' ) ) require_once gravity_flow()->get_base_path() . '/includes/pages/class-entry-detail.php';
 require_once ABSPATH . 'wp-admin/includes/screen.php';
 

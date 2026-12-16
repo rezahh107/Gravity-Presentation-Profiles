@@ -507,8 +507,8 @@ const evidence = {
   non_goals: ['production transaction repair', 'controller-only testing', 'settings UI redesign'],
   runtime: {
     wordpress: '7.1.1',
-    gravity_forms: '3.1.1.1',
-    gravity_flow: '3.1.0',
+    gravity_forms: process.env.WU21_GF_VERSION,
+    gravity_flow: process.env.WU21_FLOW_VERSION,
     node: process.version,
     playwright: playwrightVersion,
   },
