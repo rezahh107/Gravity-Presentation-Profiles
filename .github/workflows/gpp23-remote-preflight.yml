@@ -20,6 +20,7 @@ jobs:
           test "$(git rev-parse HEAD:assets/js/srwf-gravity-flow-entry-detail.js)" = c8b8a93e5cbb360b5d7e0abc42d82b60253c62f4
           test "$(git rev-parse HEAD:src/SRWF/GravityFlow/Inbox2Shortcode.php)" = 17a394da20bb41d16dcfbc243337a14d28b393f4
           node --check tests/repro-evidence-lab/gpp23-remote-preflight.cjs
+          node --check tests/repro-evidence-lab/gpp23-remote-fixture.cjs
   remote:
     name: Authorized read-only WordPress host observation
     needs: validate
@@ -27,7 +28,8 @@ jobs:
     if: >-
       github.repository == 'rezahh107/Gravity-Presentation-Profiles' &&
       github.ref == 'refs/heads/lab/gpp23-authentic-pr202' &&
-      github.event.head_commit.message == 'GPP-23: execute read-only host preflight'
+      (github.event.head_commit.message == 'GPP-23: execute read-only host preflight' ||
+      github.event.head_commit.message == 'GPP-23: create scoped native fixture')
     environment: gpp23-authentic-qualification
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -44,8 +46,16 @@ jobs:
           "$RUNNER_TEMP/gpp23-playwright/node_modules/.bin/playwright" install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/gpp23-playwright/node_modules" >> "$GITHUB_ENV"
       - name: Observe installed host and native access (no installation or fixture writes)
+        if: github.event.head_commit.message == 'GPP-23: execute read-only host preflight'
         env:
           GPP_TEST_HOST_URL: ${{ secrets.GPP_TEST_HOST_URL }}
           GPP_TEST_HOST_USERNAME: ${{ secrets.GPP_TEST_HOST_USERNAME }}
           GPP_TEST_HOST_PASSWORD: ${{ secrets.GPP_TEST_HOST_PASSWORD }}
         run: node tests/repro-evidence-lab/gpp23-remote-preflight.cjs
+      - name: Create and independently read back a scoped synthetic native fixture
+        if: github.event.head_commit.message == 'GPP-23: create scoped native fixture'
+        env:
+          GPP_TEST_HOST_URL: ${{ secrets.GPP_TEST_HOST_URL }}
+          GPP_TEST_HOST_USERNAME: ${{ secrets.GPP_TEST_HOST_USERNAME }}
+          GPP_TEST_HOST_PASSWORD: ${{ secrets.GPP_TEST_HOST_PASSWORD }}
+        run: node tests/repro-evidence-lab/gpp23-remote-fixture.cjs
