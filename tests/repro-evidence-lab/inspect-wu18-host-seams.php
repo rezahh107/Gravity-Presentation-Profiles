@@ -1,6 +1,6 @@
 <?php
 /**
- * Authentic Gravity Flow 3.1.0 / Gravity Forms 3.1.1.1 host-seam inventory for WU18.
+ * Authentic selected Gravity runtime host-seam inventory for WU18.
  *
  * Runs only inside the pinned disposable runtime and records source/runtime
  * capability evidence. It never records entry values, users, nonces, action
@@ -27,8 +27,10 @@ $plugin_version = static function ( $file ) {
 
 $flow_version = $plugin_version( $flow_root . '/gravityflow.php' );
 $gf_version   = $plugin_version( $gf_root . '/gravityforms.php' );
-if ( '3.1.0' !== $flow_version || '3.1.1.1' !== $gf_version ) {
-    throw new RuntimeException( 'Pinned host version identity changed.' );
+if ( $flow_version !== getenv( 'WU21_FLOW_VERSION' ) || $gf_version !== getenv( 'WU21_GF_VERSION' )
+    || ! defined( 'GRAVITY_FLOW_VERSION' ) || GRAVITY_FLOW_VERSION !== $flow_version
+    || ! class_exists( 'GFForms' ) || GFForms::$version !== $gf_version ) {
+    throw new RuntimeException( 'Loaded host differs from admitted package selection.' );
 }
 
 $entry_detail_file = $flow_root . '/includes/pages/class-entry-detail.php';
@@ -300,6 +302,8 @@ $result = array(
     'schema_version' => '1.5.0',
     'gravity_forms_version' => $gf_version,
     'gravity_flow_version' => $flow_version,
+    'gravity_forms_package_sha256' => getenv( 'WU21_GF_SHA256' ),
+    'gravity_flow_package_sha256' => getenv( 'WU21_FLOW_SHA256' ),
     'gravity_flow_main_sha256' => hash_file( 'sha256', $flow_root . '/gravityflow.php' ),
     'occurrences' => $occurrences,
     'reflection' => $reflection,

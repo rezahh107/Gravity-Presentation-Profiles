@@ -20,8 +20,8 @@ if ( ! is_string( $artifact_dir ) || '' === $artifact_dir || ! is_array( $base )
 
 $gf = get_file_data( WP_PLUGIN_DIR . '/gravityforms/gravityforms.php', array( 'Version' => 'Version' ) );
 $flow = get_file_data( WP_PLUGIN_DIR . '/gravityflow/gravityflow.php', array( 'Version' => 'Version' ) );
-wu18_assert( '3.1.1.1' === (string) $gf['Version'], 'WU09 requires exact Gravity Forms 3.1.1.1.' );
-wu18_assert( '3.1.0' === (string) $flow['Version'], 'WU09 requires exact Gravity Flow 3.1.0.' );
+wu18_assert( (string) $gf['Version'] === getenv( 'WU21_GF_VERSION' ), 'WU09 requires the admitted Gravity Forms package.' );
+wu18_assert( (string) $flow['Version'] === getenv( 'WU21_FLOW_VERSION' ), 'WU09 requires the admitted Gravity Flow package.' );
 
 $entry_detail_source = WP_PLUGIN_DIR . '/gravityflow/includes/pages/class-entry-detail.php';
 $flow_source = WP_PLUGIN_DIR . '/gravityflow/class-gravity-flow.php';

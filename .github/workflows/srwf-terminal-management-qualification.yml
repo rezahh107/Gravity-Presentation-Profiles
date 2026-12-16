@@ -97,6 +97,7 @@ jobs:
           set -euo pipefail
           source scripts/release/release-lib.sh
           release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_emit_wu21_host_identity "$RUNNER_TEMP/gpp-selected-host/selected-packages.json" >> "$GITHUB_ENV"
 
       - name: Install exact GTB Registration qualification dependency
         shell: bash

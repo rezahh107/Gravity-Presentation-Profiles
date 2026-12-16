@@ -20,8 +20,9 @@ if ( ! is_dir( $flow_root ) ) {
 }
 
 $flow = get_file_data( $flow_root . '/gravityflow.php', array( 'Version' => 'Version' ) );
-if ( '3.1.0' !== (string) $flow['Version'] ) {
-    throw new RuntimeException( 'Pinned Gravity Flow package identity changed.' );
+if ( (string) $flow['Version'] !== getenv( 'WU21_FLOW_VERSION' )
+    || ! defined( 'GRAVITY_FLOW_VERSION' ) || GRAVITY_FLOW_VERSION !== getenv( 'WU21_FLOW_VERSION' ) ) {
+    throw new RuntimeException( 'Loaded Gravity Flow differs from the admitted package selection.' );
 }
 
 $needles = array(
@@ -107,6 +108,7 @@ $result = array(
         'wordpress' => get_bloginfo( 'version' ),
         'php' => PHP_VERSION,
         'gravity_flow' => (string) $flow['Version'],
+        'gravity_flow_package_sha256' => getenv( 'WU21_FLOW_SHA256' ),
     ),
     'package_identity' => array(
         'gravity_flow_main_sha256' => hash_file( 'sha256', $flow_root . '/gravityflow.php' ),

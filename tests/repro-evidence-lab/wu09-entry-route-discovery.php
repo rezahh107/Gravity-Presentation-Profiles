@@ -14,8 +14,8 @@ $flow_main = $flow_root ? $flow_root . '/gravityflow.php' : '';
 $gf_main = WP_PLUGIN_DIR . '/gravityforms/gravityforms.php';
 $flow_data = is_file( $flow_main ) ? get_file_data( $flow_main, array( 'Version' => 'Version' ) ) : array();
 $gf_data = is_file( $gf_main ) ? get_file_data( $gf_main, array( 'Version' => 'Version' ) ) : array();
-if ( '3.1.0' !== ( $flow_data['Version'] ?? '' ) || '3.1.1.1' !== ( $gf_data['Version'] ?? '' ) ) {
-    throw new RuntimeException( 'WU09 route discovery is not running against the pinned Gravity runtime.' );
+if ( ( $flow_data['Version'] ?? '' ) !== getenv( 'WU21_FLOW_VERSION' ) || ( $gf_data['Version'] ?? '' ) !== getenv( 'WU21_GF_VERSION' ) ) {
+    throw new RuntimeException( 'WU09 route discovery is not running against the admitted Gravity runtime.' );
 }
 
 wp_set_current_user( 1 );

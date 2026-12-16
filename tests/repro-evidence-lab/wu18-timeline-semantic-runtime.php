@@ -123,7 +123,7 @@ foreach ( $notes as $note ) {
     }
 }
 
-wu18_assert( defined( 'GRAVITY_FLOW_VERSION' ) && '3.1.0' === GRAVITY_FLOW_VERSION, 'Timeline date qualification requires exact Gravity Flow 3.1.0.' );
+wu18_assert( defined( 'GRAVITY_FLOW_VERSION' ) && GRAVITY_FLOW_VERSION === getenv( 'WU21_FLOW_VERSION' ), 'Timeline date qualification requires the admitted Gravity Flow version.' );
 wu18_assert( is_object( $workflow_submitted ), 'Authentic Workflow Submitted Timeline event is missing from the pinned fixture.' );
 wu18_assert( is_object( $synthetic_control ), 'Synthetic human-visible unknown Timeline control is missing from the pinned fixture.' );
 foreach ( $notes as $note ) {
@@ -140,15 +140,16 @@ wu18_assert( false !== strpos( $source_evidence, 'format_date' ), 'Gravity Flow 
 $host_inventory_path = trailingslashit( $artifact_dir ) . 'wu18-host-seam-inventory.json';
 $host_inventory = is_file( $host_inventory_path ) ? json_decode( file_get_contents( $host_inventory_path ), true ) : null;
 wu18_assert( is_array( $host_inventory ), 'Pinned WU18 host seam inventory is unavailable for Timeline UTC qualification.' );
-wu18_assert( '3.1.0' === (string) ( $host_inventory['gravity_flow_version'] ?? '' ), 'Timeline UTC qualification is not bound to exact Gravity Flow 3.1.0 evidence.' );
+wu18_assert( GRAVITY_FLOW_VERSION === (string) ( $host_inventory['gravity_flow_version'] ?? '' ), 'Timeline UTC qualification is not bound to the observed Gravity Flow source evidence.' );
 
 $flow_package_sha256 = getenv( 'WU21_FLOW_SHA256' );
 wu18_assert(
     is_string( $flow_package_sha256 )
         && preg_match( '/^[a-f0-9]{64}$/D', $flow_package_sha256 ) === 1
         && is_file( (string) getenv( 'WU21_FLOW_ZIP' ) )
-        && hash_equals( $flow_package_sha256, hash_file( 'sha256', getenv( 'WU21_FLOW_ZIP' ) ) ),
-    'Timeline UTC qualification is not bound to the exact pinned Gravity Flow 3.1.0 source package.'
+        && hash_equals( $flow_package_sha256, hash_file( 'sha256', getenv( 'WU21_FLOW_ZIP' ) ) )
+        && $flow_package_sha256 === ( $host_inventory['gravity_flow_package_sha256'] ?? null ),
+    'Timeline UTC qualification is not bound to the admitted Gravity Flow source package.'
 );
 
 $host_main_sha256 = (string) ( $host_inventory['gravity_flow_main_sha256'] ?? '' );
