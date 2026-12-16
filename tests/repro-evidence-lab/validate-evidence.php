@@ -50,6 +50,22 @@ req( is_file( $filename_path ), 'Missing evidence-path.txt' );
 $filename = trim( file_get_contents( $filename_path ) );
 $e = rjson( $dir . '/' . $filename );
 $runtime = rjson( $dir . '/runtime.json' );
+
+$selection_manifest = json_decode(file_get_contents($repo . '/tests/fixtures/wu21-packages/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+$selection_records = $selection_manifest['selected_packages'] ?? array();
+$selection = array_column($selection_records, null, 'id');
+if (count($selection) !== count($selection_records) || !isset($selection['gravityforms'], $selection['gravityflow'])) {
+    throw new RuntimeException('Current selected Gravity package identities are unavailable.');
+}
+$current_packages = array('gravity_forms' => $selection['gravityforms'], 'gravity_flow' => $selection['gravityflow']);
+foreach ($current_packages as &$selected_package) {
+    $selected_package['file_name'] = $selected_package['filename'];
+    $selected_package['acquisition'] = 'EXPLICIT_STAGED_VERIFIED_DISTRIBUTION';
+    $selected_package['manifest_path'] = 'tests/fixtures/wu21-packages/manifest.json';
+    $selected_package['manifest_id'] = $selected_package['id'];
+}
+unset($selected_package);
+
 $browser = rjson( $dir . '/browser-results.json' );
 $qualification_path = $dir . '/inbox-visual-design-v2-qualification-evidence.json';
 $qualification = rjson( $qualification_path );
@@ -68,9 +84,13 @@ req( is_string( $observed_php ) && 1 === preg_match( '/^8\\.2\\.[0-9]+$/D', $obs
 req( $observed_php === ( $e['environment']['php']['version'] ?? null ), 'PHP runtime evidence identity mismatch' );
 req( false !== strpos( $e['environment']['database']['reported_version'], $config['database']['version'] ), 'Database runtime version mismatch' );
 foreach ( array( 'gravity_forms', 'gravity_flow' ) as $p ) {
-    req( $config['plugins'][$p]['version'] === $e['packages'][$p]['runtime_version'], $p . ' runtime version mismatch' );
-    req( $config['plugins'][$p]['sha256'] === $e['packages'][$p]['zip_sha256'], $p . ' package hash mismatch' );
-    req( $config['plugins'][$p]['size_bytes'] === $e['packages'][$p]['zip_size_bytes'], $p . ' package size mismatch' );
+    $selected = $current_packages[$p];
+    foreach ($selected as $key => $value) {
+        req(($e['packages'][$p][$key] ?? null) === $value, $p . ' selected identity mismatch: ' . $key);
+    }
+    foreach (array('version'=>'runtime_version', 'sha256'=>'zip_sha256', 'size_bytes'=>'zip_size_bytes') as $key => $observed) {
+        req(($selected[$key] ?? null) === ($e['packages'][$p][$observed] ?? null) && ($selected[$key] ?? null) === ($runtime['plugins'][$p][$observed] ?? null), $p . ' selected/runtime package identity mismatch: ' . $key);
+    }
 }
 req( getenv( 'GPP_WU21_REPOSITORY_SHA' ) === $e['repository']['commit_sha'], 'Repository SHA mismatch' );
 req( hash_file( 'sha256', $repo . '/.github/workflows/wu21-repro-evidence-lab.yml' ) === $e['workflow']['definition_sha256'], 'Workflow definition hash mismatch' );

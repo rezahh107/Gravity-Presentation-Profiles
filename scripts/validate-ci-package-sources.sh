@@ -37,27 +37,19 @@ gpp_require_fixture_consumer() {
   local file="$root/$rel"
 
   [[ -f "$file" ]] || { echo "Missing CI package consumer: $rel" >&2; return 1; }
-  grep -Fq 'tests/fixtures/wu21-packages' "$file" || { echo "$rel does not bind repository package fixtures." >&2; return 1; }
-  grep -Fq 'verify-wu21-package-fixtures.php' "$file" || { echo "$rel does not execute the repository package verifier." >&2; return 1; }
+  local ids='gravityforms,gravityflow'
+  [[ "$mode" != 'gf-only' ]] || ids='gravityforms'
+  grep -Eq "release_install_selected_host_baseline .* $ids[[:space:]]*$" "$file" || {
+    echo "$rel does not consume the shared selected minimum-version installer." >&2; return 1;
+  }
   gpp_reject_package_network_fallback_file "$file"
-
-  if [[ "$rel" == .github/workflows/* ]]; then
-    grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$file" || { echo "$rel does not trigger on package-fixture changes." >&2; return 1; }
+  if grep -Eq 'gravityforms-3\.1\.1\.1-owner-supplied-source-package\.zip|gravityflow-3\.1\.0-owner-supplied-source-package\.zip' "$file"; then
+    echo "$rel still binds an obsolete Gravity package filename." >&2; return 1
   fi
-
-  if [[ "$mode" == "manifest-gf-flow" ]]; then
-    grep -Fq -- '--selected-runtime=gravityforms,gravityflow' "$file" || { echo "$rel does not explicitly verify the selected packages." >&2; return 1; }
-    grep -Fq 'GPP_HOST_PACKAGE_ROOT' "$file" || { echo "$rel does not require the explicit staged source." >&2; return 1; }
-    grep -Fq 'manifest_value gravityforms filename' "$file" || { echo "$rel does not resolve Gravity Forms from the repository manifest." >&2; return 1; }
-    grep -Fq 'manifest_value gravityflow filename' "$file" || { echo "$rel does not resolve Gravity Flow from the repository manifest." >&2; return 1; }
-  else
-    grep -Fq 'gravityforms-3.1.1.1-owner-supplied-source-package.zip' "$file" || { echo "$rel does not consume the admitted Gravity Forms fixture." >&2; return 1; }
-    if [[ "$mode" == "gf-flow" ]]; then
-      grep -Fq 'gravityflow-3.1.0-owner-supplied-source-package.zip' "$file" || { echo "$rel does not consume the admitted Gravity Flow fixture." >&2; return 1; }
-    fi
-  fi
-  grep -Fq 'sha256sum -c -' "$file" || { echo "$rel does not preserve SHA-256 verification." >&2; return 1; }
-  grep -Fq "stat -c '%s'" "$file" || { echo "$rel does not preserve exact-size verification." >&2; return 1; }
+  case "$rel" in
+    .github/workflows/print-utility-ux.yml|.github/workflows/wu10-entry-constrained-geometry.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml|.github/workflows/srwf-registration-runtime.yml|.github/workflows/wu21-repro-evidence-lab.yml)
+      grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$file" || { echo "$rel does not trigger on package selection changes." >&2; return 1; };;
+  esac
 }
 
 gpp_validate_ci_package_sources() {
@@ -70,7 +62,16 @@ gpp_validate_ci_package_sources() {
   gpp_require_fixture_consumer "$root" '.github/workflows/wu19-a4-print-runtime.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/srwf-registration-runtime.yml' 'gf-only'
   gpp_require_fixture_consumer "$root" '.github/workflows/wu21-repro-evidence-lab.yml' 'gf-flow'
-  gpp_require_fixture_consumer "$root" 'scripts/release/smoke-zip.sh' 'manifest-gf-flow'
+  gpp_require_fixture_consumer "$root" 'scripts/release/smoke-zip.sh' 'gf-flow'
+  gpp_require_fixture_consumer "$root" '.github/workflows/srwf-journey-host-qualification.yml' 'gf-flow'
+  gpp_require_fixture_consumer "$root" '.github/workflows/srwf-terminal-management-qualification.yml' 'gf-flow'
+  gpp_require_fixture_consumer "$root" '.github/workflows/p1c-atomic-qualification.yml' 'gf-flow'
+  gpp_require_fixture_consumer "$root" '.github/workflows/blocksy-free-inbox-smoke.yml' 'gf-flow'
+  local shared="$root/scripts/release/release-lib.sh"
+  for required in 'verify-wu21-package-fixtures.php' 'GPP_HOST_PACKAGE_ROOT' 'selected-runtime=' 'sha256sum -c -' "stat -c '%s'" 'release_select_host_baseline'; do
+    grep -Fq -- "$required" "$shared" || { echo "Shared host installer missing $required." >&2; return 1; }
+  done
+  gpp_reject_package_network_fallback_file "$shared"
 
   grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$root/.github/workflows/release.yml" || {
     echo ".github/workflows/release.yml does not trigger release smoke on package-fixture changes." >&2
@@ -89,7 +90,7 @@ gpp_validate_ci_package_sources() {
   }
 
   php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$root/tests/fixtures/wu21-packages" --identity-only
-  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=7 known_invalid_source_refs=0 direct_consumer_network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json host_qualification=INCOMPLETE_SELECTED_INPUTS_REQUIRED"
+  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=11 known_invalid_source_refs=0 direct_consumer_network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json host_qualification=INCOMPLETE_SELECTED_INPUTS_REQUIRED"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

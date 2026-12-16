@@ -51,9 +51,9 @@ for (const mode of ['--runtime=','--runtime=unknown','--runtime=gravityforms,gra
 const workflow=fs.readFileSync('.github/workflows/wu21-repro-evidence-lab.yml','utf8');
 assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'legacy WU21 consumer must not gain an unvalidated direct acquisition path');
 assert.match(workflow,/WU21_PACKAGE_FIXTURE_DIR: tests\/fixtures\/wu21-packages/);
-for(const spec of Object.values(expected)) {
-  assert.ok(workflow.includes(spec.filename),`workflow does not consume ${spec.filename}`);
-}
+for(const id of ['elementor','elementor-pro']) assert.ok(workflow.includes(expected[id].filename));
+assert.match(workflow,/release_install_selected_host_baseline .* gravityforms,gravityflow/);
+for(const id of ['gravityforms','gravityflow']) assert.ok(!workflow.includes(expected[id].filename));
 assert.doesNotMatch(workflow,/download if missing|package fallback/i,'workflow must not declare a package network fallback');
 
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'wu21-package-falsification-'));
