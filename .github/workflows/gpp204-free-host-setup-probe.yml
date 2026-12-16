@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
         with:
@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          test "$(git rev-parse HEAD~2)" = f5dadb656f1594150c78fc893d46a753720344bf
+          test "$(git rev-parse HEAD~3)" = f5dadb656f1594150c78fc893d46a753720344bf
           test "$(git diff --name-only f5dadb656f1594150c78fc893d46a753720344bf HEAD)" = .github/workflows/gpp204-free-host-setup-probe.yml
           mkdir -p "$WU21_ARTIFACT_DIR" "$WU21_WP_PATH"
           curl -fLS --retry 2 -o "$WU21_WP_CLI" https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
@@ -215,6 +215,19 @@ jobs:
           '
           php "$WU21_WP_CLI" theme activate hello-elementor --path="$WU21_WP_PATH"
           node tests/repro-evidence-lab/hello-theme-runtime-gate.mjs http "$WU21_WP_PATH/wp-content/themes/hello-elementor" "$WU21_BASE_URL"
+          # Native Hello theme feature: inspect actual state before and after the
+          # same WordPress option update used by Elementor's settings mechanism.
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
+          $manager = \Elementor\Plugin::$instance->experiments;
+          $name = "hello-theme-header-footer";
+          if (!$manager->get_features($name)) throw new RuntimeException("Native Hello feature not registered");
+          echo "HELLO_FEATURE_BEFORE=".json_encode(["active"=>hello_header_footer_experiment_active(),"display"=>hello_elementor_display_header_footer(),"option"=>get_option($manager->get_feature_option_key($name))]).PHP_EOL;
+          if (!hello_header_footer_experiment_active()) update_option($manager->get_feature_option_key($name), "active");
+          '
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '
+          if (!hello_header_footer_experiment_active() || !hello_elementor_display_header_footer()) throw new RuntimeException("Native Hello feature not active after ordinary configuration");
+          echo "HELLO_NATIVE_FEATURE_ACTIVE".PHP_EOL;
+          '
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/setup-elementor-visual-host.php
           test -s "$WU21_ARTIFACT_DIR/integrated-visual-host.json"
           # Browser must actually request built Hello JS/CSS, not merely see
