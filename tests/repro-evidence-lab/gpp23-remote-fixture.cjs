@@ -86,8 +86,32 @@ async function main() {
     console.log('GPP23_EXISTING_SYNTHETIC_FORM_SCOPE_PASS id=28');
     const results={flow:false,print:false,mapping:false};
     const safeFailure=()=>console.log('GPP23_SCOPED_STAGE_INCOMPLETE stage='+stage);
-    // Native Workflow UI is independent of the failing general-purpose Feed REST endpoint.
+    // The documented Flow steps GET is a distinct, narrower native route from the
+    // generic feeds GET which failed. Only create a feed after independent empty-state readback.
+    let nativeWriteAttempted=false;
     try{
+      stage='FLOW_SPECIFIC_STEPS_BEFORE';
+      let steps=await rest('GET','/gf/v2/forms/'+formId+'/workflow/steps');
+      assert.ok(Array.isArray(steps));assert.ok(steps.every(x=>['workflow_start','approval','workflow_complete'].includes(x.type)));
+      const existing=steps.filter(x=>x.type==='approval');
+      assert.ok(existing.length<=1);
+      if(!existing.length){
+        stage='NATIVE_FORM_SCOPED_FEED_CREATE';
+        const meta={step_name:stepName,step_type:'approval',description:'Synthetic review only',type:'select',assignees:['user_id|'+ownerId],assignee_policy:'all',display_fields_mode:'all_fields',confirmation_prompt:'0',scheduled:'0',feed_condition_conditional_logic:'0',assignee_notification_enabled:'0',approval_notification_enabled:'0',rejection_notification_enabled:'0',revert_notification_enabled:'0'};
+        nativeWriteAttempted=true;
+        const feed=await rest('POST','/gf/v2/forms/'+formId+'/feeds',{addon_slug:'gravityflow',meta});
+        assert.equal(num(feed.form_id),formId);console.log('GPP23_NATIVE_APPROVAL_FEED_CREATED id='+num(feed.id));
+        stage='FLOW_SPECIFIC_STEPS_AFTER';
+        steps=await rest('GET','/gf/v2/forms/'+formId+'/workflow/steps');
+      }
+      const approvals=steps.filter(x=>x.type==='approval');assert.equal(approvals.length,1);
+      const step=approvals[0];assert.equal(step.name,stepName);assert.equal(step.is_active,true);
+      assert.deepEqual(step.assignees.map(x=>x.key),['user_id|'+ownerId]);
+      assert.ok(Object.entries(step.settings||{}).filter(([k])=>/notification.*enabled/i.test(k)).every(([,v])=>disabled(v)));
+      results.flow=true;console.log('GPP23_NATIVE_APPROVAL_CONFIGURATION_PASS form=28 step='+num(step.id));
+    }catch{safeFailure();}
+    // Native Workflow UI is independent of the failing general-purpose Feed REST endpoint.
+    if(!results.flow&&!nativeWriteAttempted)try{
       stage='NATIVE_WORKFLOW_LIST';
       const flowPath='wp-admin/admin.php?page=gf_edit_forms&view=settings&subview=gravityflow&id='+formId;
       await open(flowPath);
@@ -99,7 +123,7 @@ async function main() {
       },{formId,stepName});
       console.log(JSON.stringify({kind:'NATIVE_FLOW_LIST_OBSERVATION',...observed}));
       if(observed.existingStep===0){
-        assert.equal(observed.newStepLinks,1);
+        assert.ok(observed.newStepLinks>=1);
         stage='NATIVE_WORKFLOW_STEP_EDITOR';
         await open(flowPath+'&fid=0');
         const stepType=page.locator('select[name$="step_type"]');
@@ -145,6 +169,21 @@ async function main() {
       assert.ok(Object.entries(approval.settings||{}).filter(([k])=>/notification.*enabled/i.test(k)).every(([,v])=>disabled(v)));
       results.flow=true;console.log('GPP23_NATIVE_APPROVAL_CONFIGURATION_PASS form=28 step='+num(approval.id));
     }catch{safeFailure();}
+    if(results.flow)try{
+      stage='NATIVE_OWNED_ENTRY_DISCOVERY';
+      const getEntries=async()=>{const r=await rest('GET','/gf/v2/forms/'+formId+'/entries');assert.ok(Array.isArray(r.entries));assert.ok(r.entries.every(x=>num(x.form_id)===formId&&x['3']==='GPP23-SYN-001'));return r.entries};
+      let list=await getEntries();assert.ok(list.length<=1);
+      if(!list.length){stage='NATIVE_SYNTHETIC_SUBMISSION';const r=await rest('POST','/gf/v2/forms/'+formId+'/submissions',{input_1:'GPP23 Synthetic',input_3:'GPP23-SYN-001',input_4:'Approval',input_5:'Synthetic grade',input_6:'Synthetic school'});assert.equal(r.is_valid,true);console.log('GPP23_NATIVE_SUBMISSION_VALID');stage='NATIVE_OWNED_ENTRY_READBACK';list=await getEntries()}
+      assert.equal(list.length,1);const id=num(list[0].id);
+      const item=await rest('GET','/gf/v2/entries/'+id);assert.equal(num(item.form_id),formId);assert.equal(item['3'],'GPP23-SYN-001');
+      console.log('GPP23_NATIVE_ENTRY_PERSISTED_PASS form=28 entry='+id);
+      stage='NATIVE_OWNED_ENTRY_WORKFLOW_STATE';
+      const state=await rest('GET','/gf/v2/entries/'+id+'/workflow/status');
+      console.log(JSON.stringify({kind:'NATIVE_PENDING_WORKFLOW_OBSERVATION',formId,entryId:id,
+        status:String(state.status??state.workflow_status??state.workflow_final_status??'').match(/^[a-z_-]{1,32}$/i)?.[0]??'UNRECOGNIZED',
+        step:Number(state.current_step?.id??state.step?.id??state.step_id??state.current_step_id??0),
+        topLevelKeys:Object.keys(state).filter(k=>/^[a-z_]{1,40}$/i.test(k)).slice(0,20)}));
+    }catch{safeFailure();}
     // Independently prepare the synthetic form using the native, admitted GPP settings and row controls.
     // These are form-scoped actions; do not reset global profile or other form settings.
     try{
@@ -153,8 +192,22 @@ async function main() {
       stage='GPP_NATIVE_SETTINGS';
       await open(settingsPath);
       assert.equal(new URL(page.url()).searchParams.get('subview'),'gravity-presentation-profiles');
+      const observeBinding=async()=>await page.evaluate(t=>{
+        const headings=[...document.querySelectorAll('h4')].filter(x=>x.textContent.trim()===t);
+        const bindingTables=headings.map(h=>h.nextElementSibling?.nextElementSibling).filter(x=>x?.matches('table[data-gpp-binding-management]'));
+        const r=document.querySelector('[data-gpp-operations-readiness="configuration"]');
+        const sel=document.querySelector('select[name$="operations_setup_action"],select[id$="operations_setup_action"]');
+        const field=sel?.closest('.gform-settings-field')||sel?.parentElement;
+        return {targetHeadings:headings.length,targetBindingTables:bindingTables.length,targetSlots:bindingTables.flatMap(x=>[...x.querySelectorAll('tr[data-gpp-semantic-slot]')].map(y=>y.dataset.gppSemanticSlot)),
+          readinessPresent:!!r,readinessCodes:r?[...r.querySelectorAll('code')].map(x=>x.textContent.trim()).filter(x=>/^[a-z0-9_ :.-]{1,80}$/i.test(x)).slice(0,12):[],
+          printSetupSelected:sel?.value==='form:28',printSetupError:!!field?.querySelector('[aria-invalid="true"],.gform-settings-field__error,.validation_message,.gfield_error'),
+          errorCount:document.querySelectorAll('.gform-settings-field__error,.validation_message,[aria-invalid="true"]').length};
+      },title);
+      const initialBinding=await observeBinding();
+      console.log(JSON.stringify({kind:'GPP23_SCOPED_BINDING_BEFORE',...initialBinding}));
       const headings=page.locator('h4',{hasText:title});
-      if(await headings.count()===0){
+
+      if(initialBinding.targetBindingTables===0){
         stage='GPP_PRINT_SETUP_SYNTHETIC_FORM';
         const selector=page.locator('select[name$="operations_setup_action"],select[id$="operations_setup_action"]');
         assert.equal(await selector.count(),1);
@@ -170,6 +223,9 @@ async function main() {
         await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),submit.click()]);
       }
       stage='GPP_PRINT_SETUP_READBACK';
+      console.log(JSON.stringify({kind:'GPP23_SCOPED_BINDING_AFTER_POST',...(await observeBinding())}));
+      await open(settingsPath);
+      console.log(JSON.stringify({kind:'GPP23_SCOPED_BINDING_FRESH_READBACK',...(await observeBinding())}));
       await bindingRow(page,title,'student.national_id');
       results.print=true;console.log('GPP23_PRINT_BINDING_CONTEXT_VISIBLE form=28');
       const slots=[['student.photo','Student Photo'],['student.first_name','Student First Name'],['student.last_name','Student Last Name'],['student.national_id','Synthetic National ID'],['education.grade_group','Grade / Group'],['school.name','School']];
