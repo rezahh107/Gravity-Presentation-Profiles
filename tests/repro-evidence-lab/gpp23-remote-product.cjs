@@ -131,20 +131,42 @@ async function main() {
       console.log(JSON.stringify({kind:'GPP_NATIVE_REPLACEMENT_READBACK',expected:to,...state}));
       assert.equal(state.version,to);assert.ok(state.active&&state.gfncrActive);
     }
-    stage='RESTORE_INTERRUPTED_TEST_BASELINE';
-    const before=await product();
+    // Separate filesystem identity from a possibly failed HTTP asset read.
+    async function editorMatches(expected){
+      const file='gravity-presentation-profiles/assets/js/srwf-gravity-flow-entry-detail.js';
+      await open('wp-admin/plugin-editor.php?plugin='+encodeURIComponent(slug)+'&file='+encodeURIComponent(file));
+      const editor=page.locator('textarea#newcontent');assert.equal(await editor.count(),1);
+      assert.deepEqual(await page.locator('input[name="file"]').evaluateAll(x=>x.map(n=>n.value)),[file]);
+      return gitBlob(Buffer.from(await editor.inputValue(),'utf8'))===expected;
+    }
+    async function servedObservation(expected){
+      try{
+        const r=await context.request.get(url('wp-content/plugins/gravity-presentation-profiles/assets/js/srwf-gravity-flow-entry-detail.js'),{maxRedirects:0,timeout:15000});
+        const match=r.ok()&&gitBlob(await r.body())===expected;
+        console.log(JSON.stringify({kind:'GPP23_SERVED_ASSET_OBSERVATION',status:r.status(),match}));
+        return match;
+      }catch{console.log('GPP23_SERVED_ASSET_OBSERVATION_FAILED');return false;}
+    }
+    stage='RECOVERY_CURRENT_PRODUCT';const before=await product();
     assert.ok(before.active&&before.gfncrActive);
     console.log(JSON.stringify({kind:'GPP23_RESTORE_BEFORE',...before}));
     if(before.version==='0.7.2'){
-      assert.ok(await assetMatches(newBlob));
+      stage='RECOVERY_EXACT_INSTALLED_CANDIDATE';
+      const served=await servedObservation(newBlob);
+      const installed=await editorMatches(newBlob);
+      console.log(JSON.stringify({kind:'GPP23_RECOVERY_IDENTITY',served,installed}));
+      assert.equal(installed,true);
+      // The exact installed file, version and active state are the ownership
+      // predicate. Do not equate an HTTP/cache failure with unknown ownership.
       await replace(rollback,'0.7.2','0.7.1');
-    }else{
-      assert.equal(before.version,'0.7.1');
-    }
-    const after=await product();
-    assert.equal(after.version,'0.7.1');
-    assert.ok(after.active&&after.gfncrActive&&await assetMatches(oldBlob));
-    console.log(JSON.stringify({kind:'GPP23_INTERRUPTED_TEST_BASELINE_RESTORED',...after,originalAsset:true}));
-  } finally { await browser.close(); }
+    }else assert.equal(before.version,'0.7.1');
+    stage='RECOVERY_FINAL_READBACK';const after=await product();
+    assert.equal(after.version,'0.7.1');assert.ok(after.active&&after.gfncrActive);
+    const installed=await editorMatches(oldBlob);const served=await servedObservation(oldBlob);
+    console.log(JSON.stringify({kind:'GPP23_RECOVERY_FINAL_IDENTITY',...after,installed,served}));
+    assert.equal(installed,true);assert.equal(served,true);
+    console.log('GPP23_BASELINE_RESTORED_PASS');
+  }catch{throw Error('GPP23_RECOVERY_FAILED stage='+stage);}
+  finally{await browser.close();}
 }
-main().catch(()=>{console.error('GPP23_RESTORE_FAILED');process.exitCode=1;});
+main().catch(e=>{console.error(/^GPP23_RECOVERY_FAILED stage=[A-Z_]+$/.test(e.message)?e.message:'GPP23_RECOVERY_FAILED setup');process.exitCode=1;});
