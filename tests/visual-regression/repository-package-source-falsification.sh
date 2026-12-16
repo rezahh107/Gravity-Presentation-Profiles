@@ -13,12 +13,20 @@ mkdir -p "$tmp/.github/workflows" "$tmp/scripts"
 
 cat > "$tmp/.github/workflows/bad.yml" <<'YAML'
 steps:
-  - run: curl -L -o "$GF_ZIP" "https://drive.usercontent.google.com/download?id=forbidden"
+  - run: curl -L -o "$GF_ZIP" "https://drive.usercontent.google.com/download?id=1wtlWBiJy4BjCKPoX18Ta5S06Tt3BZmEK"
 YAML
-if gpp_reject_google_drive_ci_package_sources "$tmp" >/dev/null 2>&1; then
-  echo "Injected Google Drive package acquisition unexpectedly passed repository-wide policy." >&2
+if gpp_reject_known_invalid_package_sources "$tmp" >/dev/null 2>&1; then
+  echo "Known invalid source unexpectedly passed repository-wide policy." >&2
   exit 1
 fi
+
+rm "$tmp/.github/workflows/bad.yml"
+cat > "$tmp/scripts/explicit-staging-example.sh" <<'SH'
+# A source reference outside a direct package consumer is not by itself a violation.
+# Actual transport/admission is separate; this is never executed.
+echo 'https://drive.google.com/drive/folders/explicit-authorized-source'
+SH
+gpp_reject_known_invalid_package_sources "$tmp"
 
 cat > "$tmp/scripts/network-fallback.sh" <<'SH'
 curl -L --fail -o "$FLOW_ZIP" "https://example.invalid/gravityflow.zip"
@@ -28,4 +36,4 @@ if gpp_reject_package_network_fallback_file "$tmp/scripts/network-fallback.sh" >
   exit 1
 fi
 
-echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS google_drive_injection_rejected=true network_fallback_rejected=true migrated_consumers_verified=true"
+echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true migrated_consumers_verified=true"

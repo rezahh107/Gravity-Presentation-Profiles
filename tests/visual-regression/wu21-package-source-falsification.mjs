@@ -49,7 +49,7 @@ for (const mode of ['--runtime=','--runtime=unknown','--runtime=gravityforms,gra
 }
 
 const workflow=fs.readFileSync('.github/workflows/wu21-repro-evidence-lab.yml','utf8');
-assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'WU21 must not acquire packages from Google Drive');
+assert.doesNotMatch(workflow,/drive\.google\.com|drive\.usercontent\.google\.com/,'legacy WU21 consumer must not gain an unvalidated direct acquisition path');
 assert.match(workflow,/WU21_PACKAGE_FIXTURE_DIR: tests\/fixtures\/wu21-packages/);
 for(const spec of Object.values(expected)) {
   assert.ok(workflow.includes(spec.filename),`workflow does not consume ${spec.filename}`);
@@ -85,6 +85,43 @@ assert.equal(verify(tmp).status,0,'absent known quarantine is recorded as metada
 const blocked=verify(tmp,'--runtime=gravityforms');
 assert.equal(blocked.status,1,'absent quarantine cannot qualify runtime');
 assert.match(blocked.stderr,/runtime quarantine/);
+
+// Keep the previous fixture as historical metadata. The current selection is
+// separately recorded and staged outside that historical fixture directory.
+const selected=path.join(tmp,'selected');fs.mkdirSync(selected);
+const select=(ids='gravityforms,gravityflow',dir=selected)=>spawnSync('php',['tests/repro-evidence-lab/verify-wu21-package-fixtures.php',tmp,'--selected-runtime='+ids,dir],{encoding:'utf8'});
+const write=()=>fs.writeFileSync(path.join(tmp,'manifest.json'),JSON.stringify(synthetic));
+assert.equal(select().status,1,'no selection must fail without historical fallback');
+const selectedSpec=(id,version,filename)=>({id,version,filename,classification:'PUBLISHER_DISTRIBUTION',size_bytes:payload.length,sha256:sha,provenance_ref:'SYNTHETIC_TEST_REFERENCE_NOT_A_REAL_ADMISSION',rights_ref:'SYNTHETIC_TEST_REFERENCE_NOT_A_LICENSE'});
+synthetic.selected_packages=[selectedSpec('gravityforms','3.1.3','new-gf-name.zip'),selectedSpec('gravityflow','3.1.2','new-flow-name.zip')];
+for(const item of synthetic.selected_packages)fs.writeFileSync(path.join(selected,item.filename),payload);
+write();
+const positive=select();assert.equal(positive.status,0,positive.stderr);
+assert.deepEqual(JSON.parse(positive.stdout),Object.fromEntries(synthetic.selected_packages.map(p=>[p.id,p])));
+assert.equal(select('gravityforms').status,0,'GF-only selection must not require unrelated package bytes');
+assert.equal(select('gravityforms,gravityforms').status,1);
+assert.equal(select('unknown').status,1);
+assert.equal(select('gravityforms,elementor').status,1,'unrecorded selected dependency must fail');
+assert.equal(select('gravityforms',path.join(tmp,'missing')).status,1);
+const [gf,flow]=synthetic.selected_packages;
+fs.unlinkSync(path.join(selected,flow.filename));
+assert.equal(select().status,1);assert.equal(select('gravityforms').status,0);
+fs.writeFileSync(path.join(selected,flow.filename),Buffer.from('corrupt-bytes'));
+assert.equal(select().status,1);
+fs.writeFileSync(path.join(selected,flow.filename),payload);
+const originalHash=gf.sha256;gf.sha256=expected.gravityforms.sha256;write();
+assert.match(select().stderr,/quarantined regardless of name or source/);
+gf.sha256=originalHash;gf.version='3.1.0';write();
+assert.match(select().stderr,/compatibility minimum/);
+gf.version='3.1.3';const rights=gf.rights_ref;delete gf.rights_ref;write();
+assert.equal(select().status,1,'missing admission reference fails');
+gf.rights_ref=rights;const filename=gf.filename;gf.filename='../outside.zip';write();
+assert.equal(select().status,1);gf.filename=filename;write();
+fs.unlinkSync(path.join(selected,filename));fs.symlinkSync(path.join(selected,flow.filename),path.join(selected,filename));
+assert.equal(select().status,1,'symlink cannot be selected');
+fs.unlinkSync(path.join(selected,filename));fs.writeFileSync(path.join(selected,filename),payload);
+assert.equal(select().status,0);
+console.log('GPP_SELECTED_PACKAGE_IDENTITY_FALSIFICATION_PASS explicit_selection=true historical_no_fallback=true renamed_new_versions=true separate_stage=true missing_corrupt_quarantine_floor_rights_symlink_rejected=true identity_only=true');
 fs.rmSync(tmp,{recursive:true,force:true});
 
 console.log('WU21_PACKAGE_SOURCE_FALSIFICATION_PASS remaining_repository_bytes_verified=true quarantined_absent=3 reintroduction_rejected=true no_google_drive=true missing_fails=true corrupt_fails=true no_network_fallback=true');

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-gpp_reject_google_drive_ci_package_sources() {
+gpp_reject_known_invalid_package_sources() {
   local root="${1:-.}"
   local matches
   matches="$(
     grep -RInE \
       --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.php' --include='*.mjs' --include='*.js' \
-      'drive\.usercontent\.google\.com|drive\.google\.com|10pDROZVyqELKzSzIiJrOyEWKjxS8r22Q|1Y90nvrxEEfVZqpmxXkQvwJfw4pvKCoPf' \
+      '10pDROZVyqELKzSzIiJrOyEWKjxS8r22Q|1Y90nvrxEEfVZqpmxXkQvwJfw4pvKCoPf|1wtlWBiJy4BjCKPoX18Ta5S06Tt3BZmEK' \
       "$root/.github/workflows" "$root/scripts" 2>/dev/null \
       | grep -vF "$root/scripts/validate-ci-package-sources.sh:" \
       || true
   )"
   if [[ -n "$matches" ]]; then
-    echo "Google Drive package acquisition remains in CI/runtime-owned sources:" >&2
+    echo "Known invalid historical package source reference remains in CI/runtime-owned sources:" >&2
     echo "$matches" >&2
     return 1
   fi
@@ -46,6 +46,8 @@ gpp_require_fixture_consumer() {
   fi
 
   if [[ "$mode" == "manifest-gf-flow" ]]; then
+    grep -Fq -- '--selected-runtime=gravityforms,gravityflow' "$file" || { echo "$rel does not explicitly verify the selected packages." >&2; return 1; }
+    grep -Fq 'GPP_HOST_PACKAGE_ROOT' "$file" || { echo "$rel does not require the explicit staged source." >&2; return 1; }
     grep -Fq 'manifest_value gravityforms filename' "$file" || { echo "$rel does not resolve Gravity Forms from the repository manifest." >&2; return 1; }
     grep -Fq 'manifest_value gravityflow filename' "$file" || { echo "$rel does not resolve Gravity Flow from the repository manifest." >&2; return 1; }
   else
@@ -60,7 +62,7 @@ gpp_require_fixture_consumer() {
 
 gpp_validate_ci_package_sources() {
   local root="${1:-.}"
-  gpp_reject_google_drive_ci_package_sources "$root"
+  gpp_reject_known_invalid_package_sources "$root"
 
   gpp_require_fixture_consumer "$root" '.github/workflows/print-utility-ux.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/wu10-entry-constrained-geometry.yml' 'gf-flow'
@@ -87,7 +89,7 @@ gpp_validate_ci_package_sources() {
   }
 
   php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$root/tests/fixtures/wu21-packages" --identity-only
-  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=7 google_drive=0 network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json host_qualification=QUARANTINED"
+  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=7 known_invalid_source_refs=0 direct_consumer_network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json host_qualification=INCOMPLETE_SELECTED_INPUTS_REQUIRED"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
