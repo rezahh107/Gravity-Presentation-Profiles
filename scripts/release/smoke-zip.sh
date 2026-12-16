@@ -20,6 +20,7 @@ IFS=$'\t' read -r SERVER_HOST SERVER_PORT <<<"$SMOKE_ENDPOINT"
 [[ -f "$ZIP" ]] || { echo "Missing release ZIP: $ZIP" >&2; exit 1; }
 [[ -f "$LAB_CONFIG" ]] || { echo "Missing pinned runtime config: $LAB_CONFIG" >&2; exit 1; }
 [[ -f "$PACKAGE_MANIFEST" ]] || { echo "Missing repository package manifest: $PACKAGE_MANIFEST" >&2; exit 1; }
+SELECTED_PACKAGES="$(release_select_host_baseline "$ROOT" gravityforms,gravityflow)"
 
 json_value() {
     local expression="$1"
@@ -29,19 +30,13 @@ json_value() {
 manifest_value() {
     local package_id="$1"
     local key="$2"
-    php -r '$d=json_decode(file_get_contents($argv[1]),true); if(!is_array($d["packages"]??null)) exit(2); foreach($d["packages"] as $p){if(($p["id"]??null)===$argv[2]){$v=$p[$argv[3]]??null;if($v===null)exit(3);echo is_scalar($v)?$v:json_encode($v);exit(0);}}exit(4);' "$PACKAGE_MANIFEST" "$package_id" "$key"
+    printf '%s' "$SELECTED_PACKAGES" | php -r '$d=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $v=$d[$argv[1]][$argv[2]]??null; if(!is_scalar($v)) exit(2); echo $v;' "$package_id" "$key"
 }
 
 WP_VERSION="$(json_value wordpress.version)"
 WPCLI_URL="$(json_value wp_cli.url)"
 WPCLI_SHA="$(json_value wp_cli.sha256)"
-GF_FILENAME="$(manifest_value gravityforms filename)"
-GF_HASH="$(manifest_value gravityforms sha256)"
-GF_SIZE="$(manifest_value gravityforms size_bytes)"
 GF_VERSION="$(manifest_value gravityforms version)"
-FLOW_FILENAME="$(manifest_value gravityflow filename)"
-FLOW_HASH="$(manifest_value gravityflow sha256)"
-FLOW_SIZE="$(manifest_value gravityflow size_bytes)"
 FLOW_VERSION="$(manifest_value gravityflow version)"
 
 WORK="$(mktemp -d)"
@@ -55,8 +50,6 @@ cleanup() {
 }
 trap cleanup EXIT
 WPCLI="$WORK/wp-cli.phar"
-GF_ZIP="$WORK/$GF_FILENAME"
-FLOW_ZIP="$WORK/$FLOW_FILENAME"
 
 curl -L --fail --retry 3 -o "$WPCLI" "$WPCLI_URL"
 echo "$WPCLI_SHA  $WPCLI" | sha256sum -c -
@@ -66,17 +59,7 @@ php "$WPCLI" core download --path="$WP_PATH" --version="$WP_VERSION" --force
 php "$WPCLI" config create --path="$WP_PATH" --dbname="$DB_NAME" --dbuser="$DB_USER" --dbpass="$DB_PASS" --dbhost="$DB_HOST" --skip-check
 php "$WPCLI" core install --path="$WP_PATH" --url="$BASE_URL" --title='GPP Release ZIP Smoke' --admin_user=release_admin --admin_password='gpp-release-smoke-2026' --admin_email='release@example.invalid' --skip-email
 
-php "$ROOT/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$FIXTURE_ROOT"
-cp "$FIXTURE_ROOT/$GF_FILENAME" "$GF_ZIP"
-cp "$FIXTURE_ROOT/$FLOW_FILENAME" "$FLOW_ZIP"
-[[ "$(stat -c '%s' "$GF_ZIP")" == "$GF_SIZE" ]]
-[[ "$(stat -c '%s' "$FLOW_ZIP")" == "$FLOW_SIZE" ]]
-echo "$GF_HASH  $GF_ZIP" | sha256sum -c -
-echo "$FLOW_HASH  $FLOW_ZIP" | sha256sum -c -
-unzip -q "$GF_ZIP" -d "$WP_PATH/wp-content/plugins"
-unzip -q "$FLOW_ZIP" -d "$WP_PATH/wp-content/plugins"
-grep -q "^Version: ${GF_VERSION//./\\.}$" "$WP_PATH/wp-content/plugins/gravityforms/gravityforms.php"
-grep -q "^Version: ${FLOW_VERSION//./\\.}$" "$WP_PATH/wp-content/plugins/gravityflow/gravityflow.php"
+release_install_selected_host_baseline "$ROOT" "$WORK" "$WP_PATH/wp-content/plugins" gravityforms,gravityflow
 
 php "$WPCLI" plugin install "$ZIP" --path="$WP_PATH" --force
 php "$WPCLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WP_PATH"

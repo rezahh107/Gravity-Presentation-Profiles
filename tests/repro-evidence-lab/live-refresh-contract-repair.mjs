@@ -7,7 +7,7 @@ const EXPECTED_RUNTIME = {
   php: '8.2.x',
   gravity_forms: '3.1.1.1',
   gravity_flow: '3.1.0',
-  gravity_flow_package_sha256: 'ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404',
+  gravity_flow_package_sha256: process.env.WU21_FLOW_SHA256,
   node: 'v22.19.0',
   playwright: '1.55.0',
   chromium: '140.0.7339.16',
@@ -18,7 +18,9 @@ function assertPinnedRuntime(runtime) {
   for (const [key, expected] of Object.entries(EXPECTED_RUNTIME)) {
     const valid = key === 'php'
       ? (typeof runtime?.php === 'string' && /^8\.2\.[0-9]+$/.test(runtime.php))
-      : runtime?.[key] === expected;
+      : key === 'gravity_flow_package_sha256'
+        ? (/^[a-f0-9]{64}$/.test(expected || '') && runtime?.[key] === expected)
+        : runtime?.[key] === expected;
     if (!valid) {
       throw new Error(`Live Refresh runtime drift: ${key} expected ${expected}, got ${runtime?.[key]}`);
     }

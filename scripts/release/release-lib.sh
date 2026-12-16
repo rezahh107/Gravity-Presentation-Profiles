@@ -221,3 +221,77 @@ assets/images/print/razavi-complex-approved.png
 assets/images/print/kanoon-approved.png
 FILES
 }
+
+
+# Existing release lanes qualify the declared minimum-version baseline.
+# The caller stages actually admitted inputs; no acquisition or fallback.
+release_select_host_baseline() {
+    local root="$1" ids="$2" selected
+    [[ -n "${GPP_HOST_PACKAGE_ROOT:-}" && -d "$GPP_HOST_PACKAGE_ROOT" && ! -L "$GPP_HOST_PACKAGE_ROOT" ]] || {
+        release_fail 'Explicit admitted host package directory GPP_HOST_PACKAGE_ROOT is required.'
+        return 1
+    }
+    selected="$(php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" \
+        "$root/tests/fixtures/wu21-packages" "--selected-runtime=$ids" "$GPP_HOST_PACKAGE_ROOT")" || return 1
+    printf '%s' "$selected" | php -r '
+        $s=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+        $c=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);
+        $keys=["gravityforms"=>"gravity_forms_min","gravityflow"=>"gravity_flow_min"];
+        foreach ($s as $id=>$p) {
+            if (!isset($keys[$id]) || !isset($c[$keys[$id]]) || $p["version"]!==$c[$keys[$id]]) {
+                fwrite(STDERR,"GPP_RELEASE_FAIL: selected package does not cover the current minimum-version qualification lane: ".$id.PHP_EOL);
+                exit(1);
+            }
+        }
+        echo json_encode($s,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;
+    ' "$root/release/compatibility.json"
+}
+
+release_install_selected_host_baseline() {
+    local root="$1" work="$2" plugins="$3" ids="$4"
+    local receipt id fields filename version size sha zip
+    local -a packages
+    receipt="$(release_select_host_baseline "$root" "$ids")" || return 1
+    IFS=',' read -r -a packages <<<"$ids"
+    mkdir -p "$work" "$plugins" || return 1
+    for id in "${packages[@]}"; do
+        fields="$(printf '%s' "$receipt" | php -r '
+            $p=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR)[$argv[1]];
+            printf("%s\t%s\t%d\t%s",$p["filename"],$p["version"],$p["size_bytes"],$p["sha256"]);
+        ' "$id")" || return 1
+        IFS=$'\t' read -r filename version size sha <<<"$fields"
+        zip="$work/$id.zip"
+        [[ ! -e "$zip" && ! -L "$zip" && ! -e "$plugins/$id" && ! -L "$plugins/$id" ]] || {
+            release_fail "Refusing to overwrite an existing staged package or installed host: $id"
+            return 1
+        }
+        cp -- "$GPP_HOST_PACKAGE_ROOT/$filename" "$zip" || return 1
+        [[ "$(stat -c '%s' "$zip")" == "$size" ]] || { release_fail "Staged package size mismatch: $id"; return 1; }
+        printf '%s  %s\n' "$sha" "$zip" | sha256sum -c - || return 1
+    done
+    # All selected copies have verified byte identity before extracting any.
+    for id in "${packages[@]}"; do
+        version="$(printf '%s' "$receipt" | php -r '$s=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);echo $s[$argv[1]]["version"];' "$id")" || return 1
+        unzip -q "$work/$id.zip" -d "$plugins" || return 1
+        grep -Fxq "Version: $version" "$plugins/$id/$id.php" || {
+            release_fail "Installed host version header mismatch: $id"
+            return 1
+        }
+    done
+    printf '%s\n' "$receipt" > "$work/selected-packages.json" || return 1
+    echo "GPP_SELECTED_HOST_BASELINE_STAGED ids=$ids (identity, not runtime qualification)"
+}
+
+
+# Existing WU21 probes consume these expected identity variables. Populate
+# them from the verified selection, not the historical package hashes.
+release_emit_wu21_host_identity() {
+    php -r '
+        $s=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);
+        foreach (["gravityforms"=>"GF","gravityflow"=>"FLOW"] as $id=>$prefix) {
+            $p=$s[$id]??null;
+            if (!is_array($p) || !preg_match("/^[a-f0-9]{64}$/D",$p["sha256"]??"") || !is_int($p["size_bytes"]??null)) exit(1);
+            printf("WU21_%s_SHA256=%s\nWU21_%s_SIZE=%d\n",$prefix,$p["sha256"],$prefix,$p["size_bytes"]);
+        }
+    ' "$1"
+}

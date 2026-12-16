@@ -5,5 +5,6 @@
     {"id":"gravityflow","version":"3.1.0","filename":"gravityflow-3.1.0-owner-supplied-source-package.zip","classification":"OWNER_SUPPLIED_SOURCE_PACKAGE","size_bytes":2603034,"sha256":"ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404"},
     {"id":"elementor","version":"4.3.1","filename":"elementor-4.3.1-owner-supplied-source-package.zip","classification":"OWNER_SUPPLIED_SOURCE_PACKAGE","size_bytes":23188841,"sha256":"9e947ce507a6c76d22ec7c710da96b65ecc7da18703dc662a6940f5443491c8d"},
     {"id":"elementor-pro","version":"4.3.0","filename":"elementor-pro-4.3.0-owner-supplied-modified-package.zip","classification":"OWNER_SUPPLIED_MODIFIED_PACKAGE","size_bytes":3446055,"sha256":"4745d1688b8533aed8d4bfadbfa03f5ab007bbdfc6cfe705a01a48fbdf82bbe0"}
-  ]
+  ],
+  "selected_packages": []
 }

@@ -85,6 +85,22 @@ function require_inbox_v2_qualification_provenance( $qualification, $browser, $r
 
 $config = read_json( $repo . '/tests/repro-evidence-lab/lab-config.json' );
 $runtime = read_json( $artifact_dir . '/runtime.json' );
+
+$selection_manifest = json_decode(file_get_contents($repo . '/tests/fixtures/wu21-packages/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+$selection_records = $selection_manifest['selected_packages'] ?? array();
+$selection = array_column($selection_records, null, 'id');
+if (count($selection) !== count($selection_records) || !isset($selection['gravityforms'], $selection['gravityflow'])) {
+    throw new RuntimeException('Current selected Gravity package identities are unavailable.');
+}
+$current_packages = array('gravity_forms' => $selection['gravityforms'], 'gravity_flow' => $selection['gravityflow']);
+foreach ($current_packages as &$selected_package) {
+    $selected_package['file_name'] = $selected_package['filename'];
+    $selected_package['acquisition'] = 'EXPLICIT_STAGED_VERIFIED_DISTRIBUTION';
+    $selected_package['manifest_path'] = 'tests/fixtures/wu21-packages/manifest.json';
+    $selected_package['manifest_id'] = $selected_package['id'];
+}
+unset($selected_package);
+
 if ( '8.2' !== ( $config['php']['version'] ?? null ) || ! is_string( $runtime['php']['version'] ?? null )
     || 1 !== preg_match( '/^8\\.2\\.[0-9]+$/D', $runtime['php']['version'] ) ) {
     throw new RuntimeException( 'WU21 PHP minor-family/actual-version evidence mismatch.' );
@@ -170,8 +186,8 @@ $evidence = array(
         'wp_cli' => $config['wp_cli'],
     ),
     'packages' => array(
-        'gravity_forms' => array_merge( $config['plugins']['gravity_forms'], $runtime['plugins']['gravity_forms'] ),
-        'gravity_flow' => array_merge( $config['plugins']['gravity_flow'], $runtime['plugins']['gravity_flow'] ),
+        'gravity_forms' => array_merge( $current_packages['gravity_forms'], $runtime['plugins']['gravity_forms'] ),
+        'gravity_flow' => array_merge( $current_packages['gravity_flow'], $runtime['plugins']['gravity_flow'] ),
     ),
     'fixture_manifest' => $fixture,
     'source_backed_seams' => $config['source_backed_seams'],
@@ -194,8 +210,8 @@ $evidence = array(
         'geometry:inbox-card-geometry.json-legacy-filename-native-first-content',
         'visual-diagnostics:recursive-json-jsonl-png-sha256-manifest',
         'inbox-visual-design-v2-qualification-sha256:' . $qualification_sha256,
-        'gravity-flow-package-sha256:' . $config['plugins']['gravity_flow']['sha256'],
-        'gravity-forms-package-sha256:' . $config['plugins']['gravity_forms']['sha256']
+        'gravity-flow-package-sha256:' . $current_packages['gravity_flow']['sha256'],
+        'gravity-forms-package-sha256:' . $current_packages['gravity_forms']['sha256']
     ),
 );
 $without_digest = $evidence;

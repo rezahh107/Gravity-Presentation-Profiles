@@ -122,18 +122,12 @@ jobs:
           php "$WU21_WP_CLI" user create wu21_viewer wu21.viewer@example.invalid --path="$WU21_WP_PATH" --role=subscriber --user_pass='p1c-disposable-viewer' --porcelain
           test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "6.8.3"
 
-      - name: Verify and activate exact licensed synthetic-host GF and Flow
+      - name: Verify selected synthetic-host GF and Flow baseline
         shell: bash
         run: |
           set -euo pipefail
-          fixtures="$GITHUB_WORKSPACE/tests/fixtures/wu21-packages"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixtures"
-          gf="$fixtures/gravityforms-3.1.1.1-owner-supplied-source-package.zip"
-          flow="$fixtures/gravityflow-3.1.0-owner-supplied-source-package.zip"
-          echo "542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b  $gf" | sha256sum -c -
-          echo "ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404  $flow" | sha256sum -c -
-          unzip -q "$gf" -d "$WU21_WP_PATH/wp-content/plugins"
-          unzip -q "$flow" -d "$WU21_WP_PATH/wp-content/plugins"
+          source scripts/release/release-lib.sh
+          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
           # Use the canonical build/validation path; never qualify a symlink.
           source scripts/release/release-lib.sh
           stage="$(mktemp -d)"
