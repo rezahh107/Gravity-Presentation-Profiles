@@ -1,6 +1,6 @@
 /**
- * Real browser on WordPress 6.8.3 / Gravity Forms 3.1.1.1 /
- * Gravity Flow 3.1.0 / Elementor Core 4.4.0. No mocked service endpoints.
+ * Real browser on WordPress 6.8.3 / admitted Gravity Forms + Gravity Flow /
+ * Elementor Core 4.4.0. No mocked service endpoints.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
