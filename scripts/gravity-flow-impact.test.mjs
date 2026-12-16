@@ -109,3 +109,23 @@ test('Approval action-region drift points to MR2 as well as native journey and D
   assert.equal(report.qualification,'NOT_RUN');
   assert.equal(report.candidate_contracts.length,catalog.length);
 });
+
+test('native Inbox value and entry-link hooks prioritize Shortcode, Atomic and native browser consumers',()=>{
+  const seams=['gravityflow_columns_inbox_table','gravityflow_inbox_field_value','gravityflow_entry_url_inbox_table','gravityflow_entry_link_inbox_table'];
+  for(const seam of seams){
+    const manual=json([seam]);
+    assert.deepEqual(manual.unknown,[]);
+    for(const id of ['inbox-task-model','native-inbox-composition','atomic-inbox-consumer'])
+      assert.ok(manual.matches[0].contracts.includes(id),seam+' '+id);
+  }
+  const old=zip('native-cell-old',[header('3.1.0'),api('api'),['gravityflow/isolated.php','apply_filters("gravityflow_entry_url_inbox_table", $url);']]);
+  const next=zip('native-cell-new',[header('3.1.0'),api('api'),['gravityflow/isolated.php','apply_filters("gravityflow_entry_url_inbox_table", $other_url);']]);
+  const report=json(['--compare',old,next]);
+  for(const file of ['inbox2-installed-zip-browser.mjs','p1c-atomic-runtime.mjs','inbox-table-header-browser.mjs']){
+    const row=report.test_plan.find(t=>t.file.endsWith('/'+file));
+    assert.equal(row?.priority,'DIRECT_HINT',file);
+    assert.equal(row?.status,'NOT_RUN',file);
+  }
+  assert.equal(report.qualification,'NOT_RUN');
+  assert.equal(report.candidate_contracts.length,catalog.length);
+});
