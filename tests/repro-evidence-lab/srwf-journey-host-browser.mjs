@@ -229,9 +229,12 @@ await test('SRWF-HOST-RESULT-NEGATIVE-VALIDATOR-001', 'Approval validator alone 
   const before = hostState(entryId);
   const validation = validationProbe(entryId);
   const after = hostState(entryId);
-  if (validation.is_wp_error) throw new Error(`Pinned host behavior changed: arbitrary status is now validator-rejected: ${JSON.stringify(validation)}`);
-  if (after.current_step?.id !== before.current_step?.id || after.workflow_final_status !== before.workflow_final_status) throw new Error('Validator probe mutated workflow.');
-  return { validation, before, after, disposition: 'validate_status_update is not an authoritative Technical Error classifier' };
+  // Preserve the historical observation for the historical version; a host
+  // which rejects the arbitrary status need not reproduce that limitation.
+  if (manifest.runtime.gravity_flow === '3.1.0' && validation.is_wp_error) throw new Error(`Historical 3.1.0 validator behavior changed: ${JSON.stringify(validation)}`);
+  if (typeof validation.is_wp_error !== 'boolean') throw new Error('Native validator result was not observed.');
+  if (after.current_step?.id !== before.current_step?.id || after.workflow_final_status !== before.workflow_final_status || after.workflow_current_status !== before.workflow_current_status) throw new Error('Validator probe mutated workflow.');
+  return { validation, before, after, observed_validator_behavior: validation.is_wp_error ? 'REJECTED_ARBITRARY_STATUS' : 'DID_NOT_REJECT_ARBITRARY_STATUS', disposition: 'validate_status_update is not an authoritative Technical Error classifier' };
 });
 
 await test('SRWF-HOST-RESULT-FAILURE-NONCE-001', 'invalid native Approval nonce fails closed and leaves workflow pending', async () => {

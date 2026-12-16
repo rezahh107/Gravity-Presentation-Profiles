@@ -145,10 +145,10 @@ register_shutdown_function(
             $runtime = $after['runtime'] ?? array();
             foreach ( array(
                 'wordpress_version' => '7.1.1',
-                'gravity_forms_version' => '3.1.1.1',
-                'gravity_flow_version' => '3.1.0',
+                'gravity_forms_version' => getenv( 'WU21_GF_VERSION' ),
+                'gravity_flow_version' => getenv( 'WU21_FLOW_VERSION' ),
             ) as $key => $expected ) {
-                if ( $expected !== ( $runtime[ $key ] ?? null ) ) {
+                if ( ! is_string( $expected ) || '' === $expected || $expected !== ( $runtime[ $key ] ?? null ) || $expected !== ( $before['runtime'][ $key ] ?? null ) ) {
                     $errors[] = 'runtime_' . $key . '_mismatch';
                 }
             }

@@ -40,7 +40,10 @@ gpp_require_fixture_consumer() {
   local ids='gravityforms,gravityflow'
   [[ "$mode" != 'gf-only' ]] || ids='gravityforms'
   local installer=release_install_selected_host_baseline
-  [[ "$rel" != 'scripts/release/smoke-zip.sh' ]] || installer=release_install_selected_host_packages
+  case "$rel" in
+    scripts/release/smoke-zip.sh|.github/workflows/srwf-registration-runtime.yml|.github/workflows/srwf-journey-host-qualification.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml)
+      installer=release_install_selected_host_packages ;;
+  esac
   grep -Eq "$installer .* $ids[[:space:]]*$" "$file" || {
     echo "$rel does not consume its explicit shared selected host installer." >&2; return 1;
   }

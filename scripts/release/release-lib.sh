@@ -302,10 +302,19 @@ release_install_selected_host_baseline() {
 release_emit_wu21_host_identity() {
     php -r '
         $s=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);
-        foreach (["gravityforms"=>"GF","gravityflow"=>"FLOW"] as $id=>$prefix) {
+        $prefixes=["gravityforms"=>"GF","gravityflow"=>"FLOW"];
+        $ids=explode(",",$argv[2]);
+        if (count($ids)!==count(array_unique($ids))) exit(1);
+        $output="";
+        foreach ($ids as $id) {
+            $prefix=$prefixes[$id]??null;
             $p=$s[$id]??null;
-            if (!is_array($p) || !preg_match("/^[a-f0-9]{64}$/D",$p["sha256"]??"") || !is_int($p["size_bytes"]??null)) exit(1);
-            printf("WU21_%s_SHA256=%s\nWU21_%s_SIZE=%d\n",$prefix,$p["sha256"],$prefix,$p["size_bytes"]);
+            if (!$prefix || !is_array($p) || ($p["id"]??null)!==$id
+                || !is_string($p["version"]??null) || !preg_match("/^[0-9]+(?:\\.[0-9]+){1,3}$/D",$p["version"])
+                || !is_string($p["sha256"]??null) || !preg_match("/^[a-f0-9]{64}$/D",$p["sha256"])
+                || !is_int($p["size_bytes"]??null) || $p["size_bytes"]<=0) exit(1);
+            $output.=sprintf("WU21_%s_SHA256=%s\nWU21_%s_SIZE=%d\nWU21_%s_VERSION=%s\n",$prefix,$p["sha256"],$prefix,$p["size_bytes"],$prefix,$p["version"]);
         }
-    ' "$1"
+        echo $output;
+    ' "$1" "${2:-gravityforms,gravityflow}"
 }

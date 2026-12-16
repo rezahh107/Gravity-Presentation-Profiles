@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   authentic-runtime:
-    name: GF 3.1.1.1 + PersianGravity 4.2.0
+    name: Selected Gravity Forms + PersianGravity 4.2.0
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -126,12 +126,13 @@ jobs:
 
           test "$(php "$SRWF_WP_CLI" core version --path="$SRWF_WP_PATH")" = "6.8.3"
 
-      - name: Verify selected Gravity baseline and authentic runtime products
+      - name: Verify selected Gravity Forms and authentic runtime products
         shell: bash
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$SRWF_PACKAGE_DIR" "$SRWF_WP_PATH/wp-content/plugins" gravityforms
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$SRWF_PACKAGE_DIR" "$SRWF_WP_PATH/wp-content/plugins" gravityforms
+          release_emit_wu21_host_identity "$SRWF_PACKAGE_DIR/selected-packages.json" gravityforms >> "$GITHUB_ENV"
 
           git clone --filter=blob:none --no-tags https://github.com/rezahh107/PersianGravity.git "$SRWF_WP_PATH/wp-content/plugins/persian-gravityforms"
           git -C "$SRWF_WP_PATH/wp-content/plugins/persian-gravityforms" checkout --detach "$SRWF_PGR_SHA"
@@ -177,7 +178,9 @@ jobs:
           PHP
           php "$SRWF_WP_CLI" theme activate gpp-srwf-runtime --path="$SRWF_WP_PATH"
           php "$SRWF_WP_CLI" plugin activate gravityforms persian-gravityforms gravity-presentation-profiles --path="$SRWF_WP_PATH"
-          test "$(php "$SRWF_WP_CLI" plugin get gravityforms --field=version --path="$SRWF_WP_PATH")" = "3.1.1.1"
+          test -n "$WU21_GF_VERSION"
+          test "$(php "$SRWF_WP_CLI" plugin get gravityforms --field=version --path="$SRWF_WP_PATH")" = "$WU21_GF_VERSION"
+          php "$SRWF_WP_CLI" --path="$SRWF_WP_PATH" eval 'if (!class_exists("GFForms") || GFForms::$version !== getenv("WU21_GF_VERSION")) throw new RuntimeException("Loaded Gravity Forms does not match the admitted selection."); echo wp_json_encode(["gravity_forms"=>GFForms::$version,"wordpress"=>get_bloginfo("version"),"php"=>PHP_VERSION,"package_sha256"=>getenv("WU21_GF_SHA256")]).PHP_EOL;' > "$SRWF_ARTIFACT_DIR/selected-host-runtime.json"
           test "$(php "$SRWF_WP_CLI" plugin get persian-gravityforms --field=version --path="$SRWF_WP_PATH")" = "4.2.0"
 
           SRWF_URL_EVIDENCE_PATH="$SRWF_ARTIFACT_DIR/url-authority.json" \
