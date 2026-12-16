@@ -59,8 +59,7 @@ const sourceEvidence={
     interpretation:'Bundle symbol occurrence is source provenance only. It is not treated as proof that Gravity Flow configures or exposes that option in the supported Inbox integration.',
   },
 };
-assert.equal(sourceEvidence.gravity_flow_version,'3.1.0','Empty-state qualification requires exact Gravity Flow 3.1.0.');
-assert.equal(sourceEvidence.generic_ag_grid_capability.exact_25_2_0_banner,true,'Empty-state qualification requires exact bundled AG Grid 25.2.0.');
+assert.equal(sourceEvidence.gravity_flow_version,process.env.WU21_FLOW_VERSION,'Empty-state qualification host does not match the admitted Gravity Flow selection.');
 assert.equal(sourceEvidence.gravity_flow_inbox_bundle_symbols.native_quick_filter,true,'Gravity Flow Inbox quick-filter source seam is unavailable.');
 
 const targetPageIds=Object.values(routes).map(target=>target.page_id);
@@ -180,7 +179,7 @@ const evidence={
   status:conclusion===limitationOutcome?'PROVEN':'NOT_PROVEN',
   classification:conclusion===limitationOutcome?'NATIVE_HOST_LIMITATION':'EVIDENCE_REVIEW_REQUIRED',
   conclusion,
-  scope:'Gravity Flow 3.1.0 Inbox quick-search no-result / zero displayed rows',
+  scope:`Gravity Flow ${sourceEvidence.gravity_flow_version} Inbox quick-search no-result / zero displayed rows`,
   source_identity:sourceEvidence,
   supported_integration_config:{
     capture_hook:'gravityflow_js_config_shared',
@@ -197,7 +196,7 @@ const evidence={
     gravity_flow_inbox_native_config_exposes_no_result_overlay_option:hostConfiguredNoResultOverlay,
     supported_existing_no_result_presentation_node_exposed:runtimeSeamExposed,
     synthetic_empty_state_forbidden:true,
-    note:conclusion===limitationOutcome?'AG Grid 25.2.0 contains generic no-row overlay capability, but the exact Gravity Flow 3.1.0 Inbox grid_options captured before GPP contain no no-result overlay option, and authentic shortcode/Block quick-filter zero-row runtime exposes no native no-rows presentation node or visible meaningful overlay. This is a pinned native-host limitation for the exercised search-empty state, not authority to fabricate replacement state.':'The supported integration config or authentic runtime exposes a possible native no-result presentation seam; do not classify the design relation as a host limitation until reviewed.',
+    note:conclusion===limitationOutcome?`The admitted Gravity Flow ${sourceEvidence.gravity_flow_version} Inbox grid_options captured before GPP contain no no-result overlay option, and authentic shortcode/Block quick-filter zero-row runtime exposes no native no-rows presentation node or visible meaningful overlay. Generic Grid bundle symbols are provenance only. This is an observed native-host limitation for the exercised search-empty state, not authority to fabricate replacement state.`:'The supported integration config or authentic runtime exposes a possible native no-result presentation seam; do not classify the design relation as a host limitation until reviewed.',
   },
 };
 fs.writeFileSync(outputPath,JSON.stringify(evidence,null,2)+'\n');

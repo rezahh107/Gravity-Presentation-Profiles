@@ -55,8 +55,7 @@ for(const id of ['elementor','elementor-pro']) assert.ok(!workflow.includes(expe
 assert.ok(workflow.includes('https://github.com/elementor/elementor/releases/download/'));
 assert.doesNotMatch(workflow,/plugin activate elementor-pro/);
 assert.match(workflow,/release_install_selected_host_packages .* gravityforms,gravityflow/,'WU21 must install the admitted selected host pair');
-assert.match(workflow,/release_select_host_baseline .* gravityflow/,'WU21 must retain the source-specific historical Flow witness');
-assert.doesNotMatch(workflow,/release_select_host_baseline .* gravityforms,gravityflow/,'WU21 must not reintroduce GF historical equality through the shared baseline selector');
+assert.doesNotMatch(workflow,/release_select_host_baseline/,'WU21 must qualify the admitted host by observed capability rather than a historical version-equality selector');
 for(const id of ['gravityforms','gravityflow']) assert.ok(!workflow.includes(expected[id].filename));
 assert.doesNotMatch(workflow,/download if missing|package fallback/i,'workflow must not declare a package network fallback');
 
@@ -186,23 +185,13 @@ const invalidReceipt=path.join(tmp,'invalid-receipt.json');
 fs.writeFileSync(invalidReceipt,JSON.stringify({...receipt,gravityflow:{...receipt.gravityflow,version:'3.1.2\nUNEXPECTED=1'}}));
 const invalid=emit(invalidReceipt);assert.notEqual(invalid.status,0);assert.equal(invalid.stdout,'','invalid identity must not produce partial environment');
 assert.notEqual(emit(receiptPath,'gravityforms,gravityforms').status,0);
-// The pre-existing baseline selector can qualify the historically
-// source-sensitive Flow alone, without imposing GF's historical floor row.
-fixtures.selected_packages[1]=baseFlow;writeBaseline();
-const flowOnlyBaseline=()=>{
-  const r=spawnSync('bash',['-c','source scripts/release/release-lib.sh; release_select_host_baseline "$1" gravityflow','test',repoFixture],{
-    encoding:'utf8',env:{...process.env,GPP_HOST_PACKAGE_ROOT:input}});
-  return r;
-};
-const admittedGfNewer=install('gravityforms,gravityflow',input,'selected');
-assert.equal(admittedGfNewer.result.status,0,admittedGfNewer.result.stderr);
-const historicalFlowProof=flowOnlyBaseline();
-assert.equal(historicalFlowProof.status,0,historicalFlowProof.stderr);
-assert.equal(JSON.parse(historicalFlowProof.stdout).gravityflow.version,'3.1.0');
-assert.equal(install().result.status,1,'full minimum matrix must not be inferred from newer GF');
-fixtures.selected_packages[1]=makeZip('gravityflow','3.1.2','newer-flow-for-source-gate.zip');writeBaseline();
-assert.notEqual(flowOnlyBaseline().status,0,'source-specific Flow baseline must reject a newer unproven bundle');
-fixtures.selected_packages[0]=baseGf;writeBaseline();
+// WU21 itself no longer needs the exact-minimum selector: any admitted host
+// above the floors must reach the real capability tests. The baseline helper
+// remains separately falsified above for the lanes that intentionally prove
+// the declared minimum row.
+const admittedNewerPair=install('gravityforms,gravityflow',input,'selected');
+assert.equal(admittedNewerPair.result.status,0,admittedNewerPair.result.stderr);
+fixtures.selected_packages[0]=baseGf;fixtures.selected_packages[1]=baseFlow;writeBaseline();
 assert.equal(install('gravityforms,gravityflow',input,'unknown').result.status,1);
 fixtures.selected_packages[1]=makeZip('gravityflow','3.0.9','below-floor-flow.zip');writeBaseline();
 assert.match(install('gravityforms,gravityflow',input,'selected').result.stderr,/compatibility minimum/);

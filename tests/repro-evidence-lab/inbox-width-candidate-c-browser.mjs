@@ -417,7 +417,7 @@ try {
   result.gravity_flow_common_inbox_sha256 = originalBundle;
   result.remaining_not_proven = [
     'Authentic same-page explicit Grid destroy/recreate was unavailable in the existing WU21 host; reload/new native mount is proven instead.',
-    'Host versions/shapes outside the qualified Gravity Flow 3.1.0 capability set remain version-bounded and fail closed by production predicates.',
+    `Host shapes/capabilities outside the exercised Gravity Flow ${process.env.WU21_FLOW_VERSION || 'unknown'} selection remain unproven and fail closed by production predicates.`,
   ];
   result.disposition = 'PRODUCTION_CANDIDATE_C_RUNTIME_VERIFIED';
   result.execution_status = 'PASS_PRODUCTION_IMPLEMENTATION';

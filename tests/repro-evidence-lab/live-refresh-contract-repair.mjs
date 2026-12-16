@@ -6,15 +6,14 @@ const EXPECTED_RUNTIME = {
   wordpress: '6.8.3',
   php: '8.2.x',
   gravity_forms: process.env.WU21_GF_VERSION,
-  gravity_flow: '3.1.0',
+  gravity_flow: process.env.WU21_FLOW_VERSION,
   gravity_flow_package_sha256: process.env.WU21_FLOW_SHA256,
   node: 'v22.19.0',
   playwright: '1.55.0',
   chromium: '140.0.7339.16',
-  ag_grid: '25.2.0',
-};
+ };
 
-function assertPinnedRuntime(runtime) {
+function assertSelectedRuntime(runtime) {
   for (const [key, expected] of Object.entries(EXPECTED_RUNTIME)) {
     const valid = key === 'php'
       ? (typeof runtime?.php === 'string' && /^8\.2\.[0-9]+$/.test(runtime.php))
@@ -264,7 +263,7 @@ export function repairLiveRefreshContract({ artifactDir, materiality }) {
   const qualificationPath = path.join(artifactDir, 'live-refresh-qualification.json');
   const qualification = JSON.parse(fs.readFileSync(qualificationPath, 'utf8'));
   const contract = qualification.contract || {};
-  assertPinnedRuntime(contract.exact_runtime);
+  assertSelectedRuntime(contract.exact_runtime);
 
   if (contract.evidence_ceiling !== 'REPRODUCIBLE_PINNED_RUNTIME_NOT_TARGET_PRODUCTION') {
     throw new Error('Live Refresh evidence ceiling drifted.');
@@ -419,7 +418,7 @@ export function repairLiveRefreshContract({ artifactDir, materiality }) {
     missing_or_not_proven: reduction.unresolved,
     environment_limits: contract.not_proven || [
       'target-production equivalence',
-      'other Gravity Flow/AG Grid versions',
+      'unexercised Gravity Flow/AG Grid implementations',
       'server parallel execution under production PHP/web-server topology',
     ],
   };

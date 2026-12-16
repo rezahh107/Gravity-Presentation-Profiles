@@ -171,7 +171,7 @@ foreach ( $registry as $name => $type ) {
     }
 }
 
-p06_assert( InboxPresentationAdapter::NATIVE_BLOCK === $inbox_block, 'Exact Gravity Flow 3.1.0 native Inbox block identity changed: ' . (string) $inbox_block );
+p06_assert( InboxPresentationAdapter::NATIVE_BLOCK === $inbox_block, 'Admitted Gravity Flow native Inbox block identity changed: ' . (string) $inbox_block );
 p06_assert( is_string( $inbox_block_output ) && '' !== $inbox_block_output, 'Authentic Inbox block output was not captured.' );
 p06_assert( ! p06_inbox_styles_enqueued(), 'Registry discovery render must not itself be treated as a frontend request asset lifecycle.' );
 

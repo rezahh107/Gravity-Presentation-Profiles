@@ -62,15 +62,15 @@ wu21_test( 'WU21-PHP-001', 'admitted Gravity host runtime identities and source-
     wu21_assert( is_string( getenv( 'WU21_GF_VERSION' ) ) && '' !== getenv( 'WU21_GF_VERSION' )
         && (string) $gf['Version'] === getenv( 'WU21_GF_VERSION' )
         && class_exists( 'GFForms' ) && (string) GFForms::$version === getenv( 'WU21_GF_VERSION' ), 'Gravity Forms did not match the admitted host identity.' );
-    wu21_assert( is_string( getenv( 'WU21_FLOW_VERSION' ) ) && '3.1.0' === getenv( 'WU21_FLOW_VERSION' )
+    wu21_assert( is_string( getenv( 'WU21_FLOW_VERSION' ) ) && '' !== getenv( 'WU21_FLOW_VERSION' )
         && (string) $flow['Version'] === getenv( 'WU21_FLOW_VERSION' )
-        && defined( 'GRAVITY_FLOW_VERSION' ) && GRAVITY_FLOW_VERSION === getenv( 'WU21_FLOW_VERSION' ), 'Gravity Flow source-specific baseline identity drifted.' );
+        && defined( 'GRAVITY_FLOW_VERSION' ) && GRAVITY_FLOW_VERSION === getenv( 'WU21_FLOW_VERSION' ), 'Gravity Flow did not match the admitted host identity.' );
     return array( 'gravity_forms' => $gf['Version'], 'gravity_flow' => $flow['Version'],
         'gravity_forms_package_sha256' => getenv( 'WU21_GF_SHA256' ),
         'gravity_flow_package_sha256' => getenv( 'WU21_FLOW_SHA256' ) );
 } );
 
-wu21_test( 'WU21-PHP-002', 'source-backed native Inbox ownership seams exist in exact Gravity Flow 3.1.0 package', function () use ( $flow_source ) {
+wu21_test( 'WU21-PHP-002', 'source-backed native Inbox ownership seams exist in the admitted Gravity Flow package', function () use ( $flow_source ) {
     $task = file_get_contents( $flow_source . '/includes/inbox/models/class-task.php' );
     $api = file_get_contents( $flow_source . '/includes/class-api.php' );
     $page = file_get_contents( $flow_source . '/includes/pages/class-inbox.php' );
@@ -84,7 +84,7 @@ wu21_test( 'WU21-PHP-002', 'source-backed native Inbox ownership seams exist in 
     wu21_assert( false !== strpos( $gravity_flow, 'gravityflow_shortcode_' ), 'Gravity Flow shortcode render filter family missing.' );
     foreach ( array( "'add'", "'remove'", "'update'" ) as $needle ) wu21_assert( false !== strpos( $endpoint, $needle ), 'Refresh transaction member absent: ' . $needle );
     foreach ( array( 'gflow-inbox-search', 'setQuickFilter', 'inbox/changes', 'applyTransaction' ) as $needle ) wu21_assert( false !== strpos( $js, $needle ), 'Native grid JavaScript seam absent: ' . $needle );
-    return 'Exact host package exposes the native render, query, refresh, search and Grid behavior retained as authority by the Native-First Inbox.';
+    return 'Admitted host package exposes the native render, query, refresh, search and Grid behavior retained as authority by the Native-First Inbox.';
 } );
 
 wu21_test( 'WU21-PHP-003', 'explicit product setup owns one surface-scoped Operations Inbox activation with optional Due', function () {
