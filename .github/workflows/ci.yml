@@ -196,6 +196,14 @@ jobs:
           python3 --version
           node --test scripts/gravity-flow-impact.test.mjs
 
+      - name: Validate GPP-23 independent Approval and Inbox2 contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tests/repro-evidence-lab/approval-action-carrier.test.mjs
+          php tests/repro-evidence-lab/inbox-public-membership-contract.test.php src/SRWF/GravityFlow/Inbox2Shortcode.php 3.1.0
+          php tests/repro-evidence-lab/inbox-public-membership-contract.test.php src/SRWF/GravityFlow/Inbox2Shortcode.php 3.1.2
+
       # Run the canonical installable-archive smoke against the actual PR Head,
       # not only against GitHub's synthetic merge-result checkout.
       - name: Build and smoke clean bilingual release ZIP on exact Head

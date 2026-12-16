@@ -10,6 +10,11 @@ The project follows Semantic Versioning for production releases.
 
 - Development tooling only: map Approval action-region changes to the existing MR2 behavioral qualification and keep the offline host-impact reviewer covered by repository CI. No change to runtime compatibility admission.
 
+### Fixed
+
+- Attribute actual native Approval submissions to their owning Review controls without relying on fixed Gravity Flow field names or action values.
+- Qualify Inbox 2 native task responses by their capabilities, exact authorized membership, canonical identities and unambiguous display headers rather than a fixed Gravity Flow version.
+
 ## [0.7.1] - 2026-12-15
 
 ### Added
