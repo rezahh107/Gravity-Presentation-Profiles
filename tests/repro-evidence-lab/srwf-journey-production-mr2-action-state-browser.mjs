@@ -168,14 +168,14 @@ async function installLifecycleProbe(page, token, { duplicateValue = null } = {}
     const dossier = document.querySelector('.gpp-entry-dossier[data-gpp-review-mode="read-only"]');
     const form = dossier?.closest('form');
     const region = form?.querySelector('.gravityflow-action-buttons');
-    const hidden = form?.querySelector('#gravityflow_approval_new_status_step');
-    if (!form || !region || !hidden?.name) throw new Error('Review lifecycle probe target missing.');
+    if (!form || !region) throw new Error('Review lifecycle probe target missing.');
 
     let submitCount = 0;
     let formdataCount = 0;
     let busyEnterCount = 0;
     let duplicateAttempted = false;
     let lastBusy = region.dataset.gppReviewActionBusy || null;
+    const materialValues = new Set([...region.querySelectorAll('button[type="submit"]')].map(button => button.value));
     const emit = (kind, detail = {}) => console.log(`MR2_PROBE ${token} ${JSON.stringify({ kind, ...detail })}`);
     const state = () => {
       const feedback = region.querySelector('.gpp-review-action-busy-feedback');
@@ -194,31 +194,40 @@ async function installLifecycleProbe(page, token, { duplicateValue = null } = {}
       };
     };
 
+    // Serialization is diagnostic only: a payload can exist without a POST.
+    // Record matching native action values, never a private carrier name.
     form.addEventListener('submit', event => {
       submitCount += 1;
-      queueMicrotask(() => emit('submit', {
-        submitCount,
-        defaultPrevented: Boolean(event.defaultPrevented),
-        hidden: hidden.value,
-      }));
+      queueMicrotask(() => emit('submit', { submitCount, defaultPrevented: Boolean(event.defaultPrevented) }));
     }, true);
-
     form.addEventListener('formdata', event => {
       formdataCount += 1;
-      const action = event.formData.get(hidden.name);
-      const current = state();
-      if (lastBusy !== '1' && current.busy === '1') busyEnterCount += 1;
-      lastBusy = current.busy;
-      emit('formdata', { formdataCount, action, hiddenName: hidden.name, busyEnterCount, state: current });
+      const actions = [...event.formData.values()].filter(value => typeof value === 'string' && materialValues.has(value));
+      emit('formdata', { formdataCount, actions });
+    });
 
-      if (!duplicateAttempted && duplicateValue && action === duplicateValue && current.busy === '1') {
+    // Verify the visible/accessibility contract independently of the event or
+    // carrier that the production implementation uses to enter that state.
+    new MutationObserver(() => {
+      const current = state();
+      const entered = lastBusy !== '1' && current.busy === '1';
+      lastBusy = current.busy;
+      if (!entered) return;
+      busyEnterCount += 1;
+      emit('busy-entered', { busyEnterCount, state: current });
+      if (!duplicateAttempted && duplicateValue) {
         duplicateAttempted = true;
         const button = region.querySelector(`button[type="submit"][value="${duplicateValue}"]`);
-        button?.click();
-        button?.click();
-        emit('duplicate-attempted', { submitCount, formdataCount, busyEnterCount, state: state() });
+        if (!button) throw new Error('Duplicate control unavailable.');
+        let targetClicks = 0;
+        const observe = () => { targetClicks += 1; };
+        button.addEventListener('click', observe);
+        button.click();
+        button.click();
+        button.removeEventListener('click', observe);
+        emit('duplicate-attempted', { submitCount, formdataCount, busyEnterCount, targetClicks, state: state() });
       }
-    });
+    }).observe(region, { attributes: true, attributeFilter: ['data-gpp-review-action-busy'] });
   }, { token, duplicateValue });
 }
 
@@ -263,7 +272,8 @@ async function activateAccepted(page, entryId, value, { keyboard = false, duplic
   page.on('request', requestListener);
   page.on('response', responseListener);
 
-  const button = page.locator(`.gravityflow-action-buttons button[value="${value}"]`).first();
+  const button = page.locator(`.gravityflow-action-buttons button[value="${value}"]`).filter({ visible: true });
+  if (await button.count() !== 1) throw new Error(`Expected one visible native action: ${value}`);
   const navigation = page.waitForNavigation({ waitUntil: 'networkidle', timeout: 15000 });
   try {
     if (keyboard) {
@@ -279,17 +289,18 @@ async function activateAccepted(page, entryId, value, { keyboard = false, duplic
     collector.stop();
   }
 
-  const material = collector.events.filter(event => event.kind === 'formdata' && event.action === value);
+  const material = collector.events.filter(event => event.kind === 'formdata' && event.actions.length === 1 && event.actions[0] === value);
+  const busyEvents = collector.events.filter(event => event.kind === 'busy-entered');
   const duplicateAttempts = collector.events.filter(event => event.kind === 'duplicate-attempted');
-  const busyEntries = material.length ? Math.max(...material.map(event => Number(event.busyEnterCount || 0))) : 0;
+  const busyEntries = busyEvents.length;
   const navigationPosts = requests.filter(request => request.navigation);
 
   if (dialogs.length !== 1 || dialogs[0].type !== 'confirm') throw new Error(`Native confirmation drifted: ${JSON.stringify(dialogs)}`);
   if (navigationPosts.length !== 1) throw new Error(`Expected one native navigation POST: ${JSON.stringify(requests)}`);
   if (material.length < 1) throw new Error(`No material host payload observed: ${JSON.stringify(collector.events)}`);
   if (busyEntries !== 1) throw new Error(`Busy entered ${busyEntries} times: ${JSON.stringify(collector.events)}`);
-  material.forEach(event => assertBusy({ bound: '1', ...event.state }));
-  if (duplicate && duplicateAttempts.length !== 1) throw new Error(`Duplicate probe count wrong: ${JSON.stringify(collector.events)}`);
+  busyEvents.forEach(event => assertBusy({ bound: '1', ...event.state }));
+  if (duplicate && (duplicateAttempts.length !== 1 || duplicateAttempts[0].targetClicks !== 0)) throw new Error(`Duplicate activation reached native control: ${JSON.stringify(collector.events)}`);
 
   return {
     dialogs,
@@ -343,20 +354,24 @@ await test('SRWF-MR2-CANCEL-001', 'Approve native confirmation Cancel never ente
     await installLifecycleProbe(page, token);
     const dialogs = [];
     const listener = async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); };
+    const navigationPosts = [];
+    const onRequest = request => { if (request.method() === 'POST' && request.isNavigationRequest()) navigationPosts.push(request.url()); };
+    page.on('request', onRequest);
     page.on('dialog', listener);
     await page.locator('.gravityflow-action-buttons button[value="approved"]').first().click();
     await page.waitForTimeout(150);
     page.off('dialog', listener);
+    page.off('request', onRequest);
     collector.stop();
     const idle = await snap(page);
     const after = host(id);
     assertIdle(idle);
     if (dialogs.length !== 1 || dialogs[0] !== 'confirm') throw new Error(`Cancel confirmation drifted: ${JSON.stringify(dialogs)}`);
-    if (collector.events.some(event => event.kind === 'formdata' && ['approved', 'rejected', 'revert'].includes(event.action))) {
-      throw new Error(`Cancel reached material payload boundary: ${JSON.stringify(collector.events)}`);
+    if (navigationPosts.length !== 0 || collector.events.some(event => event.kind === 'busy-entered')) {
+      throw new Error(`Cancel started submission or busy state: ${JSON.stringify({ navigationPosts, lifecycle: collector.events })}`);
     }
     if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error(`Cancel mutated host truth: ${JSON.stringify({ before, after })}`);
-    return { dialogs, lifecycle: collector.events, before, after, idle };
+    return { dialogs, navigation_posts: navigationPosts, lifecycle: collector.events, before, after, idle };
   } finally {
     await page.close();
   }
@@ -521,12 +536,13 @@ await test('SRWF-MR2-UNKNOWN-001', 'lost response never fabricates terminal clie
     await click;
 
     const pre = await page.locator('[data-gpp-entry-journey-result]').filter({ visible: true }).count();
-    const material = collector.events.filter(event => event.kind === 'formdata' && event.action === 'approved');
-    if (dialogs.length !== 1 || dialogs[0] !== 'confirm' || !intercepted || pre !== 0 || material.length < 1) {
+    const material = collector.events.filter(event => event.kind === 'formdata' && event.actions.length === 1 && event.actions[0] === 'approved');
+    const busyEvents = collector.events.filter(event => event.kind === 'busy-entered');
+    if (dialogs.length !== 1 || dialogs[0] !== 'confirm' || !intercepted || pre !== 0 || material.length < 1 || busyEvents.length !== 1) {
       throw new Error(`Unknown-response contract failed: ${JSON.stringify({ dialogs, intercepted, pre, lifecycle: collector.events })}`);
     }
-    material.forEach(event => assertBusy({ bound: '1', ...event.state }));
-    const busy = { bound: '1', ...material[0].state };
+    busyEvents.forEach(event => assertBusy({ bound: '1', ...event.state }));
+    const busy = { bound: '1', ...busyEvents[0].state };
 
     const truth = host(id);
     await page.reload({ waitUntil: 'networkidle', timeout: 15000 });
