@@ -119,6 +119,14 @@ jobs:
           GPP_TEST_HOST_PASSWORD: ${{ secrets.GPP_TEST_HOST_PASSWORD }}
         run: node tests/repro-evidence-lab/gpp23-remote-fixture.cjs
 
+      - name: Exercise existing real Chromium negative Approval controls (no host secrets)
+        if: >-
+          github.event.head_commit.message == 'GPP-23: qualify exact product on scoped host'
+        run: |
+          set -eu
+          test ! -e node_modules
+          ln -s "$RUNNER_TEMP/gpp23-playwright/node_modules" node_modules
+          node --test tests/repro-evidence-lab/approval-action-submission-negative.test.mjs
       - name: Recover already verified test-only packages (no host secrets)
         if: >-
           github.event.head_commit.message == 'GPP-23: qualify exact product on scoped host'
