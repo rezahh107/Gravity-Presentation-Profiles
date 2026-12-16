@@ -445,7 +445,7 @@ jobs:
           ];
           for(const [name,actual,expected] of checks) if(actual!==expected) throw new Error(`VISUAL_TEST_INFRASTRUCTURE_FAILURE: ${name} workflow/contract identity mismatch.`);
           NODE
-          # Verified publisher Free distribution; no historical package fallback.
+          # Verified publisher Free distribution; no alternate source.
           curl -L --fail --retry 3 -o /tmp/elementor.zip "https://github.com/elementor/elementor/releases/download/$WU21_ELEMENTOR_VERSION/elementor-$WU21_ELEMENTOR_VERSION.zip"
           curl -L --fail --retry 3 -o /tmp/hello-elementor.tar.gz "https://github.com/elementor/hello-theme/archive/$WU21_HELLO_COMMIT.tar.gz"
           export WU21_ELEMENTOR_ACTUAL_SHA256="$(sha256sum /tmp/elementor.zip | cut -d' ' -f1)"
