@@ -63,25 +63,32 @@ async function main() {
     await page.locator('#wpadminbar').waitFor({state:'visible'});
     stage = 'GRAVITY_FORMS_ACTIVE';
     await open('wp-admin/plugins.php');
-    const gf = page.locator('tr[data-plugin="gravityforms/gravityforms.php"].active');
-    await gf.waitFor({state:'visible'});
-    const info = await gf.locator('.plugin-version-author-uri').innerText();
-    const version = info.match(/\b\d+\.\d+(?:\.\d+){0,3}\b/);
-    if (!version) throw Error('GF_VERSION_UNREADABLE');
-    console.log('REMOTE_HOST_AUTHENTICATED gravityforms=' + version[0] + ' chromium=' + browser.version());
-
-    stage = 'GRAVITY_FLOW_ACTIVE';
-    const flow = page.locator('tr[data-plugin="gravityflow/gravityflow.php"].active');
-    await flow.waitFor({state:'visible'});
-    if (await gf.count() !== 1 || await flow.count() !== 1) throw Error('PLUGIN_IDENTITY_AMBIGUOUS');
-    const flowInfo = await flow.locator('.plugin-version-author-uri').innerText();
-    const flowVersion = flowInfo.match(/\b\d+\.\d+(?:\.\d+){0,3}\b/);
-    if (!flowVersion) throw Error('FLOW_VERSION_UNREADABLE');
-    const gpp = page.locator('tr[data-plugin="gravity-presentation-profiles/gravity-presentation-profiles.php"]');
-    const crop = page.locator('tr[data-plugin="gf-native-crop-rotate/gf-native-crop-rotate.php"].active');
-    console.log(JSON.stringify({kind:'HOST_PLUGIN_OBSERVATION',gravityforms:version[0],gravityflow:flowVersion[0],
-      gppPresent:await gpp.count()===1,gppActive:await gpp.evaluateAll(rows=>rows.some(r=>r.classList.contains('active'))),
-      gfncrActive:await crop.count()===1,provenance:'NOT_PROVEN_BY_VERSION'}));
+    // Distinguish plugin absence/inactive state from a changed admin page or row selector.
+    await page.locator('body').waitFor({state:'attached'});
+    const obs=await page.evaluate(()=>{
+      const rows=[...document.querySelectorAll('tr[data-plugin]')];
+      const describe=(slug,stem,title)=>{
+        const exact=rows.filter(r=>r.dataset.plugin===slug);
+        const candidates=rows.filter(r=>r.dataset.plugin===slug ||
+          r.dataset.slug===stem ||
+          (r.querySelector('.plugin-title strong')?.textContent||'').trim().toLowerCase()===title);
+        const v=candidates.length===1 ? (candidates[0].querySelector('.plugin-version-author-uri')?.textContent||'').match(/\b\d+\.\d+(?:\.\d+){0,3}\b/) : null;
+        return {exact:exact.length,matched:candidates.length,active:candidates.filter(r=>r.classList.contains('active')).length,version:v?v[0]:null};
+      };
+      return {pluginsPage:location.pathname.endsWith('/plugins.php'),
+        pluginTable:!!document.querySelector('table.plugins'),rowCount:rows.length,
+        adminbar:!!document.querySelector('#wpadminbar'),errorPage:!!document.querySelector('#error-page'),
+        gf:describe('gravityforms/gravityforms.php','gravityforms','gravity forms'),
+        flow:describe('gravityflow/gravityflow.php','gravityflow','gravity flow'),
+        gpp:describe('gravity-presentation-profiles/gravity-presentation-profiles.php','gravity-presentation-profiles','gravity presentation profiles'),
+        gfncr:describe('gf-native-crop-rotate/gf-native-crop-rotate.php','gf-native-crop-rotate','gf native crop rotate')};
+    });
+    console.log(JSON.stringify({kind:'PLUGIN_SCREEN_DISCRIMINATOR',...obs,provenance:'NOT_PROVEN_BY_VERSION'}));
+    if(!obs.pluginsPage || !obs.pluginTable) throw Error('PLUGIN_LIST_UNAVAILABLE');
+    if(obs.gf.matched!==1 || obs.gf.active!==1 || !obs.gf.version) throw Error('GF_NOT_ACTIVE_OR_UNIDENTIFIED');
+    stage='GRAVITY_FLOW_ACTIVE';
+    if(obs.flow.matched!==1 || obs.flow.active!==1 || !obs.flow.version) throw Error('FLOW_NOT_ACTIVE_OR_UNIDENTIFIED');
+    console.log(JSON.stringify({kind:'HOST_PLUGIN_OBSERVATION',gravityforms:obs.gf.version,gravityflow:obs.flow.version,gppPresent:obs.gpp.matched===1,gppActive:obs.gpp.active===1,gfncrActive:obs.gfncr.active===1,provenance:'NOT_PROVEN_BY_VERSION'}));
     stage = 'NATIVE_REST_ACCESS';
     const nonceResponse = await context.request.get(url('wp-admin/admin-ajax.php?action=rest-nonce'),{maxRedirects:0});
     if (!nonceResponse.ok()) throw Error('REST_NONCE_UNAVAILABLE');
