@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
         with:
@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          test "$(git rev-parse HEAD~3)" = f5dadb656f1594150c78fc893d46a753720344bf
+          test "$(git rev-parse HEAD~4)" = f5dadb656f1594150c78fc893d46a753720344bf
           test "$(git diff --name-only f5dadb656f1594150c78fc893d46a753720344bf HEAD)" = .github/workflows/gpp204-free-host-setup-probe.yml
           mkdir -p "$WU21_ARTIFACT_DIR" "$WU21_WP_PATH"
           curl -fLS --retry 2 -o "$WU21_WP_CLI" https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
@@ -232,6 +232,42 @@ jobs:
           test -s "$WU21_ARTIFACT_DIR/integrated-visual-host.json"
           # Browser must actually request built Hello JS/CSS, not merely see
           # the version string in WP-CLI or the host's PHP templates.
+          # Observe the actual HTTP request without altering the native enqueue or rendering state.
+          cat >> "$WU21_WP_PATH/wp-content/mu-plugins/composition-probe.php" <<'PHP'
+          add_action('shutdown', static function () {
+              $info = [
+                  'queried_id' => get_queried_object_id(),
+                  'page_template' => get_page_template_slug(get_queried_object_id()),
+                  'elementor_loaded' => did_action('elementor/loaded'),
+                  'hello_feature' => function_exists('hello_header_footer_experiment_active') ? hello_header_footer_experiment_active() : null,
+                  'display_header_footer' => function_exists('hello_elementor_display_header_footer') ? hello_elementor_display_header_footer() : null,
+                  'enqueue_action' => did_action('wp_enqueue_scripts'),
+                  'footer_action' => did_action('wp_footer'),
+                  'script_registered' => wp_script_is('hello-theme-frontend','registered'),
+                  'script_enqueued' => wp_script_is('hello-theme-frontend','enqueued'),
+                  'script_done' => wp_script_is('hello-theme-frontend','done'),
+              ];
+              file_put_contents(getenv('WU21_ARTIFACT_DIR').'/hello-http-observation.jsonl',json_encode($info).PHP_EOL,FILE_APPEND);
+          });
+          PHP
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import { chromium } from 'playwright';
+          const manifest=JSON.parse(fs.readFileSync(process.env.WU21_ARTIFACT_DIR+'/fixture-manifest.json'));
+          const host=JSON.parse(fs.readFileSync(process.env.WU21_ARTIFACT_DIR+'/integrated-visual-host.json'));
+          const browser=await chromium.launch();
+          try {
+            for(const url of [manifest.frontend_inbox_url,...host.page_ids.map(id=>process.env.WU21_BASE_URL+'/?page_id='+id)]) {
+              const page=await browser.newPage();
+              const resources=[];
+              page.on('response', r=>{if(r.url().includes('/hello-elementor/'))resources.push({url:new URL(r.url()).pathname,status:r.status()});});
+              const response=await page.goto(url,{waitUntil:'networkidle'});
+              console.log('HELLO_ROUTE_OBSERVATION',JSON.stringify({input:url,final:page.url(),status:response.status(),markerCount:await page.locator('#gpp-free-composition-marker').count(),scripts:await page.locator('script[src]').evaluateAll(nodes=>nodes.map(n=>new URL(n.src).pathname).filter(n=>n.includes('hello-elementor'))),resources}));
+              await page.close();
+            }
+          } finally {await browser.close();}
+          JS
+          cat "$WU21_ARTIFACT_DIR/hello-http-observation.jsonl"
           node tests/repro-evidence-lab/hello-theme-runtime-gate.mjs browser "$WU21_WP_PATH/wp-content/themes/hello-elementor" "$WU21_BASE_URL"
 
       - name: Witness both reconstructed pages and actual no-Pro identity
