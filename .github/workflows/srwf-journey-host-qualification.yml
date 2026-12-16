@@ -101,22 +101,12 @@ jobs:
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" rewrite structure '/%postname%/'
           test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "7.1.1"
 
-      - name: Verify and install repository-owned Gravity packages
+      - name: Verify and install selected minimum-version Gravity packages
         shell: bash
         run: |
           set -euo pipefail
-          fixture_root="$GITHUB_WORKSPACE/$WU21_PACKAGE_FIXTURE_DIR"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$fixture_root"
-          gf_zip="$fixture_root/gravityforms-3.1.1.1-owner-supplied-source-package.zip"
-          flow_zip="$fixture_root/gravityflow-3.1.0-owner-supplied-source-package.zip"
-          test "$(stat -c '%s' "$gf_zip")" = '5300290'
-          test "$(stat -c '%s' "$flow_zip")" = '2603034'
-          echo "542f56ae0747f3661d1474996527298027db3fb8ed3e6469a6391aaabf61069b  $gf_zip" | sha256sum -c -
-          echo "ac0573b75831380417a21a455176e25eb746d718bbbd0bb70d6da6f48cba5404  $flow_zip" | sha256sum -c -
-          unzip -q "$gf_zip" -d "$WU21_WP_PATH/wp-content/plugins"
-          unzip -q "$flow_zip" -d "$WU21_WP_PATH/wp-content/plugins"
-          grep -q '^Version: 3\.1\.1\.1$' "$WU21_WP_PATH/wp-content/plugins/gravityforms/gravityforms.php"
-          grep -q '^Version: 3\.1\.0$' "$WU21_WP_PATH/wp-content/plugins/gravityflow/gravityflow.php"
+          source scripts/release/release-lib.sh
+          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
 
       - name: Install exact GTB Registration qualification dependency
         shell: bash

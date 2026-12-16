@@ -141,10 +141,8 @@ jobs:
       - name: Install pinned Gravity Forms and Gravity Flow with GPP source
         run: |
           set -euo pipefail
-          root="$GITHUB_WORKSPACE/tests/fixtures/wu21-packages"
-          php tests/repro-evidence-lab/verify-wu21-package-fixtures.php "$root"
-          unzip -q "$root/gravityforms-3.1.1.1-owner-supplied-source-package.zip" -d "$WU21_WP_PATH/wp-content/plugins"
-          unzip -q "$root/gravityflow-3.1.0-owner-supplied-source-package.zip" -d "$WU21_WP_PATH/wp-content/plugins"
+          source scripts/release/release-lib.sh
+          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
           ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           mkdir -p "$WU21_WP_PATH/wp-content/mu-plugins"
           cp tests/repro-evidence-lab/wu21-lab-plugin.php "$WU21_WP_PATH/wp-content/mu-plugins/wu21-lab-plugin.php"
