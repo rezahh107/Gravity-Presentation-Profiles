@@ -21,7 +21,7 @@ git -C "$TMP/repo" init -q
 grep -Fq 'COMMITTED_ARCHIVE_POLICY_PASS tracked_zip_count=0' "$TMP/empty.out"
 
 # Exactly one admitted WU21 fixture ZIP passes.
-allowed='tests/fixtures/wu21-packages/gravityforms-3.1.1.1-owner-supplied-source-package.zip'
+allowed='tests/fixtures/wu21-packages/elementor-4.3.1-owner-supplied-source-package.zip'
 mkdir -p "$TMP/repo/$(dirname "$allowed")"
 : >"$TMP/repo/$allowed"
 git -C "$TMP/repo" add -- "$allowed"

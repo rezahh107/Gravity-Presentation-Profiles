@@ -3,7 +3,7 @@ set -euo pipefail
 
 gpp_wu21_fixture_archive_allowed() {
   case "$1" in
-    tests/fixtures/wu21-packages/gravityforms-3.1.1.1-owner-supplied-source-package.zip|tests/fixtures/wu21-packages/gravityflow-3.1.0-owner-supplied-source-package.zip|tests/fixtures/wu21-packages/elementor-4.3.1-owner-supplied-source-package.zip|tests/fixtures/wu21-packages/elementor-pro-4.3.0-owner-supplied-modified-package.zip)
+    tests/fixtures/wu21-packages/elementor-4.3.1-owner-supplied-source-package.zip)
       return 0
       ;;
     *)
