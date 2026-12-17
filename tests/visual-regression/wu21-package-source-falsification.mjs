@@ -102,6 +102,18 @@ write();
 const positive=select();assert.equal(positive.status,0,positive.stderr);
 assert.deepEqual(JSON.parse(positive.stdout),Object.fromEntries(synthetic.selected_packages.map(p=>[p.id,p])));
 assert.equal(select('gravityforms').status,0,'GF-only selection must not require unrelated package bytes');
+// Current selection must not depend on historical metadata or fixture bytes.
+const historicalPackages=synthetic.packages;
+delete synthetic.packages;write();
+assert.equal(select().status,0,'current selection works without historical records');
+assert.equal(verify(tmp).status,1,'historical audit still requires historical records');
+synthetic.packages=historicalPackages;write();
+const historicalFile=path.join(tmp,'c.zip');
+fs.unlinkSync(historicalFile);
+assert.equal(select().status,0,'current selection works without unrelated historical fixture');
+assert.equal(verify(tmp).status,1,'historical audit still rejects missing fixture');
+fs.writeFileSync(historicalFile,payload);
+
 assert.equal(select('gravityforms,gravityforms').status,1);
 assert.equal(select('unknown').status,1);
 assert.equal(select('gravityforms,elementor').status,1,'unrecorded selected dependency must fail');
