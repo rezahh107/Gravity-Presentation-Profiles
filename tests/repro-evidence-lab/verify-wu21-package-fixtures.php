@@ -19,7 +19,7 @@ try {
     $fail('manifest.json is malformed: ' . $error->getMessage());
 }
 
-if (($manifest['schema_version'] ?? null) !== '1.0.0' || ! is_array($manifest['packages'] ?? null) || $manifest['packages'] === array()) {
+if (($manifest['schema_version'] ?? null) !== '1.0.0') {
     $fail('manifest contract is invalid.');
 }
 
@@ -55,65 +55,6 @@ $quarantined = array(
     '98ce43da0f783c60403b250c367a75c0661c243a2bb2b725a2b5691177346967' => 'Gravity Flow: altered installation validation',
     '4745d1688b8533aed8d4bfadbfa03f5ab007bbdfc6cfe705a01a48fbdf82bbe0' => 'Elementor Pro: altered bootstrap',
 );
-$seen = array();
-$blocked = array();
-$verified_present = 0;
-$quarantined_absent = 0;
-
-foreach ($manifest['packages'] as $package) {
-    if (! is_array($package)) {
-        $fail('package entry is malformed.');
-    }
-
-    $id = $package['id'] ?? null;
-    $filename = $package['filename'] ?? null;
-    $version = $package['version'] ?? null;
-    $classification = $package['classification'] ?? null;
-    $size = $package['size_bytes'] ?? null;
-    $sha = $package['sha256'] ?? null;
-
-    if (! is_string($id) || '' === $id || isset($seen[$id]) ||
-        ! is_string($version) || '' === $version ||
-        ! is_string($classification) || '' === $classification ||
-        ! is_string($filename) || basename($filename) !== $filename ||
-        ! is_int($size) || $size <= 0 ||
-        ! is_string($sha) || ! preg_match('/^[a-f0-9]{64}$/', $sha)) {
-        $fail('package entry identity is invalid.');
-    }
-
-    $seen[$id] = true;
-    $path = rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $filename;
-    // Retain historical identity in the manifest, not the disqualified bytes.
-    // Only the exact known quarantined identities may be absent.
-    if (isset($quarantined[$sha])) {
-        if (file_exists($path) || is_link($path)) {
-            $fail("quarantined package {$id} must be absent from active fixtures.");
-        }
-        ++$quarantined_absent;
-        if (in_array($id, $runtime, true)) {
-            $blocked[] = $id . ' (' . $quarantined[$sha] . ')';
-        }
-        continue;
-    }
-    if (! is_file($path)) {
-        $fail("package {$id} is missing.");
-    }
-    if (filesize($path) !== $size) {
-        $fail("package {$id} size mismatch.");
-    }
-    if (hash_file('sha256', $path) !== $sha) {
-        $fail("package {$id} SHA-256 mismatch.");
-    }
-    ++$verified_present;
-}
-
-if (array_keys($seen) !== $required) {
-    $fail('required package set/order mismatch.');
-}
-
-if ($blocked) {
-    $fail('runtime quarantine: ' . implode('; ', $blocked));
-}
 // An explicit current selection is metadata in the exact source candidate,
 // never an arbitrary manifest supplied alongside downloaded bytes. Acquisition
 // and actual permission/provenance admission precede this identity check.
@@ -178,6 +119,68 @@ if ($selected_mode) {
     // a license grant, or proof of the truth of the referenced admission.
     echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . PHP_EOL;
     exit(0);
+}
+if (!is_array($manifest['packages'] ?? null) || $manifest['packages'] === array()) {
+    $fail('historical manifest contract is invalid.');
+}
+$seen = array();
+$blocked = array();
+$verified_present = 0;
+$quarantined_absent = 0;
+
+foreach ($manifest['packages'] as $package) {
+    if (! is_array($package)) {
+        $fail('package entry is malformed.');
+    }
+
+    $id = $package['id'] ?? null;
+    $filename = $package['filename'] ?? null;
+    $version = $package['version'] ?? null;
+    $classification = $package['classification'] ?? null;
+    $size = $package['size_bytes'] ?? null;
+    $sha = $package['sha256'] ?? null;
+
+    if (! is_string($id) || '' === $id || isset($seen[$id]) ||
+        ! is_string($version) || '' === $version ||
+        ! is_string($classification) || '' === $classification ||
+        ! is_string($filename) || basename($filename) !== $filename ||
+        ! is_int($size) || $size <= 0 ||
+        ! is_string($sha) || ! preg_match('/^[a-f0-9]{64}$/', $sha)) {
+        $fail('package entry identity is invalid.');
+    }
+
+    $seen[$id] = true;
+    $path = rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $filename;
+    // Retain historical identity in the manifest, not the disqualified bytes.
+    // Only the exact known quarantined identities may be absent.
+    if (isset($quarantined[$sha])) {
+        if (file_exists($path) || is_link($path)) {
+            $fail("quarantined package {$id} must be absent from active fixtures.");
+        }
+        ++$quarantined_absent;
+        if (in_array($id, $runtime, true)) {
+            $blocked[] = $id . ' (' . $quarantined[$sha] . ')';
+        }
+        continue;
+    }
+    if (! is_file($path)) {
+        $fail("package {$id} is missing.");
+    }
+    if (filesize($path) !== $size) {
+        $fail("package {$id} size mismatch.");
+    }
+    if (hash_file('sha256', $path) !== $sha) {
+        $fail("package {$id} SHA-256 mismatch.");
+    }
+    ++$verified_present;
+}
+
+if (array_keys($seen) !== $required) {
+    $fail('required package set/order mismatch.');
+}
+
+if ($blocked) {
+    $fail('runtime quarantine: ' . implode('; ', $blocked));
 }
 $marker = $quarantined_absent ? 'WU21_PACKAGE_METADATA_PASS' : 'WU21_PACKAGE_FIXTURES_PASS';
 echo $marker . ' packages=' . count($seen) .
