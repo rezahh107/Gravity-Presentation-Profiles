@@ -6,5 +6,28 @@
     {"id":"elementor","version":"4.3.1","filename":"elementor-4.3.1-owner-supplied-source-package.zip","classification":"OWNER_SUPPLIED_SOURCE_PACKAGE","size_bytes":23188841,"sha256":"9e947ce507a6c76d22ec7c710da96b65ecc7da18703dc662a6940f5443491c8d"},
     {"id":"elementor-pro","version":"4.3.0","filename":"elementor-pro-4.3.0-owner-supplied-modified-package.zip","classification":"OWNER_SUPPLIED_MODIFIED_PACKAGE","size_bytes":3446055,"sha256":"4745d1688b8533aed8d4bfadbfa03f5ab007bbdfc6cfe705a01a48fbdf82bbe0"}
   ],
-  "selected_packages": []
+  "selected_packages": [
+    {
+      "id": "gravityforms",
+      "version": "3.3.0",
+      "filename": "gravityforms-3.3.0.zip",
+      "classification": "PUBLISHER_DISTRIBUTION",
+      "size_bytes": 6733297,
+      "sha256": "0043f4022a7913e926ea1a4cc1f572917af5fa647d01ee96e6162a670311ad03",
+      "provenance_ref": "Owner-supplied private Drive package (CI_Host_Packages)",
+      "rights_ref": "Owner-authorized private CI qualification use (2026-12-26)",
+      "source": { "kind": "google_drive", "file_id": "1bD7ste5vTiafzjo9Y3rAWnNh-Fn9JKPH" }
+    },
+    {
+      "id": "gravityflow",
+      "version": "3.1.3",
+      "filename": "gravityflow-3.1.3.zip",
+      "classification": "PUBLISHER_DISTRIBUTION",
+      "size_bytes": 2663321,
+      "sha256": "c25c836d69f5f1804cdec0be3f02246d8235d5e900842bef4e6607bfb57bae41",
+      "provenance_ref": "Owner-supplied private Drive package (CI_Host_Packages)",
+      "rights_ref": "Owner-authorized private CI qualification use (2026-12-26)",
+      "source": { "kind": "google_drive", "file_id": "13oYtyNQ4YBLTpXc6m4mmlHH_ueEo8TA4" }
+    }
+  ]
 }
