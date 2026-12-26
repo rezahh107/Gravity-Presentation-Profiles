@@ -225,6 +225,14 @@
     line-height: 1.8;
     box-shadow: none;
 }
+/*
+ * Gravity Flow 3.1.3 draws action icons with the Gravity Forms icon font at
+ * twice the button text size. Keep the native glyph, but do not let its box
+ * raise the button above its 44px block size where wp-admin uses 14px text.
+ */
+.gravityflow_workflow_detail form:has(.gpp-entry-dossier[data-gpp-entry-detail="ready"][data-gpp-review-mode="read-only"][data-gpp-native-table-suppression="read-only-review"]) .gravityflow-status-box .gravityflow-action-buttons button .gform-icon {
+    line-height: .8;
+}
 .gravityflow_workflow_detail form:has(.gpp-entry-dossier[data-gpp-entry-detail="ready"][data-gpp-review-mode="read-only"][data-gpp-native-table-suppression="read-only-review"]) .gravityflow-status-box .gravityflow-action-buttons button[value="approved"] {
     border-color: #1d4ed8;
     background: #1d4ed8;

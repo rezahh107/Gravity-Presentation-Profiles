@@ -12,6 +12,7 @@ The project follows Semantic Versioning for production releases.
 
 ### Fixed
 
+- Keep Current / Safe Entry Detail action buttons at their 44px block size on narrow admin screens when Gravity Flow 3.1.3 renders its larger Gravity Forms action icons. The native icons and controls are unchanged.
 - Attribute actual native Approval submissions to their owning Review controls without relying on fixed Gravity Flow field names or action values.
 - Qualify Inbox 2 native task responses by their capabilities, exact authorized membership, canonical identities and unambiguous display headers rather than a fixed Gravity Flow version.
 

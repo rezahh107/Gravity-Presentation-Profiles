@@ -56,6 +56,10 @@ gpp_assert_true( 0 === preg_match( '/::(?:before|after)\s*\{[^}]*\bcontent\s*:/s
 gpp_assert_true( 1 === preg_match( '/\.gravityflow-timeline \.gravityflow-note\s*\{[^}]*border:\s*1px solid #e5e7eb;[^}]*border-radius:\s*16px;[^}]*background:\s*#f8fafc;/s', $full ), 'Full Width base must retain the existing native event-wrapper seam.' );
 gpp_assert_true( 1 === preg_match( '/\.gravityflow-timeline \.gravityflow-note\s*\{[^}]*border-top:\s*1px solid #e4e7ec;[^}]*border-radius:\s*0;[^}]*background:\s*transparent;/s', $safe ), 'Current / Safe Timeline must remain the PR47 neutral non-card chronology.' );
 
+// Gravity Flow 3.1.3 icons are twice the button text size; their box must not raise the 44px action.
+gpp_assert_true( 1 === preg_match( '/\.gravityflow-action-buttons button\s*\{[^}]*min-block-size:\s*44px;/s', $safe ), 'Current / Safe actions must keep the 44px minimum block size.' );
+gpp_assert_true( 1 === preg_match( '/\.gravityflow-action-buttons button \.gform-icon\s*\{\s*line-height:\s*\.8;\s*\}/s', $safe ), 'Current / Safe must bound only the native action icon line box.' );
+
 $timeline_start = strpos( $full, 'Timeline stays native' );
 gpp_assert_true( false !== $timeline_start, 'Full Width Timeline enforcement boundary must remain explicit.' );
 $timeline_css = substr( $full, $timeline_start );
