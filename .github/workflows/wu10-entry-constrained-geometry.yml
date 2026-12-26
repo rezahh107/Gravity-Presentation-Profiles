@@ -91,6 +91,11 @@ jobs:
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" rewrite structure '/%postname%/'
           test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "7.1.1"
 
+      - name: Stage selected host packages from private storage
+        uses: ./.github/actions/stage-host-packages
+        with:
+          drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
+
       - name: Verify and install selected minimum-version Gravity packages
         shell: bash
         run: |
@@ -105,6 +110,7 @@ jobs:
           set -euo pipefail
           ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/setup-fixtures.php
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/setup-wu18-fixtures.php
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval '$m=get_option("gpp_wu18_fixture_manifest"); $text=str_repeat("متن آزمایشی بلند فارسی برای سنجش شکستن خط و جلوگیری از سرریز افقی در میزبان محدود. ",12); $r=GFAPI::update_entry_field((int)$m["alpha"]["entry_id"],(int)$m["alpha"]["fields"]["school.name"],$text); if(is_wp_error($r)){throw new RuntimeException($r->get_error_message());}'

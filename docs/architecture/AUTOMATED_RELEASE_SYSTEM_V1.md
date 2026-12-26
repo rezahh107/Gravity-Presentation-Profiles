@@ -81,7 +81,7 @@ Release mutation tests prove these controls fail when deliberately violated.
 
 ## Exact ZIP smoke
 
-`scripts/release/smoke-zip.sh` reuses the pinned runtime identities from `tests/repro-evidence-lab/lab-config.json` rather than creating another host-version authority. It installs WordPress plus the exact owner-supplied Gravity Forms and Gravity Flow packages, then installs and activates the generated GPP ZIP through WordPress. It verifies plugin activation, GPP bootstrap/Add-On reachability, and the existing SRWF Registration profile registry path.
+`scripts/release/smoke-zip.sh` takes WordPress and WP-CLI identities from `tests/repro-evidence-lab/lab-config.json`, and Gravity Forms and Gravity Flow from `selected_packages` in `tests/fixtures/wu21-packages/manifest.json`. See [Host package staging](../engineering/HOST_PACKAGE_STAGING.md). It installs those exact packages, completes the host installation wizards, then installs and activates the generated GPP ZIP through WordPress. It verifies plugin activation, GPP bootstrap/Add-On reachability, and the existing SRWF Registration profile registry path.
 
 This proves that production files excluded from the source checkout are not required for that representative runtime path. It does not prove target-production equivalence.
 

@@ -8,7 +8,7 @@ gpp_reject_known_invalid_package_sources() {
     grep -RInE \
       --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.php' --include='*.mjs' --include='*.js' \
       '10pDROZVyqELKzSzIiJrOyEWKjxS8r22Q|1Y90nvrxEEfVZqpmxXkQvwJfw4pvKCoPf|1wtlWBiJy4BjCKPoX18Ta5S06Tt3BZmEK' \
-      "$root/.github/workflows" "$root/scripts" 2>/dev/null \
+      "$root/.github" "$root/scripts" 2>/dev/null \
       | grep -vF "$root/scripts/validate-ci-package-sources.sh:" \
       || true
   )"
@@ -27,6 +27,17 @@ gpp_reject_package_network_fallback_file() {
     echo "Network package fallback/acquisition is forbidden in $file:" >&2
     echo "$matches" >&2
     return 1
+  fi
+}
+
+# Private storage is an approved source, but only through the one shared action:
+# it admits by recorded identity and keeps the credential out of every consumer.
+gpp_require_shared_staging() {
+  local root="$1" rel="$2" expected="$3" file="$1/$2" count
+  count="$(grep -Fc 'uses: ./.github/actions/stage-host-packages' "$file" || true)"
+  [[ "$count" == "$expected" ]] || { echo "$rel must stage host packages through the shared action $expected time(s), found $count." >&2; return 1; }
+  if grep -Eq 'drive\.google\.com|drive\.usercontent\.google\.com|googleapis\.com/drive' "$file"; then
+    echo "$rel downloads from Google Drive outside the shared action." >&2; return 1
   fi
 }
 
@@ -51,8 +62,12 @@ gpp_require_fixture_consumer() {
   if grep -Eq 'gravityforms-3\.1\.1\.1-owner-supplied-source-package\.zip|gravityflow-3\.1\.0-owner-supplied-source-package\.zip' "$file"; then
     echo "$rel still binds an obsolete Gravity package filename." >&2; return 1
   fi
+  [[ "$rel" == scripts/* ]] || gpp_require_shared_staging "$root" "$rel" 1 || return 1
+  grep -Fq 'tests/repro-evidence-lab/complete-host-installation.php' "$file" || {
+    echo "$rel does not complete the host installation wizard." >&2; return 1;
+  }
   case "$rel" in
-    .github/workflows/print-utility-ux.yml|.github/workflows/wu10-entry-constrained-geometry.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml|.github/workflows/srwf-registration-runtime.yml|.github/workflows/wu21-repro-evidence-lab.yml)
+    .github/workflows/print-utility-ux.yml|.github/workflows/wu10-entry-constrained-geometry.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml|.github/workflows/srwf-registration-runtime.yml|.github/workflows/srwf-journey-host-qualification.yml|.github/workflows/p1c-atomic-qualification.yml|.github/workflows/wu21-repro-evidence-lab.yml)
       grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$file" || { echo "$rel does not trigger on package selection changes." >&2; return 1; };;
   esac
 }
@@ -72,6 +87,8 @@ gpp_validate_ci_package_sources() {
   gpp_require_fixture_consumer "$root" '.github/workflows/srwf-terminal-management-qualification.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/p1c-atomic-qualification.yml' 'gf-flow'
   gpp_require_fixture_consumer "$root" '.github/workflows/blocksy-free-inbox-smoke.yml' 'gf-flow'
+  gpp_require_shared_staging "$root" '.github/workflows/release.yml' 2
+  gpp_require_shared_staging "$root" '.github/workflows/release-recovery.yml' 1
   local shared="$root/scripts/release/release-lib.sh"
   for required in 'verify-wu21-package-fixtures.php' 'GPP_HOST_PACKAGE_ROOT' 'selected-runtime=' 'sha256sum -c -' "stat -c '%s'" 'release_select_host_baseline'; do
     grep -Fq -- "$required" "$shared" || { echo "Shared host installer missing $required." >&2; return 1; }
@@ -91,7 +108,9 @@ gpp_validate_ci_package_sources() {
   fi
 
   php "$root/tests/repro-evidence-lab/verify-wu21-package-fixtures.php" "$root/tests/fixtures/wu21-packages" --identity-only
-  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=11 known_invalid_source_refs=0 direct_consumer_network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json host_qualification=INCOMPLETE_SELECTED_INPUTS_REQUIRED"
+  local qualification
+  qualification="$(php -r '$m=json_decode(file_get_contents($argv[1]),true); echo empty($m["selected_packages"])?"INCOMPLETE_SELECTED_INPUTS_REQUIRED":"SELECTED_INPUTS_RECORDED_RUNTIME_NOT_PROVEN_HERE";' "$root/tests/fixtures/wu21-packages/manifest.json")"
+  echo "CI_PACKAGE_SOURCE_POLICY_PASS consumers=11 known_invalid_source_refs=0 direct_consumer_network_fallback=0 authority=tests/fixtures/wu21-packages/manifest.json host_qualification=$qualification"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

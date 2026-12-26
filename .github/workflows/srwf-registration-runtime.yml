@@ -126,6 +126,12 @@ jobs:
 
           test "$(php "$SRWF_WP_CLI" core version --path="$SRWF_WP_PATH")" = "6.8.3"
 
+      - name: Stage selected host packages from private storage
+        uses: ./.github/actions/stage-host-packages
+        with:
+          packages: gravityforms
+          drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
+
       - name: Verify selected Gravity Forms and authentic runtime products
         shell: bash
         run: |
@@ -178,6 +184,7 @@ jobs:
           PHP
           php "$SRWF_WP_CLI" theme activate gpp-srwf-runtime --path="$SRWF_WP_PATH"
           php "$SRWF_WP_CLI" plugin activate gravityforms persian-gravityforms gravity-presentation-profiles --path="$SRWF_WP_PATH"
+          php "$SRWF_WP_CLI" --path="$SRWF_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
           test -n "$WU21_GF_VERSION"
           test "$(php "$SRWF_WP_CLI" plugin get gravityforms --field=version --path="$SRWF_WP_PATH")" = "$WU21_GF_VERSION"
           php "$SRWF_WP_CLI" --path="$SRWF_WP_PATH" eval 'if (!class_exists("GFForms") || GFForms::$version !== getenv("WU21_GF_VERSION")) throw new RuntimeException("Loaded Gravity Forms does not match the admitted selection."); echo wp_json_encode(["gravity_forms"=>GFForms::$version,"wordpress"=>get_bloginfo("version"),"php"=>PHP_VERSION,"package_sha256"=>getenv("WU21_GF_SHA256")]).PHP_EOL;' > "$SRWF_ARTIFACT_DIR/selected-host-runtime.json"

@@ -1,0 +1,23 @@
+name: Stage selected host packages
+description: >-
+  Download the exact host packages recorded in selected_packages from private
+  storage and export GPP_HOST_PACKAGE_ROOT. Admission stays with the verifier.
+
+inputs:
+  packages:
+    description: Comma-separated selected package IDs to stage.
+    required: false
+    default: gravityforms,gravityflow
+  drive-key:
+    description: Google service-account JSON key with read access to the private files.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download and verify selected host packages
+      shell: bash
+      env:
+        GPP_HOST_PACKAGES_DRIVE_KEY: ${{ inputs.drive-key }}
+        GPP_HOST_PACKAGE_IDS: ${{ inputs.packages }}
+      run: node scripts/ci/stage-host-packages.mjs "$GPP_HOST_PACKAGE_IDS"

@@ -36,4 +36,16 @@ if gpp_reject_package_network_fallback_file "$tmp/scripts/network-fallback.sh" >
   exit 1
 fi
 
-echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true migrated_consumers_verified=true"
+stage='uses: ./.github/actions/stage-host-packages'
+printf '%s\n' "$stage" > "$tmp/staged.yml"
+gpp_require_shared_staging "$tmp" staged.yml 1
+: > "$tmp/unstaged.yml"
+printf '%s\n' "$stage" 'run: curl "https://www.googleapis.com/drive/v3/files/x?alt=media"' > "$tmp/bypass.yml"
+for bad in unstaged bypass; do
+  if gpp_require_shared_staging "$tmp" "$bad.yml" 1 >/dev/null 2>&1; then
+    echo "Host package staging bypass unexpectedly passed: $bad" >&2
+    exit 1
+  fi
+done
+
+echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true migrated_consumers_verified=true"
