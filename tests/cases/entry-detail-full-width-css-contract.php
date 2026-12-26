@@ -112,6 +112,7 @@ gpp_assert_true( false !== strpos( $panel, 'background: #fcf2d8' ), 'Approved wa
 gpp_assert_true( false !== strpos( $panel, 'display: flex' ) && false !== strpos( $panel, 'flex-direction: column' ), 'Workflow hierarchy refinement must stay in normal-flow CSS.' );
 gpp_assert_true( false !== strpos( $panel, 'order: 10' ) && false !== strpos( $panel, 'order: 12' ) && false !== strpos( $panel, 'order: 20' ), 'Authentic note/actions/context may be visually grouped without DOM relocation.' );
 gpp_assert_true( false !== strpos( $panel, 'display: flex' ) && false !== strpos( $panel, 'align-items: center' ) && false !== strpos( $panel, 'justify-content: center' ) && false !== strpos( $panel, 'text-align: center' ), 'Native action icon/label groups must be robustly centered.' );
+gpp_assert_true( 1 === preg_match( '/button \.fa,\s*[^{},]*button \.gform-icon\s*\{\s*color:\s*inherit !important;\s*\}/s', $panel ), 'Both native Gravity Flow action icon families must follow the calibrated button text color.' );
 gpp_assert_true( false !== strpos( $panel, 'outline: 3px solid #2563eb' ), 'Full Width focus-visible treatment must remain explicit.' );
 gpp_assert_true( false !== strpos( $panel, 'opacity: .48' ) && false !== strpos( $panel, 'aria-disabled="true"' ), 'Full Width disabled action semantics must remain visibly preserved.' );
 
