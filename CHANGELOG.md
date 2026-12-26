@@ -10,6 +10,8 @@ The project follows Semantic Versioning for production releases.
 
 - Development tooling only: map Approval action-region changes to the existing MR2 behavioral qualification and keep the offline host-impact reviewer covered by repository CI. No change to runtime compatibility admission.
 
+- Development tooling only: record one Gravity Forms 3.3.0 script error on the Gravity Flow Entry Detail page as `UPSTREAM_GF_KNOWN_ERROR_OBSERVED` in the WU21 and Journey page-error gates. Every other page error still fails them, with unit and real-browser negative controls. No change to runtime behavior.
+
 ### Fixed
 
 - Keep Current / Safe Entry Detail action buttons at their 44px block size on narrow admin screens when Gravity Flow 3.1.3 renders its larger Gravity Forms action icons. The native icons and controls are unchanged.

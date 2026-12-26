@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createPageErrorObserver } from './upstream-gf-known-error.mjs';
 
 const artifactDir = process.env.WU21_ARTIFACT_DIR;
 const wpPath = process.env.WU21_WP_PATH;
@@ -542,8 +543,9 @@ context.setDefaultTimeout(12000);
 context.setDefaultNavigationTimeout(20000);
 await auth(context);
 const page = await context.newPage();
-const pageErrors = [];
-if (blocksyMode) page.on('pageerror', error => pageErrors.push(String(error?.stack || error).slice(0, 1500)));
+const observer = createPageErrorObserver('JOURNEY_BLOCKSY_OPERATOR', error => String(error?.stack || error).slice(0, 1500));
+const pageErrors = observer.fatal;
+if (blocksyMode) observer.attach(page);
 
 async function exerciseWidth(width) {
   await test(`SRWF-PROD-MR6-APPROVE-${width}`, `Inbox → Review → Correction → Review → Approved → Inbox at ${width}px`, async () => {
@@ -669,6 +671,7 @@ fs.writeFileSync(`${artifactDir}/${evidenceStem}.json`, JSON.stringify({
   viewports,
   results,
   page_errors: pageErrors,
+  upstream_known_errors: observer.known,
 }, null, 2) + '\n');
 const failed = results.filter(result => result.status !== 'PASS');
 if (failed.length || pageErrors.length) {

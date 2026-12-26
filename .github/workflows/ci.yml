@@ -208,6 +208,7 @@ jobs:
         run: |
           set -euo pipefail
           node --test tests/repro-evidence-lab/approval-action-carrier.test.mjs
+          node --test tests/repro-evidence-lab/upstream-gf-known-error.test.mjs
           php tests/repro-evidence-lab/inbox-public-membership-contract.test.php src/SRWF/GravityFlow/Inbox2Shortcode.php 3.1.0
           php tests/repro-evidence-lab/inbox-public-membership-contract.test.php src/SRWF/GravityFlow/Inbox2Shortcode.php 3.1.2
 

@@ -8,6 +8,7 @@ import {independentBrowser,context as nativeContext,tab,transition,holdReadRespo
   inboxView,selectSecondPage,poll} from './p1c-native-browser.mjs';
 import {retainedWhilePending} from './p1c-lifecycle-oracle.mjs';
 import {failureEvidence,preserveFailures,stagedFailure} from './p1c-browser-teardown.mjs';
+import {createPageErrorObserver,provePageErrorGateStaysFatal} from './upstream-gf-known-error.mjs';
 
 const env = process.env;
 const fixture = JSON.parse(fs.readFileSync(path.join(env.WU21_ARTIFACT_DIR, 'gpp-inbox2-installed-fixture.json'), 'utf8'));
@@ -28,7 +29,8 @@ const visible = async page => page.locator('[data-ciq2-entry]').evaluateAll(node
   nodes.filter(node => !node.hidden).map(node => Number(node.dataset.ciq2Entry)));
 const browser = await chromium.launch({headless: true});
 const report = {status: 'FAIL', fixtureVersion: fixture.version, installedVersion: null, checks};
-const errors = [], assets = [], failedRequests = [];
+const pageErrors = createPageErrorObserver('WU21_INSTALLED_ZIP_INBOX2', error => error.message);
+const errors = pageErrors.fatal, assets = [], failedRequests = [];
 let primaryExecutionError;
 let retainedDetailFailure;
 try {
@@ -74,7 +76,7 @@ try {
   page.on('requestfailed', request => failedRequests.push({
     url: request.url().replace(/\?.*$/, ''), failure: request.failure()?.errorText ?? null
   }));
-  page.on('pageerror', error => errors.push(error.message));
+  pageErrors.attach(page);
   page.on('response', response => {
     if (response.url().includes('/gpp-inbox2.')) assets.push({url: response.url(), status: response.status()});
   });
@@ -106,6 +108,7 @@ try {
   report.asset_responses = assets;
   report.failed_requests = failedRequests;
   report.page_errors = errors;
+  report.upstream_known_errors = pageErrors.known;
   console.log('GPP_INBOX2_PREASSERT_DIAGNOSTICS ' + JSON.stringify({
     head: env.GPP_WU21_REPOSITORY_SHA || null,
     version: fixture.version, observation: report.initial_observation,
@@ -920,8 +923,10 @@ try {
     await journeyAdmin.close();
     await journeyViewer.close();
   }
-  assert.deepEqual(errors, []);
+  pageErrors.assertClean();
   checks.push('no_page_javascript_exceptions');
+  report.pageerror_negative_control = await provePageErrorGateStaysFatal(context, detail, 'WU21_INSTALLED_ZIP_INBOX2');
+  checks.push('other_page_javascript_exceptions_stay_fatal');
   if(retainedDetailFailure) throw retainedDetailFailure;
   report.status = 'PASS';
 } catch (error) {

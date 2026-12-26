@@ -14,6 +14,7 @@ on:
       - 'tests/repro-evidence-lab/srwf-journey-host-*'
       - 'tests/repro-evidence-lab/srwf-journey-production-*'
       - 'tests/repro-evidence-lab/blocksy-frontend-native-print-*.mjs'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error*.mjs'
       - 'tests/fixtures/wu21-packages/**'
       - 'docs/evidence/SRWF_OPERATOR_JOURNEY_HOST_QUALIFICATION_V1.md'
   workflow_dispatch:

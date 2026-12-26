@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { UPSTREAM_GF_KNOWN_ERROR } from './upstream-gf-known-error.mjs';
 
 const root = process.env.WU21_ARTIFACT_DIR;
 if (!root) throw new Error('Exact-head journey artifact directory missing.');
@@ -22,6 +23,9 @@ function verify(d) {
   assert.deepEqual(d.results.map(r => r.id), ids, 'Print case order and exact IDs must be preserved.');
   assert.ok(d.results.every(r => r.status === 'PASS' && r.details && !r.error));
   assert.deepEqual(d.page_errors, []);
+  assert.ok(Array.isArray(d.upstream_known_errors) &&
+    d.upstream_known_errors.every(error => error.code === UPSTREAM_GF_KNOWN_ERROR));
+  assert.equal(d.pageerror_negative_control?.status, 'PASS');
   const positive = d.results[0].details;
   const negative = d.results[1].details;
   assert.equal(positive.entry_id, d.selected_entry_id);
@@ -63,6 +67,10 @@ const mutations = [
   d => d.results[0].details.composition_trace = 'unproven',
   d => d.results[1].details.explicit_native_permission_denial = false,
   d => d.results[1].details.native_session_verified = false,
+  d => d.page_errors.push('unrelated page error'),
+  d => d.upstream_known_errors.push({ code: 'OTHER' }),
+  d => delete d.upstream_known_errors,
+  d => d.pageerror_negative_control.status = 'NOT_RUN',
 ];
 for (const mutate of mutations) {
   const copy = structuredClone(data);

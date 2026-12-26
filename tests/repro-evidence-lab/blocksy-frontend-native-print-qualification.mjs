@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createPageErrorObserver, provePageErrorGateStaysFatal } from './upstream-gf-known-error.mjs';
 
 const artifactDir = process.env.WU21_ARTIFACT_DIR;
 const wpPath = process.env.WU21_WP_PATH;
@@ -52,7 +53,8 @@ if (protectedWitness !== 'PRINT-BLOCKSY-WITNESS') throw new Error('Selected entr
 
 const expectedIds = ['BLOCKSY-FRONTEND-PRINT-AUTHORIZED', 'BLOCKSY-FRONTEND-PRINT-UNASSIGNED-DENIED'];
 const results = [];
-const errors = [];
+const observer = createPageErrorObserver('JOURNEY_BLOCKSY_PRINT', error => String(error?.message || error).slice(0, 1000));
+const errors = observer.fatal;
 function assert(condition, message) { if (!condition) throw new Error(message); }
 async function test(id, fn) {
   try { results.push({ id, status: 'PASS', details: await fn() }); }
@@ -105,9 +107,9 @@ await context.addInitScript(() => {
   };
 });
 const page = await context.newPage();
-page.on('pageerror', error => errors.push(String(error?.message || error).slice(0, 1000)));
+observer.attach(page);
 await auth(context, operatorId);
-const state = { printUrl: null, positivePassed: false };
+const state = { printUrl: null, detailUrl: null, positivePassed: false };
 await test(expectedIds[0], async () => {
   const login = await proveIdentity(page, manifest.users.operator.login);
   await page.goto(inboxUrl, { waitUntil: 'networkidle' });
@@ -119,6 +121,7 @@ await test(expectedIds[0], async () => {
   const current = new URL(page.url());
   assert(current.searchParams.get('lid') === String(entryId) &&
     current.searchParams.get('id') === String(formId), 'Native Inbox opened a different entry.');
+  state.detailUrl = current.href;
   assert((await page.locator('body').innerText()).includes(protectedWitness),
     'Authorized frontend Detail did not expose the selected protected synthetic witness.');
 
@@ -239,21 +242,28 @@ await test(expectedIds[1], async () => {
   } finally { await viewer.close(); }
 });
 
+// A failed positive case already fails this gate and leaves no Detail URL to probe.
+const negativeControl = state.detailUrl
+  ? await provePageErrorGateStaysFatal(context, state.detailUrl, 'JOURNEY_BLOCKSY_PRINT')
+      .catch(error => ({ status: 'FAIL', error: String(error?.stack || error).slice(0, 4000) }))
+  : { status: 'NOT_RUN' };
+
 await context.close();
 await browser.close();
 const data = {
   schema: 'BLOCKSY_FRONTEND_NATIVE_PRINT_V1', repository_head: head,
   runtime: manifest.runtime, theme: 'blocksy', theme_version: '2.1.59',
   selected_entry_id: entryId, expected_case_ids: expectedIds,
-  results, page_errors: errors,
+  results, page_errors: errors, upstream_known_errors: observer.known,
+  pageerror_negative_control: negativeControl,
 };
 fs.mkdirSync(artifactDir, { recursive: true });
 fs.writeFileSync(path.join(artifactDir, 'blocksy-frontend-native-print.json'), JSON.stringify(data, null, 2) + '\n');
 const complete = results.length === expectedIds.length &&
   expectedIds.every(id => results.filter(x => x.id === id && x.status === 'PASS').length === 1) &&
-  errors.length === 0 && state.positivePassed;
+  errors.length === 0 && state.positivePassed && negativeControl.status === 'PASS';
 if (!complete) {
-  console.error('BLOCKSY_FRONTEND_NATIVE_PRINT_FAIL ' + JSON.stringify({ results, errors }));
+  console.error('BLOCKSY_FRONTEND_NATIVE_PRINT_FAIL ' + JSON.stringify({ results, errors, negativeControl }));
   process.exit(1);
 }
 console.log('BLOCKSY_FRONTEND_NATIVE_PRINT_PASS cases=' + results.length);
