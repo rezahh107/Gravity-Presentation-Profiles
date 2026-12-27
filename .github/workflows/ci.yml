@@ -211,6 +211,10 @@ jobs:
           node --test tests/repro-evidence-lab/upstream-gf-known-error.test.mjs
           php tests/repro-evidence-lab/inbox-public-membership-contract.test.php src/SRWF/GravityFlow/Inbox2Shortcode.php 3.1.0
           php tests/repro-evidence-lab/inbox-public-membership-contract.test.php src/SRWF/GravityFlow/Inbox2Shortcode.php 3.1.2
+          selected_flow="$(php -r '$m=json_decode(file_get_contents("tests/fixtures/wu21-packages/manifest.json"),true,512,JSON_THROW_ON_ERROR); foreach($m["selected_packages"]??array() as $p){ if(($p["id"]??"")==="gravityflow"){ echo $p["version"]; exit(0); } } exit(1);')"
+          if [[ "$selected_flow" != '3.1.0' && "$selected_flow" != '3.1.2' ]]; then
+            php tests/repro-evidence-lab/inbox-public-membership-contract.test.php src/SRWF/GravityFlow/Inbox2Shortcode.php "$selected_flow"
+          fi
 
       # Run the canonical installable-archive smoke against the actual PR Head,
       # not only against GitHub's synthetic merge-result checkout.

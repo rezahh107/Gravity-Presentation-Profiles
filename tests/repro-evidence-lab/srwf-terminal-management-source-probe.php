@@ -22,8 +22,12 @@ if ( ! is_dir( $flow_root ) || ! is_dir( $gf_root ) ) {
 
 $flow = get_file_data( $flow_root . '/gravityflow.php', array( 'Version' => 'Version' ) );
 $gf   = get_file_data( $gf_root . '/gravityforms.php', array( 'Version' => 'Version' ) );
-if ( '3.1.0' !== (string) $flow['Version'] || '3.1.1.1' !== (string) $gf['Version'] ) {
-    throw new RuntimeException( 'Pinned Gravity package identity changed.' );
+if ( ! is_string( getenv( 'WU21_FLOW_VERSION' ) ) || '' === getenv( 'WU21_FLOW_VERSION' )
+    || ! is_string( getenv( 'WU21_GF_VERSION' ) ) || '' === getenv( 'WU21_GF_VERSION' )
+    || (string) $flow['Version'] !== getenv( 'WU21_FLOW_VERSION' ) || (string) $gf['Version'] !== getenv( 'WU21_GF_VERSION' )
+    || ! defined( 'GRAVITY_FLOW_VERSION' ) || GRAVITY_FLOW_VERSION !== getenv( 'WU21_FLOW_VERSION' )
+    || ! class_exists( 'GFForms' ) || (string) GFForms::$version !== getenv( 'WU21_GF_VERSION' ) ) {
+    throw new RuntimeException( 'Loaded Gravity runtime differs from the admitted package selection.' );
 }
 
 $needles = array(
@@ -157,6 +161,8 @@ $result = array(
     ),
     'package_identity' => array(
         'gravity_flow_main_sha256' => hash_file( 'sha256', $flow_root . '/gravityflow.php' ),
+        'gravity_forms_package_sha256' => getenv( 'WU21_GF_SHA256' ),
+        'gravity_flow_package_sha256' => getenv( 'WU21_FLOW_SHA256' ),
     ),
     'entry_detail_admin_action_gate' => 'GFAPI::current_user_can_any(gravityflow_workflow_detail_admin_actions)',
     'source_hits' => $hits,

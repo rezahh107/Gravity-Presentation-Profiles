@@ -113,12 +113,12 @@ jobs:
         with:
           drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
 
-      - name: Verify and install selected minimum-version Gravity packages
+      - name: Verify and install admitted Gravity packages
         shell: bash
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
           release_emit_wu21_host_identity "$WU21_PACKAGE_DIR/selected-packages.json" >> "$GITHUB_ENV"
 
       - name: Activate exact plugins and create WU19 fixtures

@@ -457,7 +457,7 @@ const qualification = {
   not_proven: [
     'The browser/system Print dialog completing or a physical printer producing output; automation stops at the strongest machine-observable iframe-to-window.print handoff boundary.',
     'Target-production environment equivalence to this disposable pinned CI runtime.',
-    'Behavior of Gravity Flow versions other than the exact pinned 3.1.0 package identity recorded here.',
+    `Behavior of Gravity Flow versions other than the exact admitted ${hostSeam.runtime?.gravity_flow || process.env.WU21_FLOW_VERSION || 'unknown'} package identity recorded here.`,
     'A naturally occurring printPage-unavailable state on the pinned authentic Entry Detail runtime; fallback behavior is qualified through a deliberate degraded-state injection.',
     'A naturally occurring printPage exception in the pinned runtime; exception recovery is qualified through a deliberate throw-before-handoff injection.',
     'Compatibility safety of deleting window.open or any failure-recovery path.',

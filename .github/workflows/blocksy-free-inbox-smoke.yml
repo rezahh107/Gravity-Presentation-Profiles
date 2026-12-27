@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/blocksy-free-inbox-smoke.yml'
+      - 'tests/fixtures/wu21-packages/**'
       # A change to either native Inbox consumer or generic operational paint
       # requires the original, unweakened pinned Blocksy browser gate.
       - 'src/Core/Presentation/OperationalVisualPreferences.php'
@@ -143,11 +144,12 @@ jobs:
         with:
           drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
 
-      - name: Install pinned Gravity Forms and Gravity Flow with GPP source
+      - name: Install admitted Gravity Forms and Gravity Flow with GPP source
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_emit_wu21_host_identity "$RUNNER_TEMP/gpp-selected-host/selected-packages.json" >> "$GITHUB_ENV"
           ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           mkdir -p "$WU21_WP_PATH/wp-content/mu-plugins"
           cp tests/repro-evidence-lab/wu21-lab-plugin.php "$WU21_WP_PATH/wp-content/mu-plugins/wu21-lab-plugin.php"

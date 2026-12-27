@@ -50,14 +50,12 @@ gpp_require_fixture_consumer() {
   [[ -f "$file" ]] || { echo "Missing CI package consumer: $rel" >&2; return 1; }
   local ids='gravityforms,gravityflow'
   [[ "$mode" != 'gf-only' ]] || ids='gravityforms'
-  local installer=release_install_selected_host_baseline
-  case "$rel" in
-    scripts/release/smoke-zip.sh|.github/workflows/srwf-registration-runtime.yml|.github/workflows/srwf-journey-host-qualification.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml|.github/workflows/p1c-atomic-qualification.yml|.github/workflows/wu21-repro-evidence-lab.yml)
-      installer=release_install_selected_host_packages ;;
-  esac
-  grep -Eq "$installer .* $ids[[:space:]]*$" "$file" || {
+  grep -Eq "release_install_selected_host_packages .* $ids[[:space:]]*$" "$file" || {
     echo "$rel does not consume its explicit shared selected host installer." >&2; return 1;
   }
+  if grep -Fq 'release_install_selected_host_baseline' "$file"; then
+    echo "$rel still binds a fixed minimum-version baseline host installer." >&2; return 1
+  fi
   gpp_reject_package_network_fallback_file "$file"
   if grep -Eq 'gravityforms-3\.1\.1\.1-owner-supplied-source-package\.zip|gravityflow-3\.1\.0-owner-supplied-source-package\.zip' "$file"; then
     echo "$rel still binds an obsolete Gravity package filename." >&2; return 1
@@ -66,10 +64,9 @@ gpp_require_fixture_consumer() {
   grep -Fq 'tests/repro-evidence-lab/complete-host-installation.php' "$file" || {
     echo "$rel does not complete the host installation wizard." >&2; return 1;
   }
-  case "$rel" in
-    .github/workflows/print-utility-ux.yml|.github/workflows/wu10-entry-constrained-geometry.yml|.github/workflows/wu18-entry-detail-runtime.yml|.github/workflows/wu19-a4-print-runtime.yml|.github/workflows/srwf-registration-runtime.yml|.github/workflows/srwf-journey-host-qualification.yml|.github/workflows/p1c-atomic-qualification.yml|.github/workflows/wu21-repro-evidence-lab.yml)
-      grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$file" || { echo "$rel does not trigger on package selection changes." >&2; return 1; };;
-  esac
+  if [[ "$rel" == .github/workflows/* ]]; then
+    grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$file" || { echo "$rel does not trigger on package selection changes." >&2; return 1; }
+  fi
 }
 
 gpp_validate_ci_package_sources() {

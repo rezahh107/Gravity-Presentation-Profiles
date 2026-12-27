@@ -39,4 +39,4 @@ Change only the manifest rows, in a pull request:
 
 An admitted package must be an unaltered publisher distribution. Matching a recorded hash proves which bytes ran, not that they are genuine. A package that forges license responses, embeds license keys or redirects updates is not admissible, whatever its hash.
 
-The `print-utility-ux`, `wu10`, `srwf-terminal-management` and `blocksy-free` workflows test the declared minimum versions, so they reject a newer selection by design. They are not among the seven release qualifications.
+The `print-utility-ux`, `wu10-entry-constrained-geometry`, `srwf-terminal-management-qualification` and `blocksy-free-inbox-smoke` workflows also install and test the `selected_packages` recorded in `manifest.json` (including on pull requests that change `tests/fixtures/wu21-packages/**`), though they remain supplementary pull-request workflows rather than among the seven release qualifications.

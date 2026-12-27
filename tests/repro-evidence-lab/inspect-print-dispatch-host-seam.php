@@ -22,6 +22,12 @@ if ( ! is_readable( $flow_file ) || ! is_readable( $gf_file ) || ! is_dir( $flow
 
 $flow_data = get_plugin_data( $flow_file, false, false );
 $gf_data   = get_plugin_data( $gf_file, false, false );
+if ( ! is_string( getenv( 'WU21_FLOW_VERSION' ) ) || '' === getenv( 'WU21_FLOW_VERSION' )
+    || ! is_string( getenv( 'WU21_GF_VERSION' ) ) || '' === getenv( 'WU21_GF_VERSION' )
+    || (string) ( $flow_data['Version'] ?? '' ) !== getenv( 'WU21_FLOW_VERSION' )
+    || (string) ( $gf_data['Version'] ?? '' ) !== getenv( 'WU21_GF_VERSION' ) ) {
+    throw new RuntimeException( 'Loaded Gravity runtime differs from the admitted package selection.' );
+}
 
 $source_files = array();
 $iterator = new RecursiveIteratorIterator(

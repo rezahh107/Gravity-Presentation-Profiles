@@ -17,6 +17,11 @@ function wpEval(code) {
 }
 
 const manifest = JSON.parse(wpEval('echo wp_json_encode(get_option("gpp_srwf_journey_host_manifest"), JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);'));
+if (!process.env.WU21_GF_VERSION || !process.env.WU21_FLOW_VERSION
+    || manifest.runtime?.gravity_forms !== process.env.WU21_GF_VERSION
+    || manifest.runtime?.gravity_flow !== process.env.WU21_FLOW_VERSION) {
+  throw new Error(`Loaded Gravity runtime differs from the admitted package selection: ${JSON.stringify(manifest.runtime)}`);
+}
 const formId = Number(manifest.form_id);
 const entries = {
   approved: Number(manifest.entries.approve),
@@ -193,7 +198,7 @@ const result = {
   schema_version: '2.1.0',
   scope: 'QUALIFICATION_AND_PRODUCTION_REGRESSION',
   data_class: 'SYNTHETIC_NON_PII',
-  runtime: { gravity_forms:'3.1.1.1', gravity_flow:'3.1.0' },
+  runtime: { gravity_forms:manifest.runtime.gravity_forms, gravity_flow:manifest.runtime.gravity_flow },
   entries: {},
   negative_control: null,
   frontend_terminal: null,
