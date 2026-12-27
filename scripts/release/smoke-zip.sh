@@ -63,6 +63,7 @@ release_install_selected_host_packages "$ROOT" "$WORK" "$WP_PATH/wp-content/plug
 
 php "$WPCLI" plugin install "$ZIP" --path="$WP_PATH" --force
 php "$WPCLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WP_PATH"
+php "$WPCLI" --path="$WP_PATH" eval-file "$ROOT/tests/repro-evidence-lab/complete-host-installation.php"
 php "$WPCLI" plugin is-active gravity-presentation-profiles --path="$WP_PATH"
 php "$WPCLI" --path="$WP_PATH" eval '
 if (!class_exists("GravityPresentationProfiles\\Bootstrap")) { fwrite(STDERR,"Bootstrap missing\n"); exit(1); }

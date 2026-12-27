@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import { instrumentInboxPage } from './inbox-pageerror-diagnostics.mjs';
+import { createPageErrorObserver, provePageErrorGateStaysFatal } from './upstream-gf-known-error.mjs';
 
 // Post-baseline authentic acceptance. All host content and GPP binding state
 // are provisioned by inbox-mixed-readiness-fixture.php via real product APIs.
@@ -108,10 +109,10 @@ assert.ok(mixed.native_per_form[String(mixed.forms.ready)].pages > 1,
 // A different native form/query filter can restrict the multi-form Inbox.
 // It is documented in host evidence; do not fake rows or change assignments.
 assert.ok(present.includes(mixed.entries.complete) && present.includes(mixed.entries.missing_required_values));
-const pageErrors = [];
+const pageErrors = createPageErrorObserver('WU21_MIXED_READINESS', e => String(e).slice(0, 700));
 const diagnostics = [];
 async function armDiagnostics(p, route, execution = 'gpp') {
-  p.on('pageerror', e => pageErrors.push(String(e).slice(0, 700)));
+  pageErrors.attach(p);
   const tracker = await instrumentInboxPage(p, evidence.pageerror_diagnostics, { route, execution });
   diagnostics.push(tracker);
   return tracker;
@@ -227,7 +228,7 @@ async function captureNativeFallback(route, raw) {
   const context = await browser.newContext({ locale: 'fa-IR' });
   await context.addCookies(cookies('bootstrap_admin'));
   const p = await context.newPage();
-  p.on('pageerror', e => pageErrors.push(String(e).slice(0, 700)));
+  pageErrors.attach(p);
   const instrument = await instrumentInboxPage(p, evidence.pageerror_diagnostics,
     { route: route.name + (raw ? ':RAW_NATIVE' : ':GPP'), execution: raw ? 'raw_native' : 'gpp' });
   diagnostics.push(instrument);
@@ -653,6 +654,7 @@ try {
   evidence.authorization.operator = { http: authResponse?.status(), protected_witness_visible: true, url: opPage.url() };
   await opDetailTracker.flush();
   await opPage.close();
+  evidence.pageerror_negative_control = await provePageErrorGateStaysFatal(op, opDetail, 'WU21_MIXED_READINESS');
 
   const vp = await viewer.newPage();
   const viewerTracker = await armDiagnostics(vp, 'viewer-authorization');
@@ -783,13 +785,14 @@ try {
     wrong_observed_composed_cell: { entry_id: witness.entry_id, column: nameColumn, rejected: true },
   };
   evidence.native_host_filter_limitations = absent;
-  assert.deepEqual(pageErrors, [], 'Uncaught page errors during authentic Inbox acceptance.');
+  pageErrors.assertClean('Uncaught page errors during authentic Inbox acceptance.');
   evidence.status = 'PASS';
 } catch (error) {
   evidence.status = 'FAIL';
   evidence.errors.push(String(error?.stack || error).slice(0, 4500));
 } finally {
   await Promise.allSettled(diagnostics.map(d => d.flush()));
+  evidence.upstream_known_errors = pageErrors.known;
   fs.writeFileSync(path.join(out, 'inbox-mixed-readiness-browser.json'), JSON.stringify(evidence, null, 2) + '\n');
   await op.close();
   await viewer.close();

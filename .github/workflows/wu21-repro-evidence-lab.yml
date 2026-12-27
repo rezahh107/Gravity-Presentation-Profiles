@@ -200,6 +200,11 @@ jobs:
           echo wp_json_encode($urls, JSON_UNESCAPED_SLASHES) . PHP_EOL;
           '
 
+      - name: Stage selected host packages from private storage
+        uses: ./.github/actions/stage-host-packages
+        with:
+          drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
+
       - name: Install admitted Gravity hosts for capability qualification
         shell: bash
         run: |
@@ -219,6 +224,7 @@ jobs:
           mkdir -p "$WU21_WP_PATH/wp-content/mu-plugins"
           cp tests/repro-evidence-lab/wu21-lab-plugin.php "$WU21_WP_PATH/wp-content/mu-plugins/wu21-lab-plugin.php"
           php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
           php "$WU21_WP_CLI" plugin status gravityforms --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" plugin status gravityflow --path="$WU21_WP_PATH"
           php "$WU21_WP_CLI" plugin status gravity-presentation-profiles --path="$WU21_WP_PATH"

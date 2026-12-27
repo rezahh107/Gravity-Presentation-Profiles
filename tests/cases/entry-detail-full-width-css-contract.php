@@ -56,6 +56,10 @@ gpp_assert_true( 0 === preg_match( '/::(?:before|after)\s*\{[^}]*\bcontent\s*:/s
 gpp_assert_true( 1 === preg_match( '/\.gravityflow-timeline \.gravityflow-note\s*\{[^}]*border:\s*1px solid #e5e7eb;[^}]*border-radius:\s*16px;[^}]*background:\s*#f8fafc;/s', $full ), 'Full Width base must retain the existing native event-wrapper seam.' );
 gpp_assert_true( 1 === preg_match( '/\.gravityflow-timeline \.gravityflow-note\s*\{[^}]*border-top:\s*1px solid #e4e7ec;[^}]*border-radius:\s*0;[^}]*background:\s*transparent;/s', $safe ), 'Current / Safe Timeline must remain the PR47 neutral non-card chronology.' );
 
+// Gravity Flow 3.1.3 icons are twice the button text size; their box must not raise the 44px action.
+gpp_assert_true( 1 === preg_match( '/\.gravityflow-action-buttons button\s*\{[^}]*min-block-size:\s*44px;/s', $safe ), 'Current / Safe actions must keep the 44px minimum block size.' );
+gpp_assert_true( 1 === preg_match( '/\.gravityflow-action-buttons button \.gform-icon\s*\{\s*line-height:\s*\.8;\s*\}/s', $safe ), 'Current / Safe must bound only the native action icon line box.' );
+
 $timeline_start = strpos( $full, 'Timeline stays native' );
 gpp_assert_true( false !== $timeline_start, 'Full Width Timeline enforcement boundary must remain explicit.' );
 $timeline_css = substr( $full, $timeline_start );
@@ -108,6 +112,7 @@ gpp_assert_true( false !== strpos( $panel, 'background: #fcf2d8' ), 'Approved wa
 gpp_assert_true( false !== strpos( $panel, 'display: flex' ) && false !== strpos( $panel, 'flex-direction: column' ), 'Workflow hierarchy refinement must stay in normal-flow CSS.' );
 gpp_assert_true( false !== strpos( $panel, 'order: 10' ) && false !== strpos( $panel, 'order: 12' ) && false !== strpos( $panel, 'order: 20' ), 'Authentic note/actions/context may be visually grouped without DOM relocation.' );
 gpp_assert_true( false !== strpos( $panel, 'display: flex' ) && false !== strpos( $panel, 'align-items: center' ) && false !== strpos( $panel, 'justify-content: center' ) && false !== strpos( $panel, 'text-align: center' ), 'Native action icon/label groups must be robustly centered.' );
+gpp_assert_true( 1 === preg_match( '/button \.fa,\s*[^{},]*button \.gform-icon\s*\{\s*color:\s*inherit !important;\s*\}/s', $panel ), 'Both native Gravity Flow action icon families must follow the calibrated button text color.' );
 gpp_assert_true( false !== strpos( $panel, 'outline: 3px solid #2563eb' ), 'Full Width focus-visible treatment must remain explicit.' );
 gpp_assert_true( false !== strpos( $panel, 'opacity: .48' ) && false !== strpos( $panel, 'aria-disabled="true"' ), 'Full Width disabled action semantics must remain visibly preserved.' );
 

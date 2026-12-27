@@ -91,6 +91,11 @@ jobs:
           php "$WU21_WP_CLI" --path="$WU21_WP_PATH" rewrite structure '/%postname%/'
           test "$(php "$WU21_WP_CLI" core version --path="$WU21_WP_PATH")" = "7.1.1"
 
+      - name: Stage selected host packages from private storage
+        uses: ./.github/actions/stage-host-packages
+        with:
+          drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
+
       - name: Verify and install selected minimum-version Gravity packages
         shell: bash
         run: |
@@ -120,6 +125,7 @@ jobs:
           set -euo pipefail
           ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           php "$WU21_WP_CLI" plugin activate gravityforms gravityflow gravity-presentation-profiles srwf-registration-theme --path="$WU21_WP_PATH"
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
 
       - name: Capture exact host source boundary
         shell: bash

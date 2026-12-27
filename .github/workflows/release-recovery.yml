@@ -321,6 +321,11 @@ jobs:
           echo "GPP_RECOVERY_ZIP=$zip" >> "$GITHUB_ENV"
           echo "GPP_RECOVERY_ZIP_SHA=$actual_sha" >> "$GITHUB_ENV"
 
+      - name: Stage selected host packages from private storage
+        uses: ./.github/actions/stage-host-packages
+        with:
+          drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
+
       - name: Re-run clean last-mile smoke against the already-published ZIP
         shell: bash
         run: |

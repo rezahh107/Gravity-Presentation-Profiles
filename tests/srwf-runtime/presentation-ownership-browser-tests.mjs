@@ -18,8 +18,11 @@ execFileSync(
 
 const manifestPath = `${artifactDir}/presentation-ownership-manifest.json`;
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-if (manifest.runtime.gravity_forms_version !== '3.1.1.1') {
-  throw new Error(`Expected Gravity Forms 3.1.1.1, observed ${manifest.runtime.gravity_forms_version}.`);
+// The expected version comes from the verified package selection, never from a literal.
+const selectedVersion = process.env.WU21_GF_VERSION;
+if (!selectedVersion) throw new Error('WU21_GF_VERSION from the verified host selection is required.');
+if (manifest.runtime.gravity_forms_version !== selectedVersion) {
+  throw new Error(`Expected selected Gravity Forms ${selectedVersion}, observed ${manifest.runtime.gravity_forms_version}.`);
 }
 
 const enabledId = manifest.enabled_form.id;
