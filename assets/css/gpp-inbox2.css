@@ -3,6 +3,8 @@
 .ciq2{
   --ciq2-bg:#f3f6fa;--ciq2-card:#fff;--ciq2-ink:#182b48;
   --ciq2-accent:#1d4ed8;--ciq2-gap:.6rem;--ciq2-radius:13px;
+  --ciq2-warn-bg:#fffbeb;--ciq2-warn-border:#d97706;--ciq2-warn-ink:#78350f;
+  --ciq2-warn-badge-bg:#fef3c7;--ciq2-warn-strong:#92400e;
   direction:rtl;container-type:inline-size;inline-size:100%;max-inline-size:68rem;
   margin:1rem auto;padding:clamp(.75rem,2vw,1.5rem);color:var(--ciq2-ink);
   background:var(--ciq2-bg);font-family:inherit;line-height:1.65;
@@ -50,6 +52,21 @@
  color:var(--ciq2-accent);text-decoration:none;font-weight:700}
 .ciq2 .ciq2-detail:hover{background:var(--ciq2-accent);color:#fff}
 .ciq2 .ciq2-case[data-ciq2-first] .ciq2-detail{background:var(--ciq2-accent);color:#fff}
+.ciq2 .ciq2-case.ciq2-case--quarantined{background:var(--ciq2-warn-bg);border-color:var(--ciq2-warn-border);
+ box-shadow:0 1px 3px #92400e14}
+.ciq2 .ciq2-case.ciq2-case--quarantined[data-ciq2-first]{border:2px solid var(--ciq2-warn-border);
+ box-shadow:0 3px 13px #d9770624}
+.ciq2 .ciq2-case.ciq2-case--quarantined .ciq2-ordinal{background:var(--ciq2-warn-badge-bg);color:var(--ciq2-warn-ink)}
+.ciq2 .ciq2-case.ciq2-case--quarantined[data-ciq2-first] .ciq2-ordinal{background:var(--ciq2-warn-strong);color:#fff}
+.ciq2 .ciq2-case.ciq2-case--quarantined .ciq2-detail{border-color:#b45309;color:var(--ciq2-warn-ink)}
+.ciq2 .ciq2-case.ciq2-case--quarantined .ciq2-detail:hover,
+.ciq2 .ciq2-case.ciq2-case--quarantined[data-ciq2-first] .ciq2-detail{background:var(--ciq2-warn-strong);
+ border-color:var(--ciq2-warn-strong);color:#fff}
+.ciq2 .ciq2-warning{grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:.45rem;
+ margin:.25rem 0 0;padding:.55rem .75rem;background:var(--ciq2-warn-badge-bg);
+ border:1px solid #f59e0b;border-radius:9px;color:var(--ciq2-warn-ink);font-size:.84rem;line-height:1.6}
+.ciq2 .ciq2-warning-badge{display:inline-flex;align-items:center;padding:.1rem .5rem;border-radius:999px;
+ background:var(--ciq2-warn-strong);color:#fff;font-size:.76rem;font-weight:700;white-space:nowrap}
 .ciq2 :is(button,input,a):focus-visible,.ciq2 h2:focus-visible{outline:3px solid #9a4b00;outline-offset:3px}
 .ciq2 .ciq2-empty{padding:1.4rem;background:var(--ciq2-card);border:1px solid #d5deeb;
  border-radius:var(--ciq2-radius);margin:.6rem 0}

@@ -6,6 +6,11 @@ The project follows Semantic Versioning for production releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Isolate Inbox 2 entries with incomplete or unqualified required field values (`''`, `'-'`, `'—'`, `null`, or raw HTML) into per-card semantic warning cards naming the exact affected field(s) in Persian across both Shortcode and Native Atomic views, while keeping healthy cards visible and retaining whole-queue fail-closed handling for `MISSING_NATIVE_DISPLAY_KEY` and all structural or contract errors.
+- Apply the same `noCachePage()` protection (`DONOTCACHEPAGE`, `Cache-Control: private, no-store`, and `Vary: Cookie`) to pages containing the Inbox 2 Native Atomic widget (`e-gpp-inbox-2`) as to `[gpp_inbox_2]` Shortcode pages, without affecting unrelated pages.
+
 ## [0.7.2] - 2026-12-27
 
 ### Changed
