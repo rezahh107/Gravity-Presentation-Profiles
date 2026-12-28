@@ -14,6 +14,9 @@ namespace GravityPresentationProfiles\SRWF\GravityFlow {
 }
 
 namespace {
+	use GravityPresentationProfiles\Elementor\Inbox2AtomicIntegration;
+	use GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode;
+
 	require_once __DIR__ . '/../helpers.php';
 	require_once __DIR__ . '/../../src/Autoloader.php';
 
@@ -54,9 +57,6 @@ namespace {
 	}
 
 	\GravityPresentationProfiles\Autoloader::register();
-
-	use GravityPresentationProfiles\Elementor\Inbox2AtomicIntegration;
-	use GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode;
 
 	// 1. Unrelated page negative case (must run before DONOTCACHEPAGE can be defined).
 	$GLOBALS['gpp_cache_parity_post'] = new WP_Post( 101, 'page', '<p>Regular content</p>' );

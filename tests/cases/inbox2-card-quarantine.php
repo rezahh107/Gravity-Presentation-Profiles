@@ -39,6 +39,9 @@ namespace Elementor {
 }
 
 namespace {
+	use GravityPresentationProfiles\Elementor\Inbox2AtomicIntegration;
+	use GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode;
+
 	require_once __DIR__ . '/../helpers.php';
 	require_once __DIR__ . '/../../src/Autoloader.php';
 
@@ -297,9 +300,6 @@ namespace {
 
 	\GravityPresentationProfiles\Autoloader::register();
 
-	use GravityPresentationProfiles\Elementor\Inbox2AtomicIntegration;
-	use GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode;
-
 	$atomic_element_id = 'a1b2c3d4';
 	$atomic_doc        = json_encode(
 		array(
@@ -391,14 +391,15 @@ namespace {
 	};
 
 	$parse_cards = static function ( $html ) {
-		$doc = new DOMDocument();
-		libxml_use_internal_errors( true );
-		$doc->loadHTML( '<?xml encoding="UTF-8">' . $html );
+		$doc      = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
 		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
 		$xpath = new DOMXPath( $doc );
 		$cards = array();
 		foreach ( $xpath->query( '//li[@data-ciq2-entry]' ) as $li ) {
-			$id      = $li->getAttribute( 'data-ciq2-entry' );
+			$id      = (int) $li->getAttribute( 'data-ciq2-entry' );
 			$warning = $xpath->query( './/*[@data-ciq2-warning]', $li )->item( 0 );
 			$link    = $xpath->query( './/a[@data-ciq2-detail]', $li )->item( 0 );
 			$name    = $xpath->query( './/*[@data-ciq2-name]', $li )->item( 0 );
@@ -502,15 +503,15 @@ namespace {
 			gpp_assert_same( false, stripos( $html, '<img' ), $label . '/' . $surface . ': raw HTML must not be rendered.' );
 			gpp_assert_same( false, stripos( $html, 'onerror' ), $label . '/' . $surface . ': raw HTML handler must not be rendered.' );
 			$cards = $parse_cards( $html );
-			gpp_assert_same( array( '101', '102', '103' ), array_keys( $cards ), $label . '/' . $surface . ': all 3 entries must remain rendered.' );
+			gpp_assert_same( array( 101, 102, 103 ), array_keys( $cards ), $label . '/' . $surface . ': all 3 entries must remain rendered.' );
 
-			foreach ( array( '101', '102' ) as $healthy_id ) {
+			foreach ( array( 101, 102 ) as $healthy_id ) {
 				gpp_assert_same( 'ciq2-case', $cards[ $healthy_id ]['class'], $label . '/' . $surface . ': healthy card class must stay unchanged.' );
 				gpp_assert_same( '', $cards[ $healthy_id ]['quarantined'], $label . '/' . $surface . ': healthy card must not be quarantined.' );
 				gpp_assert_same( null, $cards[ $healthy_id ]['warning_text'], $label . '/' . $surface . ': healthy card must not render a warning.' );
 			}
 
-			$bad = $cards['103'];
+			$bad = $cards[103];
 			gpp_assert_same( 'ciq2-case ciq2-case--quarantined', $bad['class'], $label . '/' . $surface . ': incomplete card must carry warning modifier class.' );
 			gpp_assert_same( 'true', $bad['quarantined'], $label . '/' . $surface . ': incomplete card must mark data-ciq2-quarantined.' );
 			gpp_assert_same( $spec['invalid_fields'], $bad['invalid_fields'], $label . '/' . $surface . ': invalid_fields attribute mismatch.' );
@@ -536,15 +537,15 @@ namespace {
 		)
 	);
 	$multi_cards = $parse_cards( Inbox2Shortcode::render( array( 'form' => '17', 'native_page' => '8' ) ) );
-	gpp_assert_same( 'student_name,national_id', $multi_cards['201']['invalid_fields'], 'Two missing fields must both be tracked.' );
-	gpp_assert_true( false !== strpos( (string) $multi_cards['201']['warning_text'], 'فیلدهای ناقص یا نامعتبر: نام دانش‌آموز، کد ملی.' ), 'Two-field warning must use plural wording and list both fields.' );
-	gpp_assert_same( false, strpos( (string) $multi_cards['201']['warning_text'], 'مدرسه/پایه' ), 'Two-field warning must not name valid school/grade.' );
-	gpp_assert_same( 'یازدهم انسانی', $multi_cards['201']['school_grade'], 'Valid field on multi-invalid card must remain visible.' );
+	gpp_assert_same( 'student_name,national_id', $multi_cards[201]['invalid_fields'], 'Two missing fields must both be tracked.' );
+	gpp_assert_true( false !== strpos( (string) $multi_cards[201]['warning_text'], 'فیلدهای ناقص یا نامعتبر: نام دانش‌آموز، کد ملی.' ), 'Two-field warning must use plural wording and list both fields.' );
+	gpp_assert_same( false, strpos( (string) $multi_cards[201]['warning_text'], 'مدرسه/پایه' ), 'Two-field warning must not name valid school/grade.' );
+	gpp_assert_same( 'یازدهم انسانی', $multi_cards[201]['school_grade'], 'Valid field on multi-invalid card must remain visible.' );
 
 	$multi_html = Inbox2Shortcode::render( array( 'form' => '17', 'native_page' => '8' ) );
 	gpp_assert_same( false, strpos( $multi_html, '<b>raw</b>' ), 'Raw HTML must never be emitted on three-field quarantined card.' );
-	gpp_assert_same( 'student_name,national_id,school_grade', $multi_cards['202']['invalid_fields'], 'All three missing/invalid fields must be tracked.' );
-	gpp_assert_true( false !== strpos( (string) $multi_cards['202']['warning_text'], 'فیلدهای ناقص یا نامعتبر: نام دانش‌آموز، کد ملی، مدرسه/پایه.' ), 'Three-field warning must list all three fields.' );
+	gpp_assert_same( 'student_name,national_id,school_grade', $multi_cards[202]['invalid_fields'], 'All three missing/invalid fields must be tracked.' );
+	gpp_assert_true( false !== strpos( (string) $multi_cards[202]['warning_text'], 'فیلدهای ناقص یا نامعتبر: نام دانش‌آموز، کد ملی، مدرسه/پایه.' ), 'Three-field warning must list all three fields.' );
 
 	// 3. Fail-closed negative cases must still reject the whole queue.
 	$expect_fail_closed = static function ( $name, $setup, $expected_code ) use ( $read_once, $call_ajax_read ) {
@@ -556,6 +557,8 @@ namespace {
 		if ( 'authentication_required' === $expected_code ) {
 			$ajax = $call_ajax_read( 50 );
 			gpp_assert_same( 403, $ajax->status, $name . ': unauthenticated ajaxRead() must return 403.' );
+			$html = Inbox2Shortcode::render( array( 'form' => '17', 'native_page' => '8' ) );
+			gpp_assert_true( false !== strpos( $html, 'role="alert"' ), $name . ': unauthenticated render() must fail closed with an alert.' );
 		} else {
 			$ajax = $call_ajax_read( 50 );
 			gpp_assert_same( 503, $ajax->status, $name . ': structural/contract failure must return HTTP 503.' );
