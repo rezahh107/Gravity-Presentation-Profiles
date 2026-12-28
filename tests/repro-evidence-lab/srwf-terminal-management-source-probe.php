@@ -22,12 +22,35 @@ if ( ! is_dir( $flow_root ) || ! is_dir( $gf_root ) ) {
 
 $flow = get_file_data( $flow_root . '/gravityflow.php', array( 'Version' => 'Version' ) );
 $gf   = get_file_data( $gf_root . '/gravityforms.php', array( 'Version' => 'Version' ) );
-if ( ! is_string( getenv( 'WU21_FLOW_VERSION' ) ) || '' === getenv( 'WU21_FLOW_VERSION' )
-    || ! is_string( getenv( 'WU21_GF_VERSION' ) ) || '' === getenv( 'WU21_GF_VERSION' )
-    || (string) $flow['Version'] !== getenv( 'WU21_FLOW_VERSION' ) || (string) $gf['Version'] !== getenv( 'WU21_GF_VERSION' )
-    || ! defined( 'GRAVITY_FLOW_VERSION' ) || GRAVITY_FLOW_VERSION !== getenv( 'WU21_FLOW_VERSION' )
-    || ! class_exists( 'GFForms' ) || (string) GFForms::$version !== getenv( 'WU21_GF_VERSION' ) ) {
-    throw new RuntimeException( 'Loaded Gravity runtime differs from the admitted package selection.' );
+$expected_flow = getenv( 'WU21_FLOW_VERSION' );
+$expected_gf   = getenv( 'WU21_GF_VERSION' );
+if ( ! is_string( $expected_flow ) || '' === $expected_flow || ! is_string( $expected_gf ) || '' === $expected_gf ) {
+    throw new RuntimeException( 'Expected selected Gravity package version environment is incomplete.' );
+}
+if ( (string) ( $flow['Version'] ?? '' ) !== $expected_flow
+    || (string) ( $gf['Version'] ?? '' ) !== $expected_gf ) {
+    throw new RuntimeException(
+        sprintf(
+            'Installed Gravity package header metadata differs from the admitted package selection (expected GF=%s Flow=%s, header GF=%s Flow=%s).',
+            $expected_gf,
+            $expected_flow,
+            (string) ( $gf['Version'] ?? '' ),
+            (string) ( $flow['Version'] ?? '' )
+        )
+    );
+}
+$loaded_gf   = class_exists( 'GFForms' ) && isset( GFForms::$version ) ? (string) GFForms::$version : null;
+$loaded_flow = defined( 'GRAVITY_FLOW_VERSION' ) ? (string) GRAVITY_FLOW_VERSION : null;
+if ( $loaded_gf !== $expected_gf || $loaded_flow !== $expected_flow ) {
+    throw new RuntimeException(
+        sprintf(
+            'Loaded CLI PHP Gravity runtime differs from the admitted package selection (expected GF=%s Flow=%s, loaded GF=%s Flow=%s).',
+            $expected_gf,
+            $expected_flow,
+            (string) ( $loaded_gf ?? 'unavailable' ),
+            (string) ( $loaded_flow ?? 'unavailable' )
+        )
+    );
 }
 
 $needles = array(
@@ -156,10 +179,13 @@ $result = array(
     'runtime' => array(
         'wordpress' => get_bloginfo( 'version' ),
         'php' => PHP_VERSION,
-        'gravity_forms' => (string) $gf['Version'],
-        'gravity_flow' => (string) $flow['Version'],
+        'gravity_forms' => $loaded_gf,
+        'gravity_flow' => $loaded_flow,
+        'runtime_observation_context' => 'WP_CLI_PHP_PROCESS',
     ),
     'package_identity' => array(
+        'gravity_forms_header_version' => (string) ( $gf['Version'] ?? '' ),
+        'gravity_flow_header_version' => (string) ( $flow['Version'] ?? '' ),
         'gravity_flow_main_sha256' => hash_file( 'sha256', $flow_root . '/gravityflow.php' ),
         'gravity_forms_package_sha256' => getenv( 'WU21_GF_SHA256' ),
         'gravity_flow_package_sha256' => getenv( 'WU21_FLOW_SHA256' ),

@@ -67,6 +67,24 @@ gpp_require_fixture_consumer() {
   if [[ "$rel" == .github/workflows/* ]]; then
     grep -Fq -- "- 'tests/fixtures/wu21-packages/**'" "$file" || { echo "$rel does not trigger on package selection changes." >&2; return 1; }
   fi
+  case "$rel" in
+    .github/workflows/print-utility-ux.yml|.github/workflows/wu10-entry-constrained-geometry.yml|.github/workflows/srwf-terminal-management-qualification.yml|.github/workflows/blocksy-free-inbox-smoke.yml)
+      local dep
+      for dep in \
+        '.github/actions/stage-host-packages/**' \
+        'scripts/ci/stage-host-packages.mjs' \
+        'scripts/release/release-lib.sh' \
+        'release/compatibility.json' \
+        'tests/repro-evidence-lab/verify-wu21-package-fixtures.php' \
+        'tests/repro-evidence-lab/complete-host-installation.php'; do
+        grep -Fq -- "- '$dep'" "$file" || { echo "$rel does not trigger on shared host staging dependency: $dep" >&2; return 1; }
+      done ;;
+  esac
+  if [[ "$rel" == '.github/workflows/blocksy-free-inbox-smoke.yml' ]]; then
+    grep -Fq 'name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}' "$file" || {
+      echo "$rel does not scope its uploaded artifact name to run_id and run_attempt." >&2; return 1;
+    }
+  fi
 }
 
 gpp_validate_ci_package_sources() {

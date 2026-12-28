@@ -3,6 +3,10 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  evaluatePrintHostSeamGates,
+  evaluatePrintQualificationHardGates,
+} from './print-dispatch-gate-validator.mjs';
 
 const require = createRequire(import.meta.url);
 const playwrightVersion = require('playwright/package.json').version;
@@ -381,9 +385,11 @@ const exceptionResult = byId(browserResult, 'WU12-DISPATCH-003');
 const timeoutResult = byId(existingUx, 'PRINT-UTILITY-UX-005');
 const authResult = byId(wu19, 'WU19-BROWSER-005');
 
+const hostSeamGateVerdict = evaluatePrintHostSeamGates(hostSeam);
+
 const hardGates = {
   exact_repo_head_captured: /^[0-9a-f]{40}$/.test(repoHead),
-  pinned_host_seam_source_observed: Object.values(hostSeam.hard_gates || {}).every(Boolean),
+  pinned_host_seam_source_observed: hostSeamGateVerdict.valid,
   authentic_print_page_available_and_invoked_once: nativeResult?.status === 'PASS' && nativeResult.details?.print_page_invocations === 1,
   exact_native_request_identity_preserved: nativeResult?.status === 'PASS' && nativeResult.details?.native_requests?.length === 1,
   matching_iframe_creation_and_load_observed: nativeResult?.status === 'PASS' && nativeResult.details?.matching_iframes_created >= 1 && nativeResult.details?.matching_iframe_loads >= 1,
@@ -397,6 +403,12 @@ const hardGates = {
   bounded_timeout_recovery_without_retry: timeoutResult?.status === 'PASS' && timeoutResult.details?.auto_retry === false,
   native_authorization_rechecked_on_print_request: authResult?.status === 'PASS' && authResult.details?.fresh_print_denied === true && authResult.details?.gpp_composer_executed === false,
 };
+
+const qualificationHardGateVerdict = evaluatePrintQualificationHardGates(hardGates);
+const hardGateValidationProblems = [
+  ...hostSeamGateVerdict.problems,
+  ...qualificationHardGateVerdict.problems,
+];
 
 const qualification = {
   schema: 'GPP_WU12_PRINT_DISPATCH_QUALIFICATION_V1',
@@ -421,7 +433,8 @@ const qualification = {
     authorization_recheck: authResult,
   },
   hard_gates: hardGates,
-  hard_gate_result: Object.values(hardGates).every(Boolean) ? 'PASS' : 'FAIL',
+  hard_gate_validation_problems: hardGateValidationProblems,
+  hard_gate_result: hostSeamGateVerdict.valid && qualificationHardGateVerdict.valid ? 'PASS' : 'FAIL',
   classifications: {
     native_print_page: {
       classification: 'REQUIRED_FOR_PINNED_RUNTIME',

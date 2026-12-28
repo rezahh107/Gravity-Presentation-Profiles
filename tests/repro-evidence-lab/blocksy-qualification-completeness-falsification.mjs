@@ -77,6 +77,24 @@ check('F-stale-run-identity', { ...clone(original),
   execution_identity: { ...original.execution_identity, run_id: 'stale-run' } }, runner, 1);
 check('F-non-success-Actions-step', original, runner, 1, 'failure');
 
+const contradictorySummary = clone(original);
+contradictorySummary.cases[0].status = 'FAIL';
+contradictorySummary.summary = { PASS: EXPECTED_CASE_IDS.length, FAIL: 0, NOT_PROVEN: 0 };
+check('G-contradictory-forged-summary', contradictorySummary, runner, 1);
+
+const missingSummary = clone(original);
+delete missingSummary.summary;
+check('H-missing-summary-with-26-PASS-cases', missingSummary, runner, 1);
+
+const unboundedUpstream = clone(original);
+unboundedUpstream.upstream_known_errors = [{
+  scenario: 'permission-isolation',
+  code: 'UPSTREAM_GF_KNOWN_ERROR_OBSERVED',
+  asset: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+  document: '/wu21-frontend-inbox/?view=entry&id=1&lid=1',
+}];
+check('I-unbounded-upstream-exception-outside-entry-navigation', unboundedUpstream, runner, 1);
+
 fs.writeFileSync(path.join(out, 'blocksy-completeness-falsification-results.json'),
   JSON.stringify({ status: 'PASS', controls: records, base_cases: original.cases.length }, null, 2) + '\n');
 console.log('BLOCKSY_COMPLETENESS_FALSIFICATION_PASS controls=' + records.length);

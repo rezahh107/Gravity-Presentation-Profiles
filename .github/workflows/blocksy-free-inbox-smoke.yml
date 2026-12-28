@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/blocksy-free-inbox-smoke.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
       - 'tests/fixtures/wu21-packages/**'
       # A change to either native Inbox consumer or generic operational paint
       # requires the original, unweakened pinned Blocksy browser gate.
@@ -25,7 +31,12 @@ on:
       - 'src/Core/Lifecycle/WordPressOptionStateStore.php'
       - 'tests/repro-evidence-lab/blocksy-free-inbox-qualification.mjs'
       - 'tests/repro-evidence-lab/blocksy-qualification-completeness.mjs'
+      - 'tests/repro-evidence-lab/blocksy-qualification-completeness.test.mjs'
       - 'tests/repro-evidence-lab/blocksy-qualification-completeness-falsification.mjs'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error.mjs'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error.test.mjs'
+      - 'tests/repro-evidence-lab/inbox-mixed-readiness-fixture.php'
+      - 'tests/repro-evidence-lab/inbox-mixed-readiness-browser.mjs'
       # Cross-surface qualification must re-exercise the original 26-case Inbox
       # and its fail-closed controls on the same exact PR Head.
       - '.github/workflows/srwf-journey-host-qualification.yml'
@@ -177,6 +188,8 @@ jobs:
       - name: Prepare browser
         run: |
           set -euo pipefail
+          node --test tests/repro-evidence-lab/upstream-gf-known-error.test.mjs
+          node --test tests/repro-evidence-lab/blocksy-qualification-completeness.test.mjs
           npm install --no-save --package-lock=false playwright@1.55.0
           npx playwright install --with-deps chromium
 
@@ -371,6 +384,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: blocksy-free-inbox-smoke
+          name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/blocksy-authentic-smoke/
           if-no-files-found: warn
+          retention-days: 30

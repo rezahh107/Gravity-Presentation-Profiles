@@ -20,7 +20,7 @@ const manifest = JSON.parse(wpEval('echo wp_json_encode(get_option("gpp_srwf_jou
 if (!process.env.WU21_GF_VERSION || !process.env.WU21_FLOW_VERSION
     || manifest.runtime?.gravity_forms !== process.env.WU21_GF_VERSION
     || manifest.runtime?.gravity_flow !== process.env.WU21_FLOW_VERSION) {
-  throw new Error(`Loaded Gravity runtime differs from the admitted package selection: ${JSON.stringify(manifest.runtime)}`);
+  throw new Error(`Recorded fixture Gravity package metadata differs from the admitted package selection: ${JSON.stringify(manifest.runtime)}`);
 }
 const formId = Number(manifest.form_id);
 const entries = {

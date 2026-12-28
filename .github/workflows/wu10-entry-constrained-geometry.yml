@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/wu10-entry-constrained-geometry.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
       - 'tests/fixtures/wu21-packages/**'
       - 'assets/css/srwf-gravity-flow-entry-detail.css'
       - 'src/SRWF/GravityFlow/**'
