@@ -268,7 +268,9 @@ try {
     '$e=GFAPI::get_entry(' + qId + ');' +
     'if(!is_array($e)||(string)rgar($e,"4")!==' + JSON.stringify(value) + ')throw new RuntimeException("ATOMIC_Q_READBACK_MISMATCH");'
   );
+  const sortNums = arr => [...arr].sort((x, y) => x - y);
   let atomicQMutated = false;
+  let primaryAtomicQError = null;
   try {
     atomicQMutated = true;
     setAtomicNid('');
@@ -283,6 +285,8 @@ try {
       const warnRect = warn ? warn.getBoundingClientRect() : null;
       const detailLink = target?.querySelector('a[data-ciq2-detail]');
       return {
+        allIds: nodes.map(n => Number(n.dataset.ciq2Entry)),
+        healthyIds: healthy.map(n => Number(n.dataset.ciq2Entry)),
         quarantinedIds: quarantined.map(n => n.dataset.ciq2Entry),
         healthyHasFlag: healthy.some(n => n.hasAttribute('data-ciq2-quarantined') || n.classList.contains('ciq2-case--quarantined') || !!n.querySelector('[data-ciq2-warning]')),
         hasClass: !!target?.classList.contains('ciq2-case--quarantined'),
@@ -298,6 +302,8 @@ try {
         warningVisible: !!warn && warnStyle?.display !== 'none' && warnStyle?.visibility === 'visible' && (warnRect?.width || 0) > 0 && (warnRect?.height || 0) > 0,
       };
     }, qId);
+    assert.deepEqual(sortNums(qState.allIds), m.native_oracle.a.a, 'ATOMIC_Q_EXACT_ALL_IDS_MISMATCH');
+    assert.deepEqual(sortNums(qState.healthyIds), m.native_oracle.a.a.filter(id => id !== qId), 'ATOMIC_Q_EXACT_HEALTHY_IDS_MISMATCH');
     assert.deepEqual(qState.quarantinedIds, [String(qId)], 'ATOMIC_Q_WRONG_CARD_QUARANTINED');
     assert.equal(qState.healthyHasFlag, false, 'ATOMIC_Q_HEALTHY_CARD_TAINTED');
     assert.equal(qState.hasClass, true, 'ATOMIC_Q_CLASS_MISSING');
@@ -312,7 +318,7 @@ try {
     assert.equal(Number(qAtomicDetail.searchParams.get('lid')), qId, 'ATOMIC_Q_DETAIL_LID');
     assert.equal(qState.warningPresent, true, 'ATOMIC_Q_WARNING_MISSING');
     assert.equal(qState.warningVisible, true, 'ATOMIC_Q_WARNING_NOT_VISIBLE');
-    assert.equal(qState.warningRole, '', 'ATOMIC_Q_WARNING_MUST_NOT_USE_ALERT_ROLE');
+    assert.notEqual(qState.warningRole, 'alert', 'ATOMIC_Q_WARNING_MUST_NOT_USE_ALERT_ROLE');
     assert.match(qState.warningText, /نیاز به بررسی/, 'ATOMIC_Q_BADGE_MISSING');
     assert.match(qState.warningText, /فیلد ناقص یا نامعتبر: کد ملی/, 'ATOMIC_Q_WARNING_TEXT_MISMATCH');
 
@@ -328,16 +334,22 @@ try {
     assert.equal(qRecovered.hasClass, false, 'ATOMIC_Q_RECOVERY_CLASS_RETAINED');
     assert.equal(qRecovered.nid, qOriginalNid, 'ATOMIC_Q_RECOVERY_NID_MISMATCH');
     assert.deepEqual(await ids(aRoot), m.native_oracle.a.a, 'ATOMIC_Q_RECOVERY_SET_MISMATCH');
+  } catch (err) {
+    primaryAtomicQError = err;
+    throw err;
   } finally {
     if (atomicQMutated) {
       try { setAtomicNid(qOriginalNid); }
-      catch (restoreError) { console.error('ATOMIC_Q_RESTORE_FAILED', restoreError); }
+      catch (restoreError) {
+        if (!primaryAtomicQError) throw restoreError;
+        console.error('ATOMIC_Q_RESTORE_FAILED', restoreError);
+      }
     }
   }
   checks.push('ATOMIC_REAL_QUARANTINE_AND_SAME_CARD_RECOVERY');
 
-  // Same-entry reassignment A -> B on Gravity Flow 3.1.3 (Soundness & Completeness).
-  const sortNums = arr => [...arr].sort((x, y) => x - y);
+  // Same-step assignee reassignment A -> B on Gravity Flow 3.1.3 via conditional routing + restart_step().
+  // Preserves the exact same Step ID and Entry ID (no second step, no send_to_step()).
   const nativeFormAOracle = actorUid => JSON.parse(wp(
     'wp_set_current_user(' + Number(actorUid) + ');' +
     '$args=apply_filters("gravityflow_inbox_args",array_merge(Gravity_Flow_Inbox::get_defaults(),["form_id"=>' + Number(m.forms.a) + ',"paging"=>["offset"=>0,"page_size"=>2001]]));' +
@@ -345,26 +357,51 @@ try {
     'if(!is_array($rows)||$total!==count($rows))throw new RuntimeException("REASSIGN_ORACLE_FAILED");' +
     '$ids=array_map("intval",array_column($rows,"id"));sort($ids,SORT_NUMERIC);echo wp_json_encode($ids);'
   ));
-  let reassignStepB = 0;
-  let reassignedId = 0;
+  const inspectStepAndAssignees = entryId => JSON.parse(wp(
+    '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
+    '$step=$api->get_current_step(GFAPI::get_entry(' + Number(entryId) + '));' +
+    'if(!$step)throw new RuntimeException("REASSIGN_CURRENT_STEP_MISSING");' +
+    '$keys=array_values(array_map(static function($assignee){return $assignee->get_key();},$step->get_assignees()));' +
+    'sort($keys);echo wp_json_encode(["step_id"=>(int)$step->get_id(),"assignees"=>$keys]);'
+  ));
   const bFormARoot = bLoaded.page.locator('[data-ciq2-root][data-ciq2-form="' + m.forms.a + '"]');
   const bFormBRoot = bLoaded.page.locator('[data-ciq2-root][data-ciq2-form="' + m.forms.b + '"]');
+  const origStepInfo = JSON.parse(wp(
+    '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');$steps=$api->get_steps();' +
+    'if(count($steps)!==1)throw new RuntimeException("REASSIGN_EXPECTED_SINGLE_STEP");' +
+    '$step=$steps[0];echo wp_json_encode(["step_id"=>(int)$step->get_id(),"meta_b64"=>base64_encode(wp_json_encode($step->get_feed_meta()))]);'
+  ));
+  const stepAId = Number(origStepInfo.step_id);
+  const origStepAMetaB64 = String(origStepInfo.meta_b64 || '');
+  assert.ok(Number.isSafeInteger(stepAId) && stepAId > 0 && origStepAMetaB64.length > 0, 'REASSIGN_STEP_A_INVALID');
+  let stepAMutated = false;
+  let reassignedId = 0;
+  let primaryReassignError = null;
   try {
-    const seeded = JSON.parse(wp(
-      '$fid=' + Number(m.forms.a) + ';$api=new Gravity_Flow_API($fid);' +
-      '$step_b=$api->add_step(["step_name"=>"P1C Reassign Temp B","step_type"=>"approval","type"=>"select","assignees"=>["user_id|' + Number(m.users.b) + '"],"assignee_policy"=>"all"]);' +
-      'if(!$step_b||is_wp_error($step_b))throw new RuntimeException("REASSIGN_STEP_B_FAILED");' +
-      '$eid=GFAPI::add_entry(["form_id"=>$fid,"created_by"=>' + Number(m.users.a) + ',"1"=>"P1C","2"=>"Reassign Task","4"=>"SYN-P1C-REASSIGN-AB","5"=>"گروه انتقال","6"=>"مدرسه انتقال"]);' +
-      'if(!$eid||is_wp_error($eid))throw new RuntimeException("REASSIGN_ENTRY_FAILED");' +
-      '$api->process_workflow((int)$eid);' +
-      '$step=$api->get_current_step(GFAPI::get_entry((int)$eid));' +
-      'if(!$step||(int)$step->get_id()===(int)$step_b)throw new RuntimeException("REASSIGN_INITIAL_STEP_INVALID");' +
-      'echo wp_json_encode(["step_b"=>(int)$step_b,"entry_id"=>(int)$eid]);'
+    stepAMutated = true;
+    wp(
+      '$meta=json_decode(base64_decode(' + JSON.stringify(origStepAMetaB64) + '),true);' +
+      'if(!is_array($meta))throw new RuntimeException("REASSIGN_ORIG_META_DECODE_FAILED");' +
+      '$meta["type"]="routing";' +
+      '$meta["routing"]=[' +
+        '["assignee"=>"user_id|' + Number(m.users.b) + '","fieldId"=>"4","operator"=>"is","value"=>"SYN-P1C-REASSIGN-TO-B","type"=>""],' +
+        '["assignee"=>"user_id|' + Number(m.users.a) + '","fieldId"=>"4","operator"=>"isnot","value"=>"SYN-P1C-REASSIGN-TO-B","type"=>""],' +
+      '];' +
+      '$updated=GFAPI::update_feed(' + stepAId + ',$meta,' + Number(m.forms.a) + ');' +
+      'if(!$updated||is_wp_error($updated))throw new RuntimeException("REASSIGN_STEP_A_ROUTING_UPDATE_FAILED");'
+    );
+    reassignedId = Number(wp(
+      '$eid=GFAPI::add_entry(["form_id"=>' + Number(m.forms.a) + ',"created_by"=>' + Number(m.users.a) + ',"1"=>"P1C","2"=>"Same-Step Reassign","4"=>"SYN-P1C-REASSIGN-TO-A","5"=>"گروه انتقال","6"=>"مدرسه انتقال"]);' +
+      'if(!$eid||is_wp_error($eid))throw new RuntimeException("REASSIGN_ENTRY_CREATE_FAILED");echo (int)$eid;'
     ));
-    reassignStepB = Number(seeded.step_b);
-    reassignedId = Number(seeded.entry_id);
-    assert.ok(Number.isSafeInteger(reassignStepB) && reassignStepB > 0, 'REASSIGN_STEP_B_INVALID');
     assert.ok(Number.isSafeInteger(reassignedId) && reassignedId > 0, 'REASSIGN_ENTRY_ID_INVALID');
+    wp(
+      '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
+      '$api->process_workflow(' + reassignedId + ');'
+    );
+    const beforeStep = inspectStepAndAssignees(reassignedId);
+    assert.equal(beforeStep.step_id, stepAId, 'REASSIGN_BEFORE_STEP_ID');
+    assert.deepEqual(beforeStep.assignees, ['user_id|' + m.users.a], 'REASSIGN_BEFORE_ASSIGNEE_A');
     const expectedAWithTask = sortNums([...m.native_oracle.a.a, reassignedId]);
     assert.deepEqual(nativeFormAOracle(m.users.a), expectedAWithTask, 'REASSIGN_ORACLE_BEFORE_A');
     assert.deepEqual(nativeFormAOracle(m.users.b), [], 'REASSIGN_ORACLE_BEFORE_B');
@@ -376,11 +413,16 @@ try {
     assert.deepEqual(await ids(bFormARoot), [], 'REASSIGN_BEFORE_SOUNDNESS_B');
     assert.deepEqual(await ids(bFormBRoot), m.native_oracle.b.b, 'REASSIGN_BEFORE_FORM_B_UNTOUCHED');
 
+    // Reassign the EXACT SAME entry on the EXACT SAME step from Actor A to Actor B.
     wp(
+      '$ok=GFAPI::update_entry_field(' + reassignedId + ',"4","SYN-P1C-REASSIGN-TO-B");' +
+      'if(!$ok||is_wp_error($ok))throw new RuntimeException("REASSIGN_FIELD_UPDATE_FAILED");' +
       '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
-      '$sent=$api->send_to_step(GFAPI::get_entry(' + reassignedId + '),' + reassignStepB + ');' +
-      'if($sent===false||is_wp_error($sent))throw new RuntimeException("REASSIGN_SEND_FAILED");'
+      '$api->restart_step(GFAPI::get_entry(' + reassignedId + '));'
     );
+    const afterStep = inspectStepAndAssignees(reassignedId);
+    assert.equal(afterStep.step_id, stepAId, 'REASSIGN_AFTER_SAME_STEP_ID_REQUIRED');
+    assert.deepEqual(afterStep.assignees, ['user_id|' + m.users.b], 'REASSIGN_AFTER_ASSIGNEE_B');
     assert.deepEqual(nativeFormAOracle(m.users.a), m.native_oracle.a.a, 'REASSIGN_ORACLE_AFTER_A');
     assert.deepEqual(nativeFormAOracle(m.users.b), [reassignedId], 'REASSIGN_ORACLE_AFTER_B');
 
@@ -398,25 +440,40 @@ try {
     assert.equal(bDetailUrl.searchParams.get('page'), 'gravityflow-inbox', 'REASSIGN_B_DETAIL_PAGE');
     assert.equal(bDetailUrl.searchParams.get('view'), 'entry', 'REASSIGN_B_DETAIL_VIEW');
     assert.equal(Number(bDetailUrl.searchParams.get('lid')), reassignedId, 'REASSIGN_B_DETAIL_LID');
+  } catch (err) {
+    primaryReassignError = err;
+    throw err;
   } finally {
-    if (reassignedId > 0 || reassignStepB > 0) {
-      let cleanupPhp = '';
-      if (reassignedId > 0) {
-        cleanupPhp += '$d=GFAPI::delete_entry(' + reassignedId + ');if(is_wp_error($d)||$d===false)throw new RuntimeException("REASSIGN_ENTRY_CLEANUP_FAILED");';
-      }
-      if (reassignStepB > 0) {
-        cleanupPhp += '$f=GFAPI::delete_feed(' + reassignStepB + ');if(is_wp_error($f)||$f===false)throw new RuntimeException("REASSIGN_STEP_CLEANUP_FAILED");';
-      }
-      wp(cleanupPhp);
+    const cleanupErrors = [];
+    if (reassignedId > 0) {
+      try {
+        wp('$d=GFAPI::delete_entry(' + reassignedId + ');if(is_wp_error($d)||$d===false)throw new RuntimeException("REASSIGN_ENTRY_CLEANUP_FAILED");');
+      } catch (e) { cleanupErrors.push(e); }
+    }
+    if (stepAMutated) {
+      try {
+        wp(
+          '$orig=json_decode(base64_decode(' + JSON.stringify(origStepAMetaB64) + '),true);' +
+          'if(!is_array($orig))throw new RuntimeException("REASSIGN_ORIG_META_RESTORE_DECODE_FAILED");' +
+          '$r=GFAPI::update_feed(' + stepAId + ',$orig,' + Number(m.forms.a) + ');' +
+          'if(!$r||is_wp_error($r))throw new RuntimeException("REASSIGN_STEP_A_RESTORE_FAILED");'
+        );
+      } catch (e) { cleanupErrors.push(e); }
+    }
+    if (!primaryReassignError && cleanupErrors.length === 0) {
       assert.deepEqual(nativeFormAOracle(m.users.a), m.native_oracle.a.a, 'REASSIGN_CLEANUP_ORACLE_A');
       assert.deepEqual(nativeFormAOracle(m.users.b), [], 'REASSIGN_CLEANUP_ORACLE_B');
       await refreshAtomicForm(aLoaded.page, m.forms.a);
       await refreshAtomicForm(bLoaded.page, m.forms.a);
       assert.deepEqual(await ids(aRoot), m.native_oracle.a.a, 'REASSIGN_CLEANUP_UI_A');
       assert.deepEqual(await ids(bFormARoot), [], 'REASSIGN_CLEANUP_UI_B');
+    } else if (!primaryReassignError && cleanupErrors.length > 0) {
+      throw cleanupErrors[0];
+    } else if (cleanupErrors.length > 0) {
+      console.error('REASSIGN_CLEANUP_ERRORS_AFTER_PRIMARY_FAILURE', cleanupErrors.map(e => String(e?.message || e)));
     }
   }
-  checks.push('ATOMIC_SAME_ENTRY_REASSIGNMENT_A_TO_B_SOUNDNESS_AND_COMPLETENESS');
+  checks.push('ATOMIC_SAME_STEP_REASSIGNMENT_A_TO_B_SOUNDNESS_AND_COMPLETENESS');
 
   // A's cached *initial* page is intentionally replayed to B. Only B's
   // authenticated bootstrap/read may fill the static shell.
