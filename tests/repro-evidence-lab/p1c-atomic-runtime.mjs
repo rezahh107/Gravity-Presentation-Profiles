@@ -58,6 +58,13 @@ async function load(ctx,name,htmlReplay=null) {
   });
   const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000});
   assert.ok(response?.ok(),'Frontend failed for '+name);
+  if (htmlReplay === null) {
+    const cacheControl = response.headers()['cache-control'] || '';
+    const vary = response.headers()['vary'] || '';
+    assert.match(cacheControl, /\bno-store\b/i, 'Atomic initial HTML must send Cache-Control: no-store (' + name + ')');
+    assert.match(cacheControl, /\bprivate\b/i, 'Atomic initial HTML must send Cache-Control: private (' + name + ')');
+    assert.match(vary, /\bcookie\b/i, 'Atomic initial HTML must send Vary: Cookie (' + name + ')');
+  }
   const source=htmlReplay??await response.text();
   assert.ok(source.includes('data-gpp-atomic-inbox2'),'No static Twig Atomic placeholder');
   // This assertion fails on the original P1-C failure: a V4 Atomic Twig
@@ -127,6 +134,24 @@ async function assertActor(page,actor) {
   assert.equal(await page.locator('[data-gpp-atomic-inbox2="ready"]').count(),2,
     'Native Elementor class-bearing shell was removed during bootstrap');
   return seenIds;
+}
+async function refreshAtomicForm(page, formId) {
+  const target = page.locator('[data-ciq2-root][data-ciq2-form="' + formId + '"]');
+  const matches = r => {
+    if (!r.url().includes('/admin-ajax.php')) return false;
+    const data = new URLSearchParams(r.request().postData() || '');
+    return data.get('action') === 'gpp_inbox2_read' && data.get('form_id') === String(formId);
+  };
+  const [resp] = await Promise.all([
+    page.waitForResponse(matches, {timeout: 30000}),
+    target.locator('form').evaluate(form => form.requestSubmit()),
+  ]);
+  assert.equal(resp.status(), 200, 'ATOMIC_REFRESH_HTTP_STATUS form=' + formId);
+  await page.waitForFunction(fid => {
+    const el = document.querySelector('[data-ciq2-root][data-ciq2-form="' + fid + '"]');
+    return el?.dataset.ciq2State === 'current';
+  }, String(formId), {timeout: 30000});
+  return target;
 }
 async function post(ctx,values) {
   return ctx.request.post(ajax,{form:values});
@@ -229,7 +254,169 @@ try {
   const bIds=await assertActor(bLoaded.page,'b');
   assert.deepEqual(bIds,m.native_oracle.b.b);
   assert.ok(aIds.every(id=>!bIds.includes(id)),'A/B task sets overlap');
+  checks.push('ATOMIC_INITIAL_DOCUMENT_NO_STORE_AND_VARY_COOKIE');
   checks.push('B_REAL_AUTHORIZED_NATIVE_MEMBERSHIP_AND_AB_NONOVERLAP');
+
+  // Real-browser Atomic quarantine and same-card recovery on form A.
+  const qId = Number(m.native_fifo_a[0]);
+  const qOriginalCells = m.native_cells_a[String(qId)];
+  const qOriginalNid = qOriginalCells['national-id'].trim();
+  assert.ok(Number.isSafeInteger(qId) && qId > 0 && qOriginalNid.length > 0, 'ATOMIC_Q_FIXTURE_INVALID');
+  const setAtomicNid = value => wp(
+    '$ok=GFAPI::update_entry_field(' + qId + ',"4",' + JSON.stringify(value) + ');' +
+    'if(!$ok||is_wp_error($ok))throw new RuntimeException("ATOMIC_Q_UPDATE_FAILED");' +
+    '$e=GFAPI::get_entry(' + qId + ');' +
+    'if(!is_array($e)||(string)rgar($e,"4")!==' + JSON.stringify(value) + ')throw new RuntimeException("ATOMIC_Q_READBACK_MISMATCH");'
+  );
+  let atomicQMutated = false;
+  try {
+    atomicQMutated = true;
+    setAtomicNid('');
+    await refreshAtomicForm(aLoaded.page, m.forms.a);
+    assert.equal(await aRoot.locator('[data-ciq2-entry]').count(), 25, 'ATOMIC_Q_TOTAL_COUNT_CHANGED');
+    const qState = await aRoot.locator('[data-ciq2-entry]').evaluateAll((nodes, targetId) => {
+      const quarantined = nodes.filter(n => n.dataset.ciq2Quarantined === 'true');
+      const healthy = nodes.filter(n => n.dataset.ciq2Entry !== String(targetId));
+      const target = nodes.find(n => n.dataset.ciq2Entry === String(targetId));
+      const warn = target?.querySelector('[data-ciq2-warning]');
+      const warnStyle = warn ? getComputedStyle(warn) : null;
+      const warnRect = warn ? warn.getBoundingClientRect() : null;
+      const detailLink = target?.querySelector('a[data-ciq2-detail]');
+      return {
+        quarantinedIds: quarantined.map(n => n.dataset.ciq2Entry),
+        healthyHasFlag: healthy.some(n => n.hasAttribute('data-ciq2-quarantined') || n.classList.contains('ciq2-case--quarantined') || !!n.querySelector('[data-ciq2-warning]')),
+        hasClass: !!target?.classList.contains('ciq2-case--quarantined'),
+        invalidFields: target?.dataset.ciq2InvalidFields || '',
+        name: target?.querySelector('[data-ciq2-name]')?.textContent.trim() || '',
+        nid: target?.querySelector('[data-ciq2-national-id]')?.textContent.trim() || '',
+        schoolGrade: target?.querySelector('[data-ciq2-school-grade]')?.textContent.trim() || '',
+        detailHref: detailLink?.getAttribute('href') || '',
+        detailVisible: !!detailLink && detailLink.checkVisibility({opacityProperty: true, visibilityProperty: true}),
+        warningPresent: !!warn,
+        warningRole: warn?.getAttribute('role') || '',
+        warningText: warn?.textContent.trim() || '',
+        warningVisible: !!warn && warnStyle?.display !== 'none' && warnStyle?.visibility === 'visible' && (warnRect?.width || 0) > 0 && (warnRect?.height || 0) > 0,
+      };
+    }, qId);
+    assert.deepEqual(qState.quarantinedIds, [String(qId)], 'ATOMIC_Q_WRONG_CARD_QUARANTINED');
+    assert.equal(qState.healthyHasFlag, false, 'ATOMIC_Q_HEALTHY_CARD_TAINTED');
+    assert.equal(qState.hasClass, true, 'ATOMIC_Q_CLASS_MISSING');
+    assert.equal(qState.invalidFields, 'national_id', 'ATOMIC_Q_INVALID_FIELDS_MISMATCH');
+    assert.equal(qState.nid, 'نامشخص', 'ATOMIC_Q_PLACEHOLDER_MISSING');
+    assert.equal(qState.name, qOriginalCells.name.trim(), 'ATOMIC_Q_HEALTHY_NAME_LOST');
+    assert.equal(qState.schoolGrade, qOriginalCells['school-grade'].trim(), 'ATOMIC_Q_HEALTHY_GRADE_LOST');
+    assert.equal(qState.detailVisible, true, 'ATOMIC_Q_DETAIL_NOT_VISIBLE');
+    const qAtomicDetail = new URL(qState.detailHref);
+    assert.equal(qAtomicDetail.searchParams.get('page'), 'gravityflow-inbox', 'ATOMIC_Q_DETAIL_PAGE');
+    assert.equal(qAtomicDetail.searchParams.get('view'), 'entry', 'ATOMIC_Q_DETAIL_VIEW');
+    assert.equal(Number(qAtomicDetail.searchParams.get('lid')), qId, 'ATOMIC_Q_DETAIL_LID');
+    assert.equal(qState.warningPresent, true, 'ATOMIC_Q_WARNING_MISSING');
+    assert.equal(qState.warningVisible, true, 'ATOMIC_Q_WARNING_NOT_VISIBLE');
+    assert.equal(qState.warningRole, '', 'ATOMIC_Q_WARNING_MUST_NOT_USE_ALERT_ROLE');
+    assert.match(qState.warningText, /نیاز به بررسی/, 'ATOMIC_Q_BADGE_MISSING');
+    assert.match(qState.warningText, /فیلد ناقص یا نامعتبر: کد ملی/, 'ATOMIC_Q_WARNING_TEXT_MISMATCH');
+
+    setAtomicNid(qOriginalNid);
+    atomicQMutated = false;
+    await refreshAtomicForm(aLoaded.page, m.forms.a);
+    assert.equal(await aRoot.locator('[data-ciq2-quarantined="true"]').count(), 0, 'ATOMIC_Q_NOT_RECOVERED');
+    assert.equal(await aRoot.locator('[data-ciq2-warning]').count(), 0, 'ATOMIC_Q_WARNING_STILL_PRESENT');
+    const qRecovered = await aRoot.locator('[data-ciq2-entry="' + qId + '"]').evaluate(node => ({
+      hasClass: node.classList.contains('ciq2-case--quarantined'),
+      nid: node.querySelector('[data-ciq2-national-id]')?.textContent.trim() || '',
+    }));
+    assert.equal(qRecovered.hasClass, false, 'ATOMIC_Q_RECOVERY_CLASS_RETAINED');
+    assert.equal(qRecovered.nid, qOriginalNid, 'ATOMIC_Q_RECOVERY_NID_MISMATCH');
+    assert.deepEqual(await ids(aRoot), m.native_oracle.a.a, 'ATOMIC_Q_RECOVERY_SET_MISMATCH');
+  } finally {
+    if (atomicQMutated) {
+      try { setAtomicNid(qOriginalNid); }
+      catch (restoreError) { console.error('ATOMIC_Q_RESTORE_FAILED', restoreError); }
+    }
+  }
+  checks.push('ATOMIC_REAL_QUARANTINE_AND_SAME_CARD_RECOVERY');
+
+  // Same-entry reassignment A -> B on Gravity Flow 3.1.3 (Soundness & Completeness).
+  const sortNums = arr => [...arr].sort((x, y) => x - y);
+  const nativeFormAOracle = actorUid => JSON.parse(wp(
+    'wp_set_current_user(' + Number(actorUid) + ');' +
+    '$args=apply_filters("gravityflow_inbox_args",array_merge(Gravity_Flow_Inbox::get_defaults(),["form_id"=>' + Number(m.forms.a) + ',"paging"=>["offset"=>0,"page_size"=>2001]]));' +
+    '$total=-1;$rows=Gravity_Flow_API::get_inbox_entries($args,$total);' +
+    'if(!is_array($rows)||$total!==count($rows))throw new RuntimeException("REASSIGN_ORACLE_FAILED");' +
+    '$ids=array_map("intval",array_column($rows,"id"));sort($ids,SORT_NUMERIC);echo wp_json_encode($ids);'
+  ));
+  let reassignStepB = 0;
+  let reassignedId = 0;
+  const bFormARoot = bLoaded.page.locator('[data-ciq2-root][data-ciq2-form="' + m.forms.a + '"]');
+  const bFormBRoot = bLoaded.page.locator('[data-ciq2-root][data-ciq2-form="' + m.forms.b + '"]');
+  try {
+    const seeded = JSON.parse(wp(
+      '$fid=' + Number(m.forms.a) + ';$api=new Gravity_Flow_API($fid);' +
+      '$step_b=$api->add_step(["step_name"=>"P1C Reassign Temp B","step_type"=>"approval","type"=>"select","assignees"=>["user_id|' + Number(m.users.b) + '"],"assignee_policy"=>"all"]);' +
+      'if(!$step_b||is_wp_error($step_b))throw new RuntimeException("REASSIGN_STEP_B_FAILED");' +
+      '$eid=GFAPI::add_entry(["form_id"=>$fid,"created_by"=>' + Number(m.users.a) + ',"1"=>"P1C","2"=>"Reassign Task","4"=>"SYN-P1C-REASSIGN-AB","5"=>"گروه انتقال","6"=>"مدرسه انتقال"]);' +
+      'if(!$eid||is_wp_error($eid))throw new RuntimeException("REASSIGN_ENTRY_FAILED");' +
+      '$api->process_workflow((int)$eid);' +
+      '$step=$api->get_current_step(GFAPI::get_entry((int)$eid));' +
+      'if(!$step||(int)$step->get_id()===(int)$step_b)throw new RuntimeException("REASSIGN_INITIAL_STEP_INVALID");' +
+      'echo wp_json_encode(["step_b"=>(int)$step_b,"entry_id"=>(int)$eid]);'
+    ));
+    reassignStepB = Number(seeded.step_b);
+    reassignedId = Number(seeded.entry_id);
+    assert.ok(Number.isSafeInteger(reassignStepB) && reassignStepB > 0, 'REASSIGN_STEP_B_INVALID');
+    assert.ok(Number.isSafeInteger(reassignedId) && reassignedId > 0, 'REASSIGN_ENTRY_ID_INVALID');
+    const expectedAWithTask = sortNums([...m.native_oracle.a.a, reassignedId]);
+    assert.deepEqual(nativeFormAOracle(m.users.a), expectedAWithTask, 'REASSIGN_ORACLE_BEFORE_A');
+    assert.deepEqual(nativeFormAOracle(m.users.b), [], 'REASSIGN_ORACLE_BEFORE_B');
+
+    await refreshAtomicForm(aLoaded.page, m.forms.a);
+    await refreshAtomicForm(bLoaded.page, m.forms.a);
+    // Before reassignment: Completeness (A) and Soundness (B).
+    assert.deepEqual(await ids(aRoot), expectedAWithTask, 'REASSIGN_BEFORE_COMPLETENESS_A');
+    assert.deepEqual(await ids(bFormARoot), [], 'REASSIGN_BEFORE_SOUNDNESS_B');
+    assert.deepEqual(await ids(bFormBRoot), m.native_oracle.b.b, 'REASSIGN_BEFORE_FORM_B_UNTOUCHED');
+
+    wp(
+      '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
+      '$sent=$api->send_to_step(GFAPI::get_entry(' + reassignedId + '),' + reassignStepB + ');' +
+      'if($sent===false||is_wp_error($sent))throw new RuntimeException("REASSIGN_SEND_FAILED");'
+    );
+    assert.deepEqual(nativeFormAOracle(m.users.a), m.native_oracle.a.a, 'REASSIGN_ORACLE_AFTER_A');
+    assert.deepEqual(nativeFormAOracle(m.users.b), [reassignedId], 'REASSIGN_ORACLE_AFTER_B');
+
+    await refreshAtomicForm(aLoaded.page, m.forms.a);
+    await refreshAtomicForm(bLoaded.page, m.forms.a);
+    const aIdsAfter = await ids(aRoot);
+    const bFormAIdsAfter = await ids(bFormARoot);
+    // After reassignment: Soundness & Completeness checked separately for A and B.
+    assert.equal(aIdsAfter.includes(reassignedId), false, 'REASSIGN_AFTER_SOUNDNESS_A');
+    assert.deepEqual(aIdsAfter, m.native_oracle.a.a, 'REASSIGN_AFTER_COMPLETENESS_A');
+    assert.deepEqual(bFormAIdsAfter, [reassignedId], 'REASSIGN_AFTER_COMPLETENESS_AND_SOUNDNESS_B');
+    assert.deepEqual(await ids(bFormBRoot), m.native_oracle.b.b, 'REASSIGN_AFTER_FORM_B_UNTOUCHED');
+    const bDetailHref = await bFormARoot.locator('[data-ciq2-entry="' + reassignedId + '"] a[data-ciq2-detail]').getAttribute('href');
+    const bDetailUrl = new URL(bDetailHref);
+    assert.equal(bDetailUrl.searchParams.get('page'), 'gravityflow-inbox', 'REASSIGN_B_DETAIL_PAGE');
+    assert.equal(bDetailUrl.searchParams.get('view'), 'entry', 'REASSIGN_B_DETAIL_VIEW');
+    assert.equal(Number(bDetailUrl.searchParams.get('lid')), reassignedId, 'REASSIGN_B_DETAIL_LID');
+  } finally {
+    if (reassignedId > 0 || reassignStepB > 0) {
+      let cleanupPhp = '';
+      if (reassignedId > 0) {
+        cleanupPhp += '$d=GFAPI::delete_entry(' + reassignedId + ');if(is_wp_error($d)||$d===false)throw new RuntimeException("REASSIGN_ENTRY_CLEANUP_FAILED");';
+      }
+      if (reassignStepB > 0) {
+        cleanupPhp += '$f=GFAPI::delete_feed(' + reassignStepB + ');if(is_wp_error($f)||$f===false)throw new RuntimeException("REASSIGN_STEP_CLEANUP_FAILED");';
+      }
+      wp(cleanupPhp);
+      assert.deepEqual(nativeFormAOracle(m.users.a), m.native_oracle.a.a, 'REASSIGN_CLEANUP_ORACLE_A');
+      assert.deepEqual(nativeFormAOracle(m.users.b), [], 'REASSIGN_CLEANUP_ORACLE_B');
+      await refreshAtomicForm(aLoaded.page, m.forms.a);
+      await refreshAtomicForm(bLoaded.page, m.forms.a);
+      assert.deepEqual(await ids(aRoot), m.native_oracle.a.a, 'REASSIGN_CLEANUP_UI_A');
+      assert.deepEqual(await ids(bFormARoot), [], 'REASSIGN_CLEANUP_UI_B');
+    }
+  }
+  checks.push('ATOMIC_SAME_ENTRY_REASSIGNMENT_A_TO_B_SOUNDNESS_AND_COMPLETENESS');
 
   // A's cached *initial* page is intentionally replayed to B. Only B's
   // authenticated bootstrap/read may fill the static shell.
