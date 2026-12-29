@@ -192,6 +192,7 @@ export function inspectUpstreamExceptionBounds(evidence) {
     if (!isValidUpstreamGfErrorRecord(item, {
       allowedScenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
       requireScenario: true,
+      requireContentHashes: Object.hasOwn(evidence, 'upstream_asset_responses'),
     })) {
       problems.push('Malformed or unbounded upstream known-error exception record');
       break;

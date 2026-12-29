@@ -785,6 +785,7 @@ try {
     wrong_observed_composed_cell: { entry_id: witness.entry_id, column: nameColumn, rejected: true },
   };
   evidence.native_host_filter_limitations = absent;
+  await pageErrors.flush();
   pageErrors.assertClean('Uncaught page errors during authentic Inbox acceptance.');
   evidence.status = 'PASS';
 } catch (error) {

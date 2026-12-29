@@ -9,6 +9,8 @@ Host qualification needs Gravity Forms and Gravity Flow packages that must not b
 3. `scripts/release/release-lib.sh` verifies the same identity again and installs the packages.
 4. `tests/repro-evidence-lab/complete-host-installation.php` finishes host setup and records the installation wizards as completed. It does not set or imitate a license.
 
+`scripts/validate-ci-package-sources.sh` enforces job-level co-location across every workflow: any job that runs host installation or an indirect consumer such as `scripts/release/smoke-zip.sh` must invoke `./.github/actions/stage-host-packages` unconditionally inside that same job before installation or consumption, decoy staging jobs are rejected, and every direct PR qualification workflow must keep at least one PR-reachable consumer job with full `pull_request.paths` trigger coverage.
+
 Package bytes are never cached or uploaded as artifacts. Fork pull requests have no secret, so their host qualification fails instead of being skipped.
 
 ## One-time setup

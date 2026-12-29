@@ -163,5 +163,149 @@ if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; the
   echo "Removed baseline consumer unexpectedly passed." >&2
   exit 1
 fi
+cp "$root/.github/workflows/wu18-entry-detail-runtime.yml" "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
 
-echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true"
+# Negative 5 (F-19 exact scenario): PR job runs installer without staging while a separate
+# workflow_dispatch-only job holds the sole uses: ./.github/actions/stage-host-packages step.
+cat > "$mirror/.github/workflows/split-job-bypass.yml" <<'YAML'
+name: Split Job Dispatch Decoy
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/split-job-bypass.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+  workflow_dispatch:
+jobs:
+  pr_unstaged_installer:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+  manual_decoy_staging:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "F-19 bypass (installer in PR job, staging in dispatch-only job) unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/split-job-bypass.yml"
+
+# Negative 6: Staging in PR Job 1 while installer runs in separate PR Job 2 (different VM) must fail.
+cat > "$mirror/.github/workflows/split-pr-jobs.yml" <<'YAML'
+name: Split Across Two PR Jobs
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/split-pr-jobs.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  stage_only:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+  install_only:
+    needs: [stage_only]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Split staging and installation across two PR jobs unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/split-pr-jobs.yml"
+
+# Negative 7: Reversed step order (installer before stage-host-packages in the same job) must fail.
+cat > "$mirror/.github/workflows/reversed-order.yml" <<'YAML'
+name: Reversed Step Order
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/reversed-order.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+      - uses: ./.github/actions/stage-host-packages
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Reversed step order (install before stage) unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/reversed-order.yml"
+
+# Negative 8: Step-level conditional if: on staging step in the same job must fail.
+cat > "$mirror/.github/workflows/conditional-stage-step.yml" <<'YAML'
+name: Conditional Stage Step
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/conditional-stage-step.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Conditionally skip staging
+        if: github.event_name == 'workflow_dispatch'
+        uses: ./.github/actions/stage-host-packages
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Conditional step-level staging bypass unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/conditional-stage-step.yml"
+
+# Negative 9: Established direct PR qualification job gated behind job-level workflow_dispatch must fail.
+awk '
+  /^  entry-detail-runtime:/ { print; print "    if: github.event_name == \047workflow_dispatch\047"; next }
+  { print }
+' "$root/.github/workflows/wu18-entry-detail-runtime.yml" > "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Direct PR consumer gated behind workflow_dispatch unexpectedly passed." >&2
+  exit 1
+fi
+cp "$root/.github/workflows/wu18-entry-detail-runtime.yml" "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
+
+echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"

@@ -74,15 +74,34 @@ await ctx.addCookies(auth('operator'));
 const page = await ctx.newPage();
 const upstreamAssetTracker = attachUpstreamAssetResponseTracker(page);
 let active = null;
+async function reconcileBlocksyUpstreamKnownErrors() {
+  const assetFlush = await upstreamAssetTracker.flush(results.upstream_known_errors);
+  if (assetFlush.rejectedRecords.length > 0) {
+    const rejectedSet = new Set(assetFlush.rejectedRecords.map(item => item.record));
+    const surviving = results.upstream_known_errors.filter(record => !rejectedSet.has(record));
+    surviving.forEach((record, index) => {
+      record.occurrence = index + 1;
+    });
+    results.upstream_known_errors.splice(0, results.upstream_known_errors.length, ...surviving);
+    for (const { record, verdict } of assetFlush.rejectedRecords) {
+      results.page_errors.push({
+        scenario: record.scenario || ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
+        message: 'Upstream GF script HTTP response attribution failed: ' + JSON.stringify(verdict),
+      });
+    }
+  }
+  return assetFlush;
+}
 page.on('pageerror', e => {
   if (active === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO) {
     const known = classifyUpstreamGfError(e, page.url(), wpPath, {
-      browserResponseSha256: upstreamAssetTracker.latestSha256(),
+      tracker: upstreamAssetTracker,
+      scenario: active,
+      occurrence: results.upstream_known_errors.length + 1,
     });
     if (known) {
-      const record = { scenario: active, occurrence: results.upstream_known_errors.length + 1, ...known };
-      results.upstream_known_errors.push(record);
-      console.log(`${UPSTREAM_GF_KNOWN_ERROR} ${JSON.stringify({ gate: 'BLOCKSY_EXTENDED_QUALIFICATION', ...record })}`);
+      results.upstream_known_errors.push(known);
+      console.log(`${UPSTREAM_GF_KNOWN_ERROR} ${JSON.stringify({ gate: 'BLOCKSY_EXTENDED_QUALIFICATION', ...known })}`);
       return;
     }
   }
@@ -387,7 +406,12 @@ try {
     const operatorText = await page.locator('body').innerText();
     assertProtectedWitnessVisible(operatorText, witness);
     await page.waitForTimeout(100);
-    await upstreamAssetTracker.flush(results.upstream_known_errors);
+    await reconcileBlocksyUpstreamKnownErrors();
+    assert.equal(
+      results.page_errors.filter(item => item.scenario === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO).length,
+      0,
+      'Unverified or unexpected page error observed during authorized-entry-navigation'
+    );
     const entryDetailDomDiagnostics = await page.evaluate(() => ({
       forms: [...document.querySelectorAll('form')].map(f => ({
         id: f.id || null,
@@ -476,14 +500,20 @@ try {
 } catch (error) {
   results.errors.push({ id: 'execution', error: clip(error?.stack || error, 3000) });
 } finally {
-  const assetFlush = await upstreamAssetTracker.flush(results.upstream_known_errors);
+  const assetFlush = await reconcileBlocksyUpstreamKnownErrors();
   results.upstream_asset_responses = assetFlush.observations;
-  if (assetFlush.parityMismatches.length > 0 ||
-      (results.upstream_known_errors.length > 0 && assetFlush.latestSha256 === null)) {
+  const unverifiedRemaining = results.upstream_known_errors.filter(
+    item => !Object.hasOwn(item, 'browser_response_sha256') ||
+      item.browser_response_sha256 !== item.local_asset_sha256
+  );
+  if (unverifiedRemaining.length > 0) {
+    results.upstream_known_errors = results.upstream_known_errors.filter(
+      item => !unverifiedRemaining.includes(item)
+    );
     results.page_errors.push({
       scenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
       message: 'Upstream GF script HTTP response SHA-256 missing or mismatched installed disk SHA-256: ' +
-        JSON.stringify({ latestSha256: assetFlush.latestSha256, parityMismatches: assetFlush.parityMismatches }),
+        JSON.stringify({ parityMismatches: assetFlush.parityMismatches }),
     });
   }
   try {

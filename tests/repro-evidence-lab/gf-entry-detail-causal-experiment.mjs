@@ -311,7 +311,7 @@ async function observeCondition(browser, conditionId, description, expected) {
         stack: String(err?.stack || err),
       });
       const classified = classifyUpstreamGfError(err, page.url(), wpPath, {
-        browserResponseSha256: assetTracker.latestSha256(),
+        tracker: assetTracker,
       });
       if (classified) {
         classifiedUpstream.push(classified);
@@ -324,6 +324,16 @@ async function observeCondition(browser, conditionId, description, expected) {
     assert.equal(response?.status(), 200, `${conditionId}: Entry Detail HTTP status`);
     await page.waitForTimeout(150);
     const assetFlush = await assetTracker.flush(classifiedUpstream);
+    if (assetFlush.rejectedRecords.length > 0) {
+      const rejectedSet = new Set(assetFlush.rejectedRecords.map(item => item.record));
+      const surviving = classifiedUpstream.filter(record => !rejectedSet.has(record));
+      classifiedUpstream.splice(0, classifiedUpstream.length, ...surviving);
+      for (const { verdict } of assetFlush.rejectedRecords) {
+        unclassifiedExceptions.push(
+          `Upstream GF script HTTP response attribution failed: ${JSON.stringify(verdict)}`
+        );
+      }
+    }
 
     const dom = await page.evaluate(witnessNationalId => ({
       url: location.href,
@@ -383,6 +393,8 @@ async function observeCondition(browser, conditionId, description, expected) {
         browser_http_responses: assetFlush.observations,
         browser_response_matches_local_file:
           assetFlush.observations.length > 0 &&
+          assetFlush.captureErrors.length === 0 &&
+          assetFlush.parityMismatches.length === 0 &&
           assetFlush.observations.every(obs => obs.sha256 === localScriptSha256),
       },
       observed_exceptions: {

@@ -27,7 +27,7 @@ function verify(d) {
   assert.ok(d.results.every(r => r.status === 'PASS' && r.details && !r.error));
   assert.deepEqual(d.page_errors, []);
   assert.ok(Array.isArray(d.upstream_known_errors) &&
-    d.upstream_known_errors.every(error => isValidUpstreamGfErrorRecord(error)));
+    d.upstream_known_errors.every(error => isValidUpstreamGfErrorRecord(error, { requireContentHashes: true })));
   assert.ok(Array.isArray(d.qualification_limitations));
   if (d.upstream_known_errors.length > 0) {
     assert.equal(d.qualification_limitations.length, 1);
@@ -89,6 +89,22 @@ const mutations = [
   d => d.page_errors.push('unrelated page error'),
   d => d.upstream_known_errors.push({ code: 'OTHER' }),
   d => d.upstream_known_errors.push({ code: UPSTREAM_GF_KNOWN_ERROR, asset: '/wp-content/plugins/evil/bad.js' }),
+  d => {
+    if (d.upstream_known_errors.length > 0) {
+      delete d.upstream_known_errors[0].browser_response_sha256;
+    } else {
+      d.upstream_known_errors.push({
+        code: UPSTREAM_GF_KNOWN_ERROR,
+        message: "Cannot read properties of null (reading 'getAttribute')",
+        asset: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+        asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+        local_asset_sha256: 'a'.repeat(64),
+        line: 1,
+        column: 66285,
+        document: '/inbox/?view=entry&id=1&lid=1',
+      });
+    }
+  },
   d => delete d.upstream_known_errors,
   d => {
     if (d.qualification_limitations.length > 0) d.qualification_limitations[0].occurrences += 1;

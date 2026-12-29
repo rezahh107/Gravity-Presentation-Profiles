@@ -45,6 +45,7 @@ const ALLOWED_RECORD_KEYS = new Set([
 ]);
 
 const CANONICAL_ENTRY_DOCUMENT_RE = /^\/[^\s?#]*\?view=entry&id=[1-9]\d*&lid=[1-9]\d*$/;
+const recordAttribution = new WeakMap();
 
 function topFrame(stack) {
   const line = String(stack || '').split('\n').find(value => /^\s*at\s/.test(value));
@@ -123,109 +124,288 @@ export function classifyUpstreamGfError(error, pageUrl, wpPath = process.env.WU2
     if (at < BEFORE.length || source.slice(at - BEFORE.length, at) !== BEFORE || !source.startsWith(AFTER, at)) return null;
 
     const browserResponseSha256 = options?.browserResponseSha256 ?? null;
+    const tracker = options?.tracker ?? null;
+    let resolvedBrowserSha256 = null;
     if (browserResponseSha256 !== null) {
       if (!isSha256Hex(browserResponseSha256) || browserResponseSha256 !== localSha256) {
+        return null;
+      }
+      resolvedBrowserSha256 = browserResponseSha256;
+    } else if (tracker !== null && typeof tracker.inspectUrl === 'function') {
+      const verdict = tracker.inspectUrl(frame.url.href, localSha256);
+      if (verdict.status === 'VERIFIED') {
+        resolvedBrowserSha256 = verdict.sha256;
+      } else if (verdict.status !== 'PENDING_OR_MISSING') {
         return null;
       }
     }
 
     const record = {
+      ...(options?.scenario !== undefined ? { scenario: options.scenario } : {}),
+      ...(options?.occurrence !== undefined ? { occurrence: options.occurrence } : {}),
       code: UPSTREAM_GF_KNOWN_ERROR,
       message: error.message,
       asset: ASSET,
       asset_version: frame.url.searchParams.get('ver'),
       local_asset_sha256: localSha256,
-      ...(browserResponseSha256 !== null ? { browser_response_sha256: browserResponseSha256 } : {}),
+      ...(resolvedBrowserSha256 !== null ? { browser_response_sha256: resolvedBrowserSha256 } : {}),
       line: frame.line,
       column: frame.column,
       document: `${document.pathname}?view=entry&id=${query.get('id')}&lid=${query.get('lid')}`,
     };
-    return isValidUpstreamGfErrorRecord(record) ? record : null;
+    if (!isValidUpstreamGfErrorRecord(record)) return null;
+    recordAttribution.set(record, {
+      frameUrl: frame.url.href,
+      assetVersion: frame.url.searchParams.get('ver'),
+      tracker,
+    });
+    return record;
   } catch {
     return null; // Anything unprovable stays fatal.
   }
 }
 
 /**
- * Tracks actual HTTP response body SHA-256 digests delivered to the browser for
- * the Gravity Forms theme script so evidence distinguishes ?ver= metadata from
- * local disk SHA-256 and actual browser response SHA-256.
+ * Tracks actual HTTP response body SHA-256 digests delivered to the browser per
+ * exact script URL so evidence binds each exception frame URL (?ver=...) to its
+ * actual HTTP response bytes rather than pathname-wide latest response state.
  */
 export function attachUpstreamAssetResponseTracker(page, assetPath = ASSET) {
   const pending = [];
   const observations = [];
   const captureErrors = [];
-  let latestSha256 = null;
+  const unattributedCaptureErrors = [];
+  const byUrl = new Map();
+
+  function ensureUrlEntry(parsed) {
+    let entry = byUrl.get(parsed.href);
+    if (!entry) {
+      entry = {
+        url: parsed.href,
+        pathname: parsed.pathname,
+        asset_version: parsed.searchParams.get('ver'),
+        hashes: new Set(),
+        badStatuses: [],
+        captureErrors: [],
+        observations: [],
+      };
+      byUrl.set(parsed.href, entry);
+    }
+    return entry;
+  }
+
+  function inspectUrl(scriptUrl, localSha256) {
+    if (unattributedCaptureErrors.length > 0) {
+      return {
+        status: 'CAPTURE_ERROR',
+        reason: 'RESPONSE_BODY_CAPTURE_FAILED',
+        script_url: scriptUrl,
+        errors: [...unattributedCaptureErrors],
+        local_asset_sha256: localSha256 ?? null,
+      };
+    }
+    const entry = byUrl.get(scriptUrl);
+    if (!entry) {
+      return {
+        status: 'PENDING_OR_MISSING',
+        reason: 'NO_MATCHING_SCRIPT_HTTP_RESPONSE',
+        script_url: scriptUrl,
+        local_asset_sha256: localSha256 ?? null,
+      };
+    }
+    if (entry.badStatuses.length > 0) {
+      return {
+        status: 'BAD_STATUS',
+        reason: 'NON_OK_SCRIPT_HTTP_STATUS',
+        script_url: scriptUrl,
+        statuses: [...entry.badStatuses],
+        errors: [...entry.captureErrors],
+        local_asset_sha256: localSha256 ?? null,
+      };
+    }
+    if (entry.captureErrors.length > 0) {
+      return {
+        status: 'CAPTURE_ERROR',
+        reason: 'RESPONSE_BODY_CAPTURE_FAILED',
+        script_url: scriptUrl,
+        errors: [...entry.captureErrors],
+        local_asset_sha256: localSha256 ?? null,
+      };
+    }
+    if (entry.observations.length === 0 || entry.hashes.size === 0) {
+      return {
+        status: 'PENDING_OR_MISSING',
+        reason: 'NO_MATCHING_SCRIPT_HTTP_RESPONSE',
+        script_url: scriptUrl,
+        local_asset_sha256: localSha256 ?? null,
+      };
+    }
+    if (entry.hashes.size > 1) {
+      return {
+        status: 'AMBIGUOUS_URL_HASHES',
+        reason: 'MULTIPLE_DIVERGENT_RESPONSES_FOR_SAME_SCRIPT_URL',
+        script_url: scriptUrl,
+        observed_sha256_set: [...entry.hashes],
+        local_asset_sha256: localSha256 ?? null,
+      };
+    }
+    const [sha] = entry.hashes;
+    if (isSha256Hex(localSha256) && sha !== localSha256) {
+      return {
+        status: 'MISMATCH',
+        reason: 'BROWSER_RESPONSE_SHA256_MISMATCH',
+        script_url: scriptUrl,
+        browser_response_sha256: sha,
+        local_asset_sha256: localSha256,
+      };
+    }
+    return {
+      status: 'VERIFIED',
+      script_url: scriptUrl,
+      sha256: sha,
+    };
+  }
 
   if (page && typeof page.on === 'function') {
     page.on('response', response => {
+      const rawUrl = typeof response?.url === 'function' ? response.url() : String(response?.url || '');
       let parsed;
       try {
-        parsed = new URL(typeof response.url === 'function' ? response.url() : String(response?.url || ''));
-      } catch {
+        parsed = new URL(rawUrl);
+      } catch (error) {
+        if (String(rawUrl).includes(assetPath)) {
+          const msg = `Malformed script response URL (${rawUrl}): ${String(error?.message || error)}`;
+          unattributedCaptureErrors.push(msg);
+          captureErrors.push(msg);
+        }
         return;
       }
       if (parsed.pathname !== assetPath) return;
+      const entry = ensureUrlEntry(parsed);
       const task = Promise.resolve()
         .then(async () => {
-          const body = await response.body();
-          const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body ?? '');
-          const sha = sha256Hex(bytes);
           const status = typeof response.status === 'function' ? response.status() : null;
-          observations.push({
+          if (status !== null && status !== 200 && status !== 304) {
+            const msg = `Unexpected HTTP status ${status} for ${parsed.href}`;
+            entry.badStatuses.push(status);
+            entry.captureErrors.push(msg);
+            captureErrors.push(msg);
+            observations.push({
+              url: parsed.href,
+              pathname: parsed.pathname,
+              asset_version: parsed.searchParams.get('ver'),
+              status,
+              byte_length: null,
+              sha256: null,
+            });
+            return;
+          }
+          const body = await response.body();
+          if (body === null || body === undefined) {
+            throw new Error(`Missing HTTP response body for ${parsed.href}`);
+          }
+          const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
+          const sha = sha256Hex(bytes);
+          const obs = {
             url: parsed.href,
             pathname: parsed.pathname,
             asset_version: parsed.searchParams.get('ver'),
             status,
             byte_length: bytes.length,
             sha256: sha,
-          });
-          latestSha256 = sha;
+          };
+          entry.hashes.add(sha);
+          entry.observations.push(obs);
+          observations.push(obs);
         })
         .catch(error => {
-          captureErrors.push(String(error?.message || error));
+          const msg = `${parsed.href}: ${String(error?.message || error)}`;
+          entry.captureErrors.push(msg);
+          captureErrors.push(msg);
         });
       pending.push(task);
     });
   }
 
-  return {
-    latestSha256: () => latestSha256,
+  const tracker = {
+    inspectUrl,
     observations: () => [...observations],
     async flush(recordsToReconcile = []) {
       if (pending.length > 0) await Promise.allSettled(pending);
       const parityMismatches = [];
+      const verifiedRecords = [];
+      const rejectedRecords = [];
       if (Array.isArray(recordsToReconcile)) {
         for (const record of recordsToReconcile) {
           if (!isPlainObject(record) || record.asset !== assetPath) continue;
-          if (latestSha256 !== null && !Object.hasOwn(record, 'browser_response_sha256')) {
-            record.browser_response_sha256 = latestSha256;
+          const attr = recordAttribution.get(record) ?? null;
+          if (attr?.tracker && attr.tracker !== tracker) continue;
+
+          let verdict;
+          if (attr?.frameUrl) {
+            verdict = inspectUrl(attr.frameUrl, record.local_asset_sha256);
+            if (verdict.status === 'PENDING_OR_MISSING') {
+              verdict = { ...verdict, status: 'MISSING_RESPONSE' };
+            }
+          } else {
+            const matches = [...byUrl.values()].filter(
+              entry => entry.pathname === assetPath && entry.asset_version === (record.asset_version ?? null)
+            );
+            if (matches.length === 0) {
+              verdict = {
+                status: 'MISSING_RESPONSE',
+                reason: 'NO_MATCHING_SCRIPT_HTTP_RESPONSE',
+                script_url: null,
+                asset_version: record.asset_version ?? null,
+                local_asset_sha256: record.local_asset_sha256 ?? null,
+              };
+            } else if (matches.length > 1) {
+              verdict = {
+                status: 'AMBIGUOUS_URL',
+                reason: 'AMBIGUOUS_SCRIPT_URLS_FOR_ASSET_VERSION',
+                candidate_urls: matches.map(entry => entry.url),
+                asset_version: record.asset_version ?? null,
+                local_asset_sha256: record.local_asset_sha256 ?? null,
+              };
+            } else {
+              verdict = inspectUrl(matches[0].url, record.local_asset_sha256);
+              if (verdict.status === 'PENDING_OR_MISSING') {
+                verdict = { ...verdict, status: 'MISSING_RESPONSE' };
+              }
+            }
           }
-          if (captureErrors.length > 0) {
-            parityMismatches.push({
-              reason: 'RESPONSE_BODY_CAPTURE_FAILED',
-              errors: [...captureErrors],
-              local_asset_sha256: record.local_asset_sha256 ?? null,
-            });
-          } else if (Object.hasOwn(record, 'browser_response_sha256') &&
-                     Object.hasOwn(record, 'local_asset_sha256') &&
-                     record.browser_response_sha256 !== record.local_asset_sha256) {
-            parityMismatches.push({
-              reason: 'BROWSER_RESPONSE_SHA256_MISMATCH',
-              browser_response_sha256: record.browser_response_sha256,
-              local_asset_sha256: record.local_asset_sha256,
-            });
+
+          if (verdict.status === 'VERIFIED') {
+            record.browser_response_sha256 = verdict.sha256;
+            if (isValidUpstreamGfErrorRecord(record, { requireContentHashes: true })) {
+              verifiedRecords.push(record);
+            } else {
+              delete record.browser_response_sha256;
+              const invalidVerdict = {
+                status: 'INVALID_RECORD',
+                reason: 'INVALID_RECONCILED_UPSTREAM_RECORD',
+                script_url: verdict.script_url,
+              };
+              parityMismatches.push(invalidVerdict);
+              rejectedRecords.push({ record, verdict: invalidVerdict });
+            }
+          } else {
+            delete record.browser_response_sha256;
+            parityMismatches.push(verdict);
+            rejectedRecords.push({ record, verdict });
           }
         }
       }
       return {
-        latestSha256,
         observations: [...observations],
         captureErrors: [...captureErrors],
         parityMismatches,
+        verifiedRecords,
+        rejectedRecords,
       };
     },
   };
+  return tracker;
 }
 
 /** Collects page errors: `fatal` keeps the caller's own format, `known` is evidence. */
@@ -239,7 +419,7 @@ export function createPageErrorObserver(label, format = String) {
       trackers.push(tracker);
       page.on('pageerror', error => {
         const record = classifyUpstreamGfError(error, page.url(), process.env.WU21_WP_PATH, {
-          browserResponseSha256: tracker.latestSha256(),
+          tracker,
         });
         if (!record) {
           observer.fatal.push(format(error));
@@ -252,17 +432,28 @@ export function createPageErrorObserver(label, format = String) {
     },
     async flush() {
       const results = [];
+      const rejectedMap = new Map();
       for (const tracker of trackers) {
-        results.push(await tracker.flush(observer.known));
+        const res = await tracker.flush(observer.known);
+        results.push(res);
+        for (const item of res.rejectedRecords) {
+          rejectedMap.set(item.record, item.verdict);
+        }
       }
       const surviving = [];
       for (const record of observer.known) {
-        if (Object.hasOwn(record, 'browser_response_sha256') &&
-            record.browser_response_sha256 !== record.local_asset_sha256) {
-          observer.fatal.push(
-            `Upstream GF asset HTTP response SHA-256 (${record.browser_response_sha256}) differed from installed disk SHA-256 (${record.local_asset_sha256})`
-          );
+        const failureVerdict = rejectedMap.get(record) ?? null;
+        const verified =
+          failureVerdict === null &&
+          isValidUpstreamGfErrorRecord(record, { requireContentHashes: true });
+        if (!verified) {
           delete record.browser_response_sha256;
+          const reason = failureVerdict
+            ? `${failureVerdict.reason}${failureVerdict.script_url ? ` (${failureVerdict.script_url})` : ''}`
+            : `MISSING_VERIFIED_SCRIPT_HTTP_RESPONSE (${record.asset})`;
+          observer.fatal.push(
+            `Upstream GF known-error HTTP response attribution failed: ${reason}`
+          );
         } else {
           surviving.push(record);
         }
@@ -273,6 +464,14 @@ export function createPageErrorObserver(label, format = String) {
     assertClean(message) {
       if (message === undefined) assert.deepEqual(observer.fatal, []);
       else assert.deepEqual(observer.fatal, [], message);
+      const unverified = observer.known.filter(
+        record => !isValidUpstreamGfErrorRecord(record, { requireContentHashes: true })
+      );
+      assert.deepEqual(
+        unverified,
+        [],
+        message ?? 'Upstream GF known-error records lack flushed and verified HTTP response SHA-256 attribution.'
+      );
     },
   };
   return observer;

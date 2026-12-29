@@ -323,4 +323,12 @@ test('rejects upstream known error if explicit limitation or negative control is
   const noNegativeControl = makeBoundedUpstreamEvidence();
   noNegativeControl.pageerror_negative_control = { status: 'NOT_RUN' };
   assert.equal(inspectCaseCompletion(noNegativeControl).complete, false);
+
+  // Modern live artifacts (carrying upstream_asset_responses) require both local_asset_sha256 and browser_response_sha256 on every record.
+  const modernMissingBrowserHash = makeBoundedUpstreamEvidence({ occurrences: 1, includeHashes: true });
+  modernMissingBrowserHash.upstream_asset_responses = [{ sha256: sampleSha }];
+  assert.equal(inspectUpstreamExceptionBounds(modernMissingBrowserHash).valid, true);
+  delete modernMissingBrowserHash.upstream_known_errors[0].browser_response_sha256;
+  assert.equal(inspectUpstreamExceptionBounds(modernMissingBrowserHash).valid, false);
+  assert.equal(inspectQualificationGate(modernMissingBrowserHash, cleanRunner, { identity, stepOutcome: 'success' }).pass, false);
 });

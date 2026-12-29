@@ -161,29 +161,224 @@ gpp_require_workflow_pr_trigger_coverage() {
   done
 }
 
-# Emits non-dispatch-only job lines from a workflow so manual-only recovery jobs
-# (`if: github.event_name == 'workflow_dispatch'`) do not force bogus PR paths.
-gpp_extract_pr_reachable_workflow_jobs() {
+# Audits every job inside a workflow's jobs: section (heredoc-aware) so shared
+# host-package staging, unconditional execution, installer calls, wizard
+# completion, and indirect script invocations are proven within the same job.
+gpp_audit_workflow_jobs() {
   local file="$1"
-  awk '
-    /^jobs:/ { in_jobs=1; next }
-    in_jobs && /^[^ #]/ { in_jobs=0 }
-    !in_jobs { next }
-    /^  [A-Za-z0-9_-]+:/ {
-      if (job != "" && !dispatch_only) printf "%s", buf
-      job=$0; buf=$0 "\n"; dispatch_only=0; next
+  local scripts_csv="${2:-}"
+  awk -v scripts_csv="$scripts_csv" '
+    function flush_step() {
+      if (in_step && step_has_stage && step_has_if) conditional_stage_count++
+      in_step = 0; step_has_if = 0; step_has_stage = 0; heredoc_end = ""
     }
-    {
-      buf = buf $0 "\n"
-      if ($0 ~ /^    if:[[:space:]]*\$\{\{?[[:space:]]*github\.event_name[[:space:]]*==[[:space:]]*[\047"]workflow_dispatch[\047"][[:space:]]*\}?\}?[[:space:]]*$/ ||
-          $0 ~ /^    if:[[:space:]]*github\.event_name[[:space:]]*==[[:space:]]*[\047"]workflow_dispatch[\047"][[:space:]]*$/) {
-        dispatch_only=1
+    function flush_job() {
+      flush_step()
+      if (job != "") {
+        printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n",
+          job, dispatch_only, stage_count, first_stage, conditional_stage_count,
+          install_count, first_install, baseline_install_count,
+          wizard_count, first_wizard, indirect_count, first_indirect,
+          (indirect_list == "" ? "-" : indirect_list)
+      }
+      job = ""
+    }
+    BEGIN {
+      n_scripts = split(scripts_csv, scripts_arr, ",")
+    }
+    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
+    in_jobs && /^[^ #]/ { flush_job(); in_jobs = 0; next }
+    !in_jobs { next }
+    /^ {0,8}[^ #]/ { heredoc_end = "" }
+    heredoc_end != "" {
+      trimmed = $0
+      sub(/^[[:space:]]+/, "", trimmed)
+      sub(/[[:space:]]+$/, "", trimmed)
+      if (trimmed == heredoc_end) heredoc_end = ""
+      next
+    }
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      flush_job()
+      job = $0
+      sub(/^  /, "", job)
+      sub(/:[[:space:]]*$/, "", job)
+      dispatch_only = 0
+      in_steps = 0; in_step = 0; step_has_if = 0; step_has_stage = 0
+      stage_count = 0; first_stage = 0; conditional_stage_count = 0
+      install_count = 0; first_install = 0; baseline_install_count = 0
+      wizard_count = 0; first_wizard = 0
+      indirect_count = 0; first_indirect = 0; indirect_list = ""
+      delete seen_indirect
+      heredoc_end = ""
+      next
+    }
+    job == "" { next }
+    !in_steps && /^    if:/ {
+      expr = $0
+      sub(/^    if:[[:space:]]*/, "", expr)
+      if (expr ~ /github\.event_name[[:space:]]*==[[:space:]]*[\047"]workflow_dispatch[\047"]/ &&
+          expr !~ /\|\|/ && expr !~ /pull_request/) {
+        dispatch_only = 1
+      }
+      next
+    }
+    /^    steps:[[:space:]]*$/ {
+      in_steps = 1; in_step = 0; step_has_if = 0; step_has_stage = 0
+      next
+    }
+    in_steps && /^    [A-Za-z0-9_-]+:/ {
+      flush_step()
+      in_steps = 0
+      next
+    }
+    in_steps && /^      - / {
+      flush_step()
+      in_step = 1
+    }
+    in_step && /^      (- |[[:space:]]{2})if:/ {
+      step_has_if = 1
+    }
+    in_step && /^      (- |[[:space:]]{2})uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages([[:space:]]|$)/ {
+      step_has_stage = 1
+      stage_count++
+      if (first_stage == 0) first_stage = NR
+    }
+    in_step && /(^|[[:space:]])release_install_selected_host_packages([[:space:]]|$)/ {
+      install_count++
+      if (first_install == 0) first_install = NR
+    }
+    in_step && /(^|[[:space:]])release_install_selected_host_baseline([[:space:]]|$)/ {
+      baseline_install_count++
+      install_count++
+      if (first_install == 0) first_install = NR
+    }
+    in_step && /eval-file[[:space:]]+[^#]*complete-host-installation\.php/ {
+      wizard_count++
+      if (first_wizard == 0) first_wizard = NR
+    }
+    in_step {
+      cmd = $0
+      sub(/^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]*)?/, "", cmd)
+      for (i = 1; i <= n_scripts; i++) {
+        s = scripts_arr[i]
+        if (s == "") continue
+        esc = s
+        gsub(/\./, "\\.", esc)
+        pat = "^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)*(bash[[:space:]]+|sh[[:space:]]+)?(\\.\\/)?" esc "([[:space:]]|$)"
+        if (cmd ~ pat) {
+          indirect_count++
+          if (first_indirect == 0) first_indirect = NR
+          if (!(s in seen_indirect)) {
+            seen_indirect[s] = 1
+            indirect_list = (indirect_list == "" ? s : indirect_list "," s)
+          }
+        }
+      }
+      if (cmd !~ /^(echo|printf)[[:space:]]/ &&
+          (match($0, /(^|[[:space:]>])<<-?[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*$/) ||
+           match($0, /(^|[[:space:]>])<<-?[[:space:]]*\047[A-Za-z_][A-Za-z0-9_]*\047[[:space:]]*$/) ||
+           match($0, /(^|[[:space:]>])<<-?[[:space:]]*"[A-Za-z_][A-Za-z0-9_]*"[[:space:]]*$/))) {
+        tok = substr($0, RSTART, RLENGTH)
+        sub(/^[^<]*<<-?[[:space:]]*[\047"]?/, "", tok)
+        sub(/[\047"]?[[:space:]]*$/, "", tok)
+        heredoc_end = tok
       }
     }
-    END {
-      if (job != "" && !dispatch_only) printf "%s", buf
-    }
+    END { flush_job() }
   ' "$file"
+}
+
+gpp_validate_workflow_job_staging() {
+  local root="$1" rel="$2" file="$1/$2"
+  shift 2
+  local scripts_csv="" s
+  for s in "$@"; do
+    if [[ -z "$scripts_csv" ]]; then scripts_csv="$s"; else scripts_csv="${scripts_csv},${s}"; fi
+  done
+
+  local pr_direct_jobs=0 dispatch_direct_jobs=0 pr_indirect_jobs=0
+  local -a pr_indirect_scripts=()
+  local job_id dispatch_only stage_count first_stage conditional_stage_count
+  local install_count first_install baseline_install_count wizard_count first_wizard
+  local indirect_count first_indirect indirect_list
+  local -a parsed_scripts=()
+  local already seen_s
+
+  while IFS=$'\t' read -r \
+    job_id dispatch_only stage_count first_stage conditional_stage_count \
+    install_count first_install baseline_install_count \
+    wizard_count first_wizard indirect_count first_indirect indirect_list; do
+    [[ -z "$job_id" ]] && continue
+
+    if (( conditional_stage_count > 0 )); then
+      echo "$rel job '$job_id' puts a step-level if: condition on ./.github/actions/stage-host-packages." >&2
+      return 1
+    fi
+    if (( baseline_install_count > 0 )); then
+      echo "$rel job '$job_id' still invokes release_install_selected_host_baseline." >&2
+      return 1
+    fi
+
+    if (( install_count > 0 || wizard_count > 0 )); then
+      if (( install_count < 1 || wizard_count < 1 )); then
+        echo "$rel job '$job_id' must invoke both release_install_selected_host_packages and complete-host-installation.php in the same job." >&2
+        return 1
+      fi
+      if (( stage_count != 1 )); then
+        echo "$rel job '$job_id' consumes host packages without exactly one ./.github/actions/stage-host-packages step in the same job (found $stage_count)." >&2
+        return 1
+      fi
+      if (( !(first_stage < first_install && first_install < first_wizard) )); then
+        echo "$rel job '$job_id' must run stage-host-packages (L$first_stage) before installer (L$first_install) and wizard completion (L$first_wizard)." >&2
+        return 1
+      fi
+      if (( dispatch_only == 0 )); then
+        (( pr_direct_jobs += 1 ))
+      else
+        (( dispatch_direct_jobs += 1 ))
+      fi
+    elif (( indirect_count > 0 )); then
+      if (( stage_count != 1 )); then
+        echo "$rel job '$job_id' invokes indirect host-package consumer(s) ($indirect_list) without exactly one ./.github/actions/stage-host-packages step in the same job (found $stage_count)." >&2
+        return 1
+      fi
+      if (( !(first_stage < first_indirect) )); then
+        echo "$rel job '$job_id' must run stage-host-packages (L$first_stage) before indirect consumer ($indirect_list at L$first_indirect)." >&2
+        return 1
+      fi
+      if (( dispatch_only == 0 )); then
+        (( pr_indirect_jobs += 1 ))
+        IFS=',' read -r -a parsed_scripts <<< "$indirect_list"
+        for s in "${parsed_scripts[@]}"; do
+          [[ -z "$s" || "$s" == "-" ]] && continue
+          already=0
+          for seen_s in "${pr_indirect_scripts[@]:-}"; do
+            if [[ "$seen_s" == "$s" ]]; then already=1; break; fi
+          done
+          if (( already == 0 )); then
+            pr_indirect_scripts+=("$s")
+          fi
+        done
+      fi
+    elif (( stage_count > 0 )); then
+      echo "$rel job '$job_id' stages host packages without consuming them in the same job." >&2
+      return 1
+    fi
+  done < <(gpp_audit_workflow_jobs "$file" "$scripts_csv")
+
+  if (( pr_direct_jobs + dispatch_direct_jobs > 0 )); then
+    if (( pr_direct_jobs < 1 )); then
+      echo "$rel gates all direct host-package consumer jobs behind workflow_dispatch; at least one PR-reachable consumer job is required." >&2
+      return 1
+    fi
+    gpp_require_workflow_pr_trigger_coverage "$root" "$rel" "${GPP_SHARED_STAGING_DEPENDENCIES[@]}" || return 1
+  fi
+
+  if (( pr_indirect_jobs > 0 )); then
+    gpp_require_workflow_pr_trigger_coverage \
+      "$root" "$rel" "${GPP_SHARED_STAGING_DEPENDENCIES[@]}" "${pr_indirect_scripts[@]}" || return 1
+  fi
 }
 
 gpp_require_fixture_consumer() {
@@ -254,7 +449,7 @@ gpp_validate_ci_package_consumers_and_triggers() {
   local root="${1:-.}"
   local -a discovered_consumers=()
   local -a script_consumers=()
-  local line rel spec expected_count file pr_jobs script_rel
+  local line rel spec expected_count file
 
   while IFS= read -r line; do
     [[ -z "$line" ]] || discovered_consumers+=("$line")
@@ -286,8 +481,9 @@ gpp_validate_ci_package_consumers_and_triggers() {
     gpp_require_shared_staging "$root" "$rel" "$expected_count" || return 1
   done
 
-  # Discover every workflow using shared staging or invoking a discovered script
-  # consumer in PR-reachable jobs, including newly added workflows.
+  # Audit EVERY workflow file at job level (including direct and indirect
+  # consumers and newly added workflows) to prove same-job staging co-location,
+  # unconditional execution, step ordering, and PR trigger coverage.
   if [[ -d "$root/.github/workflows" ]]; then
     while IFS= read -r file; do
       rel="${file#"$root/"}"
@@ -296,37 +492,7 @@ gpp_validate_ci_package_consumers_and_triggers() {
         echo "$rel downloads from Google Drive outside the shared action." >&2
         return 1
       fi
-
-      local is_direct=0
-      for line in "${discovered_consumers[@]}"; do
-        if [[ "$line" == "$rel" ]]; then is_direct=1; break; fi
-      done
-      if (( is_direct == 1 )); then
-        continue
-      fi
-
-      pr_jobs="$(gpp_extract_pr_reachable_workflow_jobs "$file")"
-      local -a extra_script_targets=()
-      local stages_on_pr=0
-      if printf '%s\n' "$pr_jobs" | grep -Fq 'uses: ./.github/actions/stage-host-packages'; then
-        stages_on_pr=1
-        for script_rel in "${script_consumers[@]}"; do
-          if printf '%s\n' "$pr_jobs" | grep -Eq "(^|[[:space:]\"'])(bash[[:space:]]+|\./)?${script_rel}([[:space:]\"']|$)"; then
-            extra_script_targets+=("$script_rel")
-          fi
-        done
-      fi
-
-      if (( stages_on_pr == 1 )); then
-        gpp_require_shared_staging "$root" "$rel" 'at-least-1' || return 1
-        if (( ${#extra_script_targets[@]} == 0 )); then
-          # Direct action user that forgot release_install_selected_host_packages:
-          echo "$rel stages host packages without consuming release_install_selected_host_packages or an admitted script consumer." >&2
-          return 1
-        fi
-        gpp_require_workflow_pr_trigger_coverage \
-          "$root" "$rel" "${GPP_SHARED_STAGING_DEPENDENCIES[@]}" "${extra_script_targets[@]}" || return 1
-      fi
+      gpp_validate_workflow_job_staging "$root" "$rel" "${script_consumers[@]}" || return 1
     done < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) | LC_ALL=C sort)
   fi
 

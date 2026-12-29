@@ -119,27 +119,178 @@ test('response tracker captures async HTTP response SHA-256 and promotes byte ta
 
     const directTrackerPage = new EventEmitter();
     const tracker = attachUpstreamAssetResponseTracker(directTrackerPage);
+    const v1Url = `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=v1`;
     directTrackerPage.emit('response', {
-      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=v1`,
+      url: () => v1Url,
       status: () => 200,
       body: async () => Buffer.from(source, 'utf8'),
     });
     const summary = await tracker.flush([]);
-    assert.equal(summary.latestSha256, expectedSha256);
     assert.equal(summary.observations.length, 1);
+    assert.equal(summary.observations[0].sha256, expectedSha256);
+    assert.deepEqual(tracker.inspectUrl(v1Url, expectedSha256), {
+      status: 'VERIFIED',
+      script_url: v1Url,
+      sha256: expectedSha256,
+    });
   } finally {
     if (previous === undefined) delete process.env.WU21_WP_PATH; else process.env.WU21_WP_PATH = previous;
   }
 });
 
-test('a known error never shields another error on the same page', () => {
+test('fail-closed HTTP attribution: response.body() failure, missing HTTP response, non-OK HTTP status, and unflushed assertClean all become fatal', async () => {
+  const previous = process.env.WU21_WP_PATH;
+  process.env.WU21_WP_PATH = wp;
+  try {
+    // 1a: response.body() rejection must promote the tentative known error to fatal on flush().
+    const bodyFailPage = Object.assign(new EventEmitter(), { url: () => detail });
+    const bodyFailObserver = createPageErrorObserver('unit-body-fail');
+    bodyFailObserver.attach(bodyFailPage);
+    bodyFailPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`,
+      status: () => 200,
+      body: async () => { throw new Error('Protocol error: No data found for resource'); },
+    });
+    bodyFailPage.emit('pageerror', pageError());
+    const bodyFailFlush = await bodyFailObserver.flush();
+    assert.equal(bodyFailObserver.known.length, 0);
+    assert.equal(bodyFailObserver.fatal.length, 1);
+    assert.match(bodyFailObserver.fatal[0], /RESPONSE_BODY_CAPTURE_FAILED/);
+    assert.equal(bodyFailFlush[0].parityMismatches[0]?.reason, 'RESPONSE_BODY_CAPTURE_FAILED');
+    assert.throws(() => bodyFailObserver.assertClean(), { code: 'ERR_ASSERTION' });
+
+    // Missing HTTP response for the throwing script URL must promote to fatal on flush().
+    const noRespPage = Object.assign(new EventEmitter(), { url: () => detail });
+    const noRespObserver = createPageErrorObserver('unit-no-response');
+    noRespObserver.attach(noRespPage);
+    noRespPage.emit('pageerror', pageError());
+    // Even before flush(), assertClean() refuses an unverified/unflushed known error.
+    assert.throws(() => noRespObserver.assertClean(), { code: 'ERR_ASSERTION' });
+    await noRespObserver.flush();
+    assert.equal(noRespObserver.known.length, 0);
+    assert.equal(noRespObserver.fatal.length, 1);
+    assert.match(noRespObserver.fatal[0], /NO_MATCHING_SCRIPT_HTTP_RESPONSE/);
+    assert.throws(() => noRespObserver.assertClean(), { code: 'ERR_ASSERTION' });
+
+    // Non-OK HTTP status (e.g. 500) must promote to fatal on flush().
+    const statusFailPage = Object.assign(new EventEmitter(), { url: () => detail });
+    const statusFailObserver = createPageErrorObserver('unit-bad-status');
+    statusFailObserver.attach(statusFailPage);
+    statusFailPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`,
+      status: () => 500,
+      body: async () => Buffer.from(source, 'utf8'),
+    });
+    statusFailPage.emit('pageerror', pageError());
+    await statusFailObserver.flush();
+    assert.equal(statusFailObserver.known.length, 0);
+    assert.equal(statusFailObserver.fatal.length, 1);
+    assert.match(statusFailObserver.fatal[0], /NON_OK_SCRIPT_HTTP_STATUS/);
+    assert.throws(() => statusFailObserver.assertClean(), { code: 'ERR_ASSERTION' });
+  } finally {
+    if (previous === undefined) delete process.env.WU21_WP_PATH; else process.env.WU21_WP_PATH = previous;
+  }
+});
+
+test('fail-closed per-URL binding: clean ?ver=new response never masks tampered ?ver=old exception, while clean ?ver=new exception passes accurately', async () => {
+  const previous = process.env.WU21_WP_PATH;
+  process.env.WU21_WP_PATH = wp;
+  try {
+    // 1b negative: ?ver=old has tampered bytes and throws; later ?ver=new has clean bytes. Must stay fatal!
+    const maskedPage = Object.assign(new EventEmitter(), { url: () => detail });
+    const maskedObserver = createPageErrorObserver('unit-ver-old-tampered');
+    maskedObserver.attach(maskedPage);
+    maskedPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=old`,
+      status: () => 200,
+      body: async () => Buffer.from(source + '/* tampered old */', 'utf8'),
+    });
+    maskedPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=new`,
+      status: () => 200,
+      body: async () => Buffer.from(source, 'utf8'),
+    });
+    maskedPage.emit('pageerror', pageError({ ver: 'old' }));
+    await maskedObserver.flush();
+    assert.equal(maskedObserver.known.length, 0);
+    assert.equal(maskedObserver.fatal.length, 1);
+    assert.throws(() => maskedObserver.assertClean(), { code: 'ERR_ASSERTION' });
+
+    // Same-URL divergent responses: exact same ?ver=same returns tampered once and clean once -> fatal!
+    const divergentSameUrlPage = Object.assign(new EventEmitter(), { url: () => detail });
+    const divergentObserver = createPageErrorObserver('unit-same-url-divergent');
+    divergentObserver.attach(divergentSameUrlPage);
+    divergentSameUrlPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=same`,
+      status: () => 200,
+      body: async () => Buffer.from(source + '/* tampered */', 'utf8'),
+    });
+    divergentSameUrlPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=same`,
+      status: () => 200,
+      body: async () => Buffer.from(source, 'utf8'),
+    });
+    divergentSameUrlPage.emit('pageerror', pageError({ ver: 'same' }));
+    await divergentObserver.flush();
+    assert.equal(divergentObserver.known.length, 0);
+    assert.equal(divergentObserver.fatal.length, 1);
+    assert.throws(() => divergentObserver.assertClean(), { code: 'ERR_ASSERTION' });
+
+    // Positive multi-version attribution: ?ver=old (tampered, did NOT throw) + ?ver=new (clean, threw) -> ?ver=new verified!
+    const cleanNewPage = Object.assign(new EventEmitter(), { url: () => detail });
+    const cleanNewObserver = createPageErrorObserver('unit-ver-new-clean');
+    cleanNewObserver.attach(cleanNewPage);
+    cleanNewPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=old`,
+      status: () => 200,
+      body: async () => Buffer.from(source + '/* tampered old */', 'utf8'),
+    });
+    cleanNewPage.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=new`,
+      status: () => 200,
+      body: async () => Buffer.from(source, 'utf8'),
+    });
+    cleanNewPage.emit('pageerror', pageError({ ver: 'new' }));
+    await cleanNewObserver.flush();
+    cleanNewObserver.assertClean();
+    assert.equal(cleanNewObserver.known.length, 1);
+    assert.equal(cleanNewObserver.known[0].asset_version, 'new');
+    assert.equal(cleanNewObserver.known[0].browser_response_sha256, expectedSha256);
+
+    // Multi-page observer attribution: page1 verified known error is not invalidated by unrelated page2 on same observer.
+    const multiObserver = createPageErrorObserver('unit-multi-page');
+    const page1 = multiObserver.attach(Object.assign(new EventEmitter(), { url: () => detail }));
+    const page2 = multiObserver.attach(Object.assign(new EventEmitter(), { url: () => `${origin}/unrelated/` }));
+    page1.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=p1`,
+      status: () => 200,
+      body: async () => Buffer.from(source, 'utf8'),
+    });
+    page1.emit('pageerror', pageError({ ver: 'p1' }));
+    void page2;
+    await multiObserver.flush();
+    multiObserver.assertClean();
+    assert.equal(multiObserver.known.length, 1);
+    assert.equal(multiObserver.known[0].asset_version, 'p1');
+  } finally {
+    if (previous === undefined) delete process.env.WU21_WP_PATH; else process.env.WU21_WP_PATH = previous;
+  }
+});
+
+test('a known error never shields another error on the same page', async () => {
   const previous = process.env.WU21_WP_PATH;
   process.env.WU21_WP_PATH = wp;
   try {
     const page = Object.assign(new EventEmitter(), { url: () => detail });
     const observer = createPageErrorObserver('unit');
     observer.attach(page);
+    page.emit('response', {
+      url: () => `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`,
+      status: () => 200,
+      body: async () => Buffer.from(source, 'utf8'),
+    });
     page.emit('pageerror', pageError());
+    await observer.flush();
     observer.assertClean();
     assert.equal(observer.known.length, 1);
     page.emit('pageerror', new Error('GPP regression'));
