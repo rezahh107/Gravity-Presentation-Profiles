@@ -523,7 +523,10 @@ const qualification = {
   ],
 };
 
-const artifactVerdict = evaluatePrintQualificationArtifact(qualification, { hostSeam });
+const artifactVerdict = evaluatePrintQualificationArtifact(qualification, {
+  hostSeam,
+  expectedOrigin: new URL(baseUrl).origin,
+});
 qualification.hard_gate_validation_problems = [
   ...new Set([
     ...hostSeamGateVerdict.problems,

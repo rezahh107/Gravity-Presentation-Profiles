@@ -3,9 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   UPSTREAM_GF_KNOWN_ERROR,
+  extractCanonicalHttpOrigin,
   hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
   isValidUpstreamHttpObservation,
+  parseCanonicalOrigin,
 } from './upstream-gf-known-error.mjs';
 
 // The single authoritative inventory for the original 26 authentic Blocksy
@@ -152,11 +154,25 @@ function documentMatchesNavigationObservations(documentValue, observations) {
   return true;
 }
 
-export function inspectUpstreamExceptionBounds(evidence) {
+export function inspectUpstreamExceptionBounds(evidence, options = {}) {
   if (!isPlainObject(evidence)) {
     return { valid: false, problems: ['Evidence is missing or malformed'] };
   }
   const problems = [];
+  let externalOrigin = null;
+  if (options.expectedOrigin !== undefined) {
+    externalOrigin = parseCanonicalOrigin(options.expectedOrigin);
+    if (!externalOrigin) {
+      problems.push('Invalid authoritative expectedOrigin option for Blocksy qualification');
+      return { valid: false, problems };
+    }
+  } else if (process.env.WU21_BASE_URL !== undefined) {
+    externalOrigin = extractCanonicalHttpOrigin(process.env.WU21_BASE_URL);
+    if (!externalOrigin) {
+      problems.push('Missing or malformed WU21_BASE_URL authoritative host origin');
+      return { valid: false, problems };
+    }
+  }
   if (!Object.hasOwn(evidence, 'upstream_known_errors') || !Array.isArray(evidence.upstream_known_errors)) {
     problems.push('Missing or malformed upstream_known_errors evidence array');
     return { valid: false, problems };
@@ -169,8 +185,12 @@ export function inspectUpstreamExceptionBounds(evidence) {
     problems.push('Missing or malformed upstream_asset_responses evidence array');
     return { valid: false, problems };
   }
-  if (!evidence.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs))) {
+  const allResponsesValid = evidence.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs));
+  if (!allResponsesValid) {
     problems.push('Malformed or URL-inconsistent entry in upstream_asset_responses');
+  } else if (externalOrigin !== null &&
+             !evidence.upstream_asset_responses.every(obs => new URL(obs.url).origin === externalOrigin)) {
+    problems.push('upstream_asset_responses contains HTTP observation from foreign origin');
   }
 
   const upstreamErrors = evidence.upstream_known_errors;
@@ -178,17 +198,11 @@ export function inspectUpstreamExceptionBounds(evidence) {
   const cases = Array.isArray(evidence.cases) ? evidence.cases : [];
   const navCase = cases.find(item => isPlainObject(item) && item.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO);
   const navObs = isPlainObject(navCase?.observations) ? navCase.observations : null;
-  let expectedOrigin = null;
-  if (typeof navObs?.destination === 'string' && navObs.destination.length > 0) {
-    try {
-      const destUrl = new URL(navObs.destination);
-      if (destUrl.protocol === 'http:' || destUrl.protocol === 'https:') {
-        expectedOrigin = destUrl.origin;
-      }
-    } catch {
-      expectedOrigin = null;
-    }
+  const destOrigin = extractCanonicalHttpOrigin(navObs?.destination);
+  if (externalOrigin !== null && (!destOrigin || destOrigin !== externalOrigin)) {
+    problems.push('authorized-entry-navigation destination origin contradicts authoritative WU21_BASE_URL host origin');
   }
+  const expectedOrigin = externalOrigin ?? destOrigin;
 
   if (!navCase || !navObs) {
     problems.push('Missing authorized-entry-navigation observations for upstream exception contract');
@@ -336,7 +350,7 @@ export function inspectUpstreamExceptionBounds(evidence) {
   return { valid: problems.length === 0, problems };
 }
 
-export function inspectCaseCompletion(evidence) {
+export function inspectCaseCompletion(evidence, options = {}) {
   const problems = [];
   if (!isPlainObject(evidence)) {
     return { complete: false, problems: ['Evidence is missing or malformed'] };
@@ -370,7 +384,7 @@ export function inspectCaseCompletion(evidence) {
   const summaryCheck = inspectSummaryConsistency(evidence);
   problems.push(...summaryCheck.problems);
 
-  const upstreamCheck = inspectUpstreamExceptionBounds(evidence);
+  const upstreamCheck = inspectUpstreamExceptionBounds(evidence, options);
   problems.push(...upstreamCheck.problems);
 
   return { complete: problems.length === 0, problems };
@@ -378,7 +392,7 @@ export function inspectCaseCompletion(evidence) {
 
 export function inspectQualificationGate(evidence, runner, options = {}) {
   const failures = [];
-  const cases = inspectCaseCompletion(evidence);
+  const cases = inspectCaseCompletion(evidence, options);
   failures.push(...cases.problems);
   const expected = options.identity ?? executionIdentity();
   if (!identityMatches(evidence?.execution_identity, expected)) failures.push('Missing/stale/mismatched evidence execution identity');
@@ -426,8 +440,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     try {
       const evidence = JSON.parse(fs.readFileSync(evidenceFile, 'utf8'));
       const runner = JSON.parse(fs.readFileSync(exitFile, 'utf8'));
+      const gateOrigin = extractCanonicalHttpOrigin(process.env.WU21_BASE_URL);
+      if (!gateOrigin) {
+        throw new Error('Missing or invalid authoritative WU21_BASE_URL for Blocksy qualification gate');
+      }
       const verdict = inspectQualificationGate(evidence, runner, {
         stepOutcome: process.env.GPP_BLOCKSY_STEP_OUTCOME,
+        expectedOrigin: gateOrigin,
       });
       console.log('BLOCKSY_EXTENDED_QUALIFICATION_GATE ' + JSON.stringify(verdict));
       if (!verdict.pass) process.exitCode = 1;

@@ -71,7 +71,7 @@ function parseCanonicalHttpUrl(raw) {
   return parsed;
 }
 
-function parseCanonicalOrigin(rawOrigin) {
+export function parseCanonicalOrigin(rawOrigin) {
   if (typeof rawOrigin !== 'string' || rawOrigin.length === 0) return null;
   let parsed;
   try {
@@ -83,6 +83,19 @@ function parseCanonicalOrigin(rawOrigin) {
   if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return null;
   if (parsed.pathname !== '/' || parsed.search !== '') return null;
   if (parsed.origin !== rawOrigin) return null;
+  return parsed.origin;
+}
+
+export function extractCanonicalHttpOrigin(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return null;
   return parsed.origin;
 }
 

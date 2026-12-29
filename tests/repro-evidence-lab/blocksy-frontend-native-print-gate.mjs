@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   UPSTREAM_GF_KNOWN_ERROR,
+  extractCanonicalHttpOrigin,
   hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
   isValidUpstreamHttpObservation,
@@ -11,6 +12,10 @@ import {
 
 const root = process.env.WU21_ARTIFACT_DIR;
 if (!root) throw new Error('Exact-head journey artifact directory missing.');
+const authoritativeOrigin = extractCanonicalHttpOrigin(process.env.WU21_BASE_URL);
+if (!authoritativeOrigin) {
+  throw new Error('Missing or invalid authoritative WU21_BASE_URL for Blocksy frontend native print gate.');
+}
 const artifact = path.join(root, 'blocksy-frontend-native-print.json');
 const data = JSON.parse(fs.readFileSync(artifact, 'utf8'));
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -34,11 +39,14 @@ function verify(d) {
   assert.ok(request && request.method === 'GET');
   const url = new URL(request.url);
   assert.ok(url.protocol === 'http:' || url.protocol === 'https:');
-  const expectedOrigin = url.origin;
+  assert.equal(url.origin, authoritativeOrigin,
+    'Dispatched native Print request origin contradicts authoritative WU21_BASE_URL origin.');
+  const expectedOrigin = authoritativeOrigin;
   assert.ok(Array.isArray(d.upstream_known_errors));
   assert.ok(Array.isArray(d.upstream_asset_responses), 'Missing or malformed upstream_asset_responses HTTP witness field.');
-  assert.ok(d.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs)),
-    'Malformed or URL-inconsistent entry in upstream_asset_responses.');
+  assert.ok(d.upstream_asset_responses.every(obs =>
+    isValidUpstreamHttpObservation(obs) && new URL(obs.url).origin === authoritativeOrigin),
+    'Malformed, URL-inconsistent, or foreign-origin entry in upstream_asset_responses.');
   assert.ok(d.upstream_known_errors.every(error =>
     isValidUpstreamGfErrorRecord(error, { requireContentHashes: true, expectedOrigin }) &&
     hasUnambiguousUpstreamHttpResponseWitness(error, d.upstream_asset_responses, { expectedOrigin })
@@ -187,6 +195,21 @@ const mutations = [
       d.client_script_health.upstream_known_error_count = 1;
       d.client_script_health.entry_detail_client_script_clean = false;
       d.client_script_health.complete_runtime_health_proven = false;
+    }
+  },
+  // Coordinated full-artifact origin forgery: rewrite dispatched request AND all upstream URLs together.
+  d => {
+    const foreignOrigin = 'http://127.0.0.1:9090';
+    const rewrite = raw => {
+      const u = new URL(raw);
+      return `${foreignOrigin}${u.pathname}${u.search}`;
+    };
+    d.results[0].details.dispatched_native_request.url = rewrite(d.results[0].details.dispatched_native_request.url);
+    for (const err of d.upstream_known_errors) {
+      err.script_url = rewrite(err.script_url);
+    }
+    for (const obs of d.upstream_asset_responses) {
+      obs.url = rewrite(obs.url);
     }
   },
 ];

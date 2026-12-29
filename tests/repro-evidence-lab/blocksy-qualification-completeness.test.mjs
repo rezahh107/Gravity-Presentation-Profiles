@@ -395,4 +395,18 @@ test('rejects upstream known error if explicit limitation or negative control is
   foreignOriginBoth.upstream_known_errors[0].script_url = foreignUrl;
   foreignOriginBoth.upstream_asset_responses = [{ ...matchingObs, url: foreignUrl }];
   assert.equal(inspectUpstreamExceptionBounds(foreignOriginBoth).valid, false);
+
+  // Coordinated full-artifact origin forgery: rewriting destination, script_url, AND obs.url together
+  // must be rejected when external authoritative expectedOrigin (WU21_BASE_URL) is supplied.
+  const coordinatedForgery = structuredClone(modernValid);
+  coordinatedForgery.cases.find(c => c.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO).observations.destination =
+    'http://127.0.0.1:9090/wu21-frontend-inbox/?page=gravityflow-inbox&view=entry&id=1&lid=25';
+  coordinatedForgery.upstream_known_errors[0].script_url = foreignUrl;
+  coordinatedForgery.upstream_asset_responses = [{ ...matchingObs, url: foreignUrl }];
+  assert.equal(inspectUpstreamExceptionBounds(coordinatedForgery, { expectedOrigin: 'http://127.0.0.1:8080' }).valid, false);
+  assert.equal(inspectQualificationGate(coordinatedForgery, cleanRunner, {
+    identity,
+    stepOutcome: 'success',
+    expectedOrigin: 'http://127.0.0.1:8080',
+  }).pass, false);
 });

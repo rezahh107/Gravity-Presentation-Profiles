@@ -268,6 +268,22 @@ if (foreignOriginAttribution.upstream_known_errors.length > 0 && foreignOriginAt
 }
 check('J12-foreign-origin-script-url-and-http-witness', foreignOriginAttribution, runner, 1);
 
+// Coordinated full-artifact origin forgery against external authoritative WU21_BASE_URL.
+const coordinatedOriginForgery = clone(original);
+const rewriteToForeign = raw => {
+  const u = new URL(raw);
+  return `http://127.0.0.1:9090${u.pathname}${u.search}`;
+};
+const forgedNav = coordinatedOriginForgery.cases.find(c => c.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO);
+forgedNav.observations.destination = rewriteToForeign(forgedNav.observations.destination);
+for (const rec of coordinatedOriginForgery.upstream_known_errors) {
+  rec.script_url = rewriteToForeign(rec.script_url);
+}
+for (const obs of coordinatedOriginForgery.upstream_asset_responses) {
+  obs.url = rewriteToForeign(obs.url);
+}
+check('J13-coordinated-foreign-origin-full-artifact-forgery', coordinatedOriginForgery, runner, 1);
+
 fs.writeFileSync(path.join(out, 'blocksy-completeness-falsification-results.json'),
   JSON.stringify({ status: 'PASS', controls: records, base_cases: original.cases.length }, null, 2) + '\n');
 console.log('BLOCKSY_COMPLETENESS_FALSIFICATION_PASS controls=' + records.length);

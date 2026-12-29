@@ -338,6 +338,17 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
   forgedExtraQuery.upstream_asset_responses[0].url = `${validHttpObs.url}&tampered=1`;
   assert.equal(evaluatePrintQualificationArtifact(forgedExtraQuery, { hostSeam: host }).valid, false);
 
+  // Coordinated full-artifact origin forgery rejected against external authoritative expectedOrigin.
+  const forgedCoordinated = structuredClone(withValidUpstream);
+  forgedCoordinated.observed_paths.native_print_page.details.native_requests[0].url =
+    'http://127.0.0.1:9090/wp-admin/admin-ajax.php?action=gravityflow_print_entries&lid=25&gpp_presentation=dossier';
+  forgedCoordinated.upstream_known_errors[0].script_url = foreignUrl;
+  forgedCoordinated.upstream_asset_responses[0].url = foreignUrl;
+  assert.equal(evaluatePrintQualificationArtifact(forgedCoordinated, {
+    hostSeam: host,
+    expectedOrigin: 'http://127.0.0.1:8080',
+  }).valid, false);
+
   // Per-gate evidence forgery falsifications (hard_gates stays all-true while backing evidence is broken):
   const evidenceMutations = [
     ['exact_repo_head_captured', q => { q.repository.head = 'short-sha'; }],

@@ -1,7 +1,9 @@
 import {
+  extractCanonicalHttpOrigin,
   hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
   isValidUpstreamHttpObservation,
+  parseCanonicalOrigin,
 } from './upstream-gf-known-error.mjs';
 
 export const PRINT_HOST_SEAM_GATE_SPECS = Object.freeze([
@@ -328,11 +330,29 @@ export function computePrintQualificationGatesFromEvidence(qualification, { host
   };
 }
 
-export function evaluatePrintQualificationArtifact(qualification, { hostSeam } = {}) {
+export function evaluatePrintQualificationArtifact(qualification, {
+  hostSeam,
+  expectedOrigin: externalExpectedOrigin,
+} = {}) {
   if (!isPlainObject(qualification)) {
     return { valid: false, problems: ['qualification: artifact is missing or malformed'] };
   }
   const problems = [];
+  let externalOrigin = null;
+  let invalidExternalOrigin = false;
+  if (externalExpectedOrigin !== undefined) {
+    externalOrigin = parseCanonicalOrigin(externalExpectedOrigin);
+    if (!externalOrigin) {
+      invalidExternalOrigin = true;
+      problems.push('qualification: invalid authoritative expectedOrigin option');
+    }
+  } else if (process.env.WU21_BASE_URL !== undefined) {
+    externalOrigin = extractCanonicalHttpOrigin(process.env.WU21_BASE_URL);
+    if (!externalOrigin) {
+      invalidExternalOrigin = true;
+      problems.push('qualification: missing or invalid authoritative WU21_BASE_URL origin');
+    }
+  }
   if (hostSeam !== undefined) {
     const seamVerdict = evaluatePrintHostSeamGates(hostSeam);
     problems.push(...seamVerdict.problems);
@@ -352,27 +372,31 @@ export function evaluatePrintQualificationArtifact(qualification, { hostSeam } =
       !Array.isArray(qualification.upstream_known_errors)) {
     problems.push('qualification.upstream_known_errors: missing or non-array upstream_known_errors evidence field');
   }
+  let allResponsesValid = false;
   if (!Object.hasOwn(qualification, 'upstream_asset_responses') ||
       !Array.isArray(qualification.upstream_asset_responses)) {
     problems.push('qualification.upstream_asset_responses: missing or non-array upstream_asset_responses HTTP witness field');
-  } else if (!qualification.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs))) {
-    problems.push('qualification.upstream_asset_responses: every entry must be a canonical HTTP observation matching its own URL pathname and asset_version');
-  }
-  let expectedOrigin = null;
-  const nativeRequestUrl = qualification?.observed_paths?.native_print_page?.details?.native_requests?.[0]?.url;
-  if (typeof nativeRequestUrl === 'string' && nativeRequestUrl.length > 0) {
-    try {
-      const parsedNativeUrl = new URL(nativeRequestUrl);
-      if (parsedNativeUrl.protocol === 'http:' || parsedNativeUrl.protocol === 'https:') {
-        expectedOrigin = parsedNativeUrl.origin;
-      }
-    } catch {
-      expectedOrigin = null;
+  } else {
+    allResponsesValid = qualification.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs));
+    if (!allResponsesValid) {
+      problems.push('qualification.upstream_asset_responses: every entry must be a canonical HTTP observation matching its own URL pathname and asset_version');
+    } else if (externalOrigin !== null &&
+               !qualification.upstream_asset_responses.every(obs => new URL(obs.url).origin === externalOrigin)) {
+      problems.push('qualification.upstream_asset_responses: observation URL origin contradicts authoritative host origin');
     }
   }
+  const nativeOrigin = extractCanonicalHttpOrigin(
+    qualification?.observed_paths?.native_print_page?.details?.native_requests?.[0]?.url
+  );
+  if (externalOrigin !== null && (!nativeOrigin || nativeOrigin !== externalOrigin)) {
+    problems.push('qualification.observed_paths.native_print_page: native_requests[0].url origin contradicts authoritative host origin');
+  }
+  const expectedOrigin = invalidExternalOrigin ? null : (externalOrigin ?? nativeOrigin);
   if (Array.isArray(qualification.upstream_known_errors) && qualification.upstream_known_errors.length > 0) {
     if (!expectedOrigin) {
-      problems.push('qualification.upstream_known_errors: missing authoritative native_print_page request origin for script_url attribution');
+      if (!invalidExternalOrigin) {
+        problems.push('qualification.upstream_known_errors: missing authoritative native_print_page request origin for script_url attribution');
+      }
     } else if (!qualification.upstream_known_errors.every(item =>
           isValidUpstreamGfErrorRecord(item, { requireContentHashes: true, expectedOrigin }))) {
       problems.push('qualification.upstream_known_errors: every record must satisfy the closed schema with verified script_url, origin, and local/browser HTTP SHA-256 parity');

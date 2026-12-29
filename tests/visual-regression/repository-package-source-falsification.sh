@@ -485,4 +485,89 @@ if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; the
 fi
 rm "$mirror/.github/workflows/shell-heredoc-bypass.yml"
 
+# Negative 16 (F-19/R-5 exact reproduction): Real stage-host-packages step paired with passive
+# tee /tmp/notes <<'EOF' heredoc containing installer & wizard must fail closed.
+cat > "$mirror/.github/workflows/tee-heredoc-spoof.yml" <<'YAML'
+name: Tee Heredoc Spoof
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/tee-heredoc-spoof.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+          tee /tmp/notes <<'EOF'
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          EOF
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "F-19/R-5 tee heredoc spoof unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/tee-heredoc-spoof.yml"
+
+# Negative 17 (F-19/R-5 general heredoc variants): redirect-after-heredoc, colon no-op <<-\\EOF,
+# and tee heredoc containing an indirect consumer script must all fail closed.
+for variant in redirect-after colon-tab-backslash tee-indirect; do
+  case "$variant" in
+    redirect-after)
+      body="          cat <<'EOF' > /tmp/notes
+          release_install_selected_host_packages \"\$GITHUB_WORKSPACE\" \"\$WU21_PACKAGE_DIR\" \"\$WU21_WP_PATH/wp-content/plugins\" gravityforms,gravityflow
+          php \"\$WU21_WP_CLI\" --path=\"\$WU21_WP_PATH\" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          EOF"
+      ;;
+    colon-tab-backslash)
+      tab="$(printf '\t')"
+      body="          : <<-\\EOF
+          ${tab}release_install_selected_host_packages \"\$GITHUB_WORKSPACE\" \"\$WU21_PACKAGE_DIR\" \"\$WU21_WP_PATH/wp-content/plugins\" gravityforms,gravityflow
+          ${tab}php \"\$WU21_WP_CLI\" --path=\"\$WU21_WP_PATH\" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          ${tab}EOF"
+      ;;
+    tee-indirect)
+      body="          tee /tmp/smoke.txt <<'EOF' >/dev/null
+          bash scripts/release/smoke-zip.sh . \"\$ZIP\" /tmp/wp
+          EOF"
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/general-heredoc-spoof.yml" <<YAML
+name: General Heredoc Spoof ($variant)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/general-heredoc-spoof.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+$body
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "F-19/R-5 general heredoc variant ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/general-heredoc-spoof.yml"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"

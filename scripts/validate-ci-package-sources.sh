@@ -59,35 +59,88 @@ gpp_reject_package_network_fallback_file() {
   fi
 }
 
-# Strips comment lines and data-heredoc bodies from shell scripts so passive
+# Strips comment lines and unquoted heredoc bodies from shell scripts so passive
 # comments or generated files cannot spoof consumer checks.
 gpp_strip_shell_comments_and_heredocs() {
   local file="$1"
   awk '
+    function strip_shell_comment(s,    i, n, c, in_sq, in_dq) {
+      n = length(s); in_sq = 0; in_dq = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (in_sq) {
+          if (c == "\047") in_sq = 0
+        } else if (in_dq) {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\"") in_dq = 0
+        } else {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\047") { in_sq = 1; continue }
+          if (c == "\"") { in_dq = 1; continue }
+          if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];|&()<>]/)) {
+            return substr(s, 1, i - 1)
+          }
+        }
+      }
+      return s
+    }
+    function find_unquoted_heredoc_delim(s,    i, n, c, in_sq, in_dq, arith, q, dc, delim) {
+      n = length(s); in_sq = 0; in_dq = 0; arith = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (in_sq) {
+          if (c == "\047") in_sq = 0
+        } else if (in_dq) {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\"") in_dq = 0
+        } else {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\047") { in_sq = 1; continue }
+          if (c == "\"") { in_dq = 1; continue }
+          if (substr(s, i, 2) == "((") { arith++; i++; continue }
+          if (arith > 0 && substr(s, i, 2) == "))") { arith--; i++; continue }
+          if (arith == 0 && substr(s, i, 2) == "<<") {
+            if (substr(s, i, 3) == "<<<") { i += 2; continue }
+            i += (substr(s, i, 3) == "<<-" ? 3 : 2)
+            while (i <= n && substr(s, i, 1) ~ /[ \t]/) i++
+            q = ""; delim = ""
+            while (i <= n) {
+              dc = substr(s, i, 1)
+              if (q == "") {
+                if (dc ~ /[ \t;&|<>()]/) break
+                if (dc == "\047" || dc == "\"") { q = dc; i++; continue }
+                if (dc == "\\" && i < n) { delim = delim substr(s, i + 1, 1); i += 2; continue }
+                delim = delim dc; i++
+              } else if (q == "\047") {
+                if (dc == "\047") q = ""; else delim = delim dc
+                i++
+              } else {
+                if (dc == "\\" && i < n && (substr(s, i + 1, 1) == "\"" || substr(s, i + 1, 1) == "\\")) {
+                  delim = delim substr(s, i + 1, 1); i += 2; continue
+                }
+                if (dc == "\"") q = ""; else delim = delim dc
+                i++
+              }
+            }
+            if (delim != "") return delim
+          }
+        }
+      }
+      return ""
+    }
     heredoc_end != "" {
       trimmed = $0
-      sub(/^[[:space:]]+/, "", trimmed)
-      sub(/[[:space:]]+$/, "", trimmed)
+      sub(/^[ \t]+/, "", trimmed)
+      sub(/[ \t]+$/, "", trimmed)
       if (trimmed == heredoc_end) heredoc_end = ""
       next
     }
     /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
     {
-      line_clean = $0
-      sub(/[[:space:]]+#.*$/, "", line_clean)
+      line_clean = strip_shell_comment($0)
       print line_clean
-      cmd_clean = line_clean
-      sub(/^[[:space:]]+/, "", cmd_clean)
-      while (match(cmd_clean, /^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|\047[^\047]*\047|[^[:space:]]+)[[:space:]]+/)) {
-        cmd_clean = substr(cmd_clean, RLENGTH + 1)
-      }
-      if (cmd_clean ~ /^(cat[[:space:]]+>|node([[:space:]]|$)|python3?([[:space:]]|$)|php([[:space:]]|$))/ &&
-          match(line_clean, /(^|[[:space:]>])<<-?[[:space:]]*([A-Za-z_][A-Za-z0-9_]*|\047[A-Za-z_][A-Za-z0-9_]*\047|"[A-Za-z_][A-Za-z0-9_]*")[[:space:]]*$/)) {
-        tok = substr(line_clean, RSTART, RLENGTH)
-        sub(/^[^<]*<<-?[[:space:]]*[\047"]?/, "", tok)
-        sub(/[\047"]?[[:space:]]*$/, "", tok)
-        heredoc_end = tok
-      }
+      delim = find_unquoted_heredoc_delim(line_clean)
+      if (delim != "") heredoc_end = delim
     }
   ' "$file"
 }
@@ -206,12 +259,76 @@ gpp_audit_workflow_jobs() {
   local file="$1"
   local scripts_csv="${2:-}"
   awk -v scripts_csv="$scripts_csv" '
+    function strip_shell_comment(s,    i, n, c, in_sq, in_dq) {
+      n = length(s); in_sq = 0; in_dq = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (in_sq) {
+          if (c == "\047") in_sq = 0
+        } else if (in_dq) {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\"") in_dq = 0
+        } else {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\047") { in_sq = 1; continue }
+          if (c == "\"") { in_dq = 1; continue }
+          if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];|&()<>]/)) {
+            return substr(s, 1, i - 1)
+          }
+        }
+      }
+      return s
+    }
+    function find_unquoted_heredoc_delim(s,    i, n, c, in_sq, in_dq, arith, q, dc, delim) {
+      n = length(s); in_sq = 0; in_dq = 0; arith = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (in_sq) {
+          if (c == "\047") in_sq = 0
+        } else if (in_dq) {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\"") in_dq = 0
+        } else {
+          if (c == "\\" && i < n) { i++; continue }
+          if (c == "\047") { in_sq = 1; continue }
+          if (c == "\"") { in_dq = 1; continue }
+          if (substr(s, i, 2) == "((") { arith++; i++; continue }
+          if (arith > 0 && substr(s, i, 2) == "))") { arith--; i++; continue }
+          if (arith == 0 && substr(s, i, 2) == "<<") {
+            if (substr(s, i, 3) == "<<<") { i += 2; continue }
+            i += (substr(s, i, 3) == "<<-" ? 3 : 2)
+            while (i <= n && substr(s, i, 1) ~ /[ \t]/) i++
+            q = ""; delim = ""
+            while (i <= n) {
+              dc = substr(s, i, 1)
+              if (q == "") {
+                if (dc ~ /[ \t;&|<>()]/) break
+                if (dc == "\047" || dc == "\"") { q = dc; i++; continue }
+                if (dc == "\\" && i < n) { delim = delim substr(s, i + 1, 1); i += 2; continue }
+                delim = delim dc; i++
+              } else if (q == "\047") {
+                if (dc == "\047") q = ""; else delim = delim dc
+                i++
+              } else {
+                if (dc == "\\" && i < n && (substr(s, i + 1, 1) == "\"" || substr(s, i + 1, 1) == "\\")) {
+                  delim = delim substr(s, i + 1, 1); i += 2; continue
+                }
+                if (dc == "\"") q = ""; else delim = delim dc
+                i++
+              }
+            }
+            if (delim != "") return delim
+          }
+        }
+      }
+      return ""
+    }
     function flush_step() {
       if (in_step && step_has_if && (step_has_stage || step_has_consumer)) {
         conditional_consumer_count++
       }
       in_step = 0; in_run_block = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
-      heredoc_end = ""
+      heredoc_end = ""; heredoc_is_shell = 0
     }
     function flush_job() {
       flush_step()
@@ -233,17 +350,25 @@ gpp_audit_workflow_jobs() {
     /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
     in_jobs && /^[^ #]/ { flush_job(); in_jobs = 0; next }
     !in_jobs { next }
-    /^ {0,8}[^ #]/ { in_run_block = 0; heredoc_end = "" }
+    /^ {0,8}[^ #]/ { in_run_block = 0; heredoc_end = ""; heredoc_is_shell = 0 }
     heredoc_end != "" {
       trimmed = $0
-      sub(/^[[:space:]]+/, "", trimmed)
-      sub(/[[:space:]]+$/, "", trimmed)
+      sub(/^[ \t]+/, "", trimmed)
+      sub(/[ \t]+$/, "", trimmed)
       if (trimmed == heredoc_end) {
         heredoc_end = ""
+        heredoc_is_shell = 0
         next
       }
       if ($0 ~ /uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages|release_install_selected_host_(packages|baseline)|complete-host-installation\.php/) {
         spoof_count++
+      }
+      if (heredoc_is_shell) {
+        for (i = 1; i <= n_scripts; i++) {
+          if (scripts_arr[i] != "" && index($0, scripts_arr[i]) > 0) {
+            spoof_count++
+          }
+        }
       }
       next
     }
@@ -261,7 +386,7 @@ gpp_audit_workflow_jobs() {
       indirect_count = 0; first_indirect = 0; indirect_list = ""
       staged_pkgs = ""; installed_pkgs = ""; spoof_count = 0
       delete seen_indirect
-      heredoc_end = ""
+      heredoc_end = ""; heredoc_is_shell = 0
       next
     }
     job == "" { next }
@@ -315,8 +440,7 @@ gpp_audit_workflow_jobs() {
       next
     }
     in_step {
-      line_clean = $0
-      sub(/[[:space:]]+#.*$/, "", line_clean)
+      line_clean = strip_shell_comment($0)
       if ((in_run_block || /^      (- |[[:space:]]{2})run:[[:space:]]*/) &&
           line_clean ~ /uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages/) {
         spoof_count++
@@ -367,12 +491,10 @@ gpp_audit_workflow_jobs() {
           }
         }
       }
-      if (cmd_clean ~ /^(cat[[:space:]]+>|node([[:space:]]|$)|python3?([[:space:]]|$)|php([[:space:]]|$))/ &&
-          match(line_clean, /(^|[[:space:]>])<<-?[[:space:]]*([A-Za-z_][A-Za-z0-9_]*|\047[A-Za-z_][A-Za-z0-9_]*\047|"[A-Za-z_][A-Za-z0-9_]*")[[:space:]]*$/)) {
-        tok = substr(line_clean, RSTART, RLENGTH)
-        sub(/^[^<]*<<-?[[:space:]]*[\047"]?/, "", tok)
-        sub(/[\047"]?[[:space:]]*$/, "", tok)
-        heredoc_end = tok
+      delim = find_unquoted_heredoc_delim(line_clean)
+      if (delim != "") {
+        heredoc_end = delim
+        heredoc_is_shell = (cmd_clean ~ /^(((\/usr)?\/bin\/)?env[[:space:]]+)?((\/usr)?\/bin\/)?(bash|sh|dash|zsh|ksh|eval|exec|source|\.)([[:space:]]|$|[<>|;&])/ ? 1 : 0)
       }
     }
     END { flush_job() }
