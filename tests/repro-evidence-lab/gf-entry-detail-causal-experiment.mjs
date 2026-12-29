@@ -92,7 +92,7 @@ wpEval(`
   file_put_contents(${JSON.stringify(snapshotFile)}, wp_json_encode($snap, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 `);
 
-function restoreGppOptions() {
+function restoreGppOptions({ restoreActivePluginsOrder = false } = {}) {
   wpEval(`
     $absent = '__GPP_F03_OPTION_ABSENT__';
     $snap = json_decode(file_get_contents(${JSON.stringify(snapshotFile)}), true);
@@ -105,6 +105,9 @@ function restoreGppOptions() {
       delete_option('gpp_binding_set_lifecycle_v1');
     } else {
       update_option('gpp_binding_set_lifecycle_v1', $snap['binding'], false);
+    }
+    if (${restoreActivePluginsOrder ? 'true' : 'false'} && isset($snap['active_plugins']) && is_array($snap['active_plugins'])) {
+      update_option('active_plugins', $snap['active_plugins'], false);
     }
     if (class_exists('GravityPresentationProfiles\\\\SRWF\\\\GravityFlow\\\\PrintDossierPresentationAdapter')) {
       GravityPresentationProfiles\\SRWF\\GravityFlow\\PrintDossierPresentationAdapter::resetRuntimeCache();
@@ -435,7 +438,7 @@ try {
   try {
     wpCli(['plugin', 'activate', 'gravity-presentation-profiles']);
   } finally {
-    restoreGppOptions();
+    restoreGppOptions({ restoreActivePluginsOrder: true });
     fs.rmSync(snapshotFile, { force: true });
     await browser.close();
   }
@@ -445,7 +448,12 @@ const postInvariants = captureInvariantSnapshot();
 assert.equal(postInvariants.gpp_active, true, 'GPP was not restored to active after F-03 experiment.');
 assert.equal(postInvariants.form_sha256, baselineInvariants.form_sha256, 'Form 1 mutated during F-03 experiment.');
 assert.equal(postInvariants.entry_sha256, baselineInvariants.entry_sha256, 'Entry mutated during F-03 experiment.');
-assert.deepEqual(postInvariants.active_plugins, baselineInvariants.active_plugins, 'Active plugins drifted after F-03 experiment.');
+assert.deepEqual(
+  [...postInvariants.active_plugins].sort(),
+  [...baselineInvariants.active_plugins].sort(),
+  'Active plugins set drifted after F-03 experiment.'
+);
+assert.deepEqual(postInvariants.active_plugins, baselineInvariants.active_plugins, 'Active plugins order drifted after F-03 experiment.');
 
 for (const state of [stateA, stateB, stateC]) {
   assert.equal(state.invariants.form_sha256, baselineInvariants.form_sha256, `${state.condition}: Form hash drifted`);
