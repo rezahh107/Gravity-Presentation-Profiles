@@ -5,7 +5,12 @@ cd "$root"
 
 source scripts/validate-ci-package-sources.sh
 
-gpp_validate_ci_package_sources "$root"
+if command -v php >/dev/null 2>&1; then
+  gpp_validate_ci_package_sources "$root"
+else
+  gpp_reject_known_invalid_package_sources "$root"
+  gpp_validate_ci_package_consumers_and_triggers "$root"
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -48,4 +53,115 @@ for bad in unstaged bypass; do
   fi
 done
 
-echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true migrated_consumers_verified=true"
+# Repository-derived discovery falsifications on a full isolated mirror of .github & scripts:
+mirror="$tmp/repo-mirror"
+mkdir -p "$mirror/.github/workflows" "$mirror/scripts/release"
+cp -R "$root/.github/workflows/." "$mirror/.github/workflows/"
+cp "$root/scripts/release/smoke-zip.sh" "$mirror/scripts/release/smoke-zip.sh"
+
+# Baseline mirror must pass with 11 discovered installer consumers.
+gpp_validate_ci_package_consumers_and_triggers "$mirror"
+[[ "$GPP_DISCOVERED_CONSUMER_COUNT" == "11" ]] || {
+  echo "Expected 11 discovered consumers in baseline mirror, got $GPP_DISCOVERED_CONSUMER_COUNT" >&2
+  exit 1
+}
+
+# Negative 1: A newly added workflow consumer omitting shared staging trigger paths must be caught automatically.
+cat > "$mirror/.github/workflows/unlisted-new-consumer.yml" <<'YAML'
+name: Unlisted New Consumer
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/unlisted-new-consumer.yml'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Unlisted new consumer missing shared staging triggers unexpectedly passed." >&2
+  exit 1
+fi
+
+# Negative 2: Comment-only trigger spoofing must still be rejected.
+cat > "$mirror/.github/workflows/unlisted-new-consumer.yml" <<'YAML'
+name: Comment Spoofed Consumer
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/unlisted-new-consumer.yml'
+      # - '.github/actions/stage-host-packages/**'
+      # - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Comment-spoofed trigger coverage unexpectedly passed." >&2
+  exit 1
+fi
+
+# Positive dynamic discovery: Once all 7 shared dependencies are covered, the new consumer is discovered (consumers=12) with zero hardcoded list edit.
+cat > "$mirror/.github/workflows/unlisted-new-consumer.yml" <<'YAML'
+name: Valid Dynamically Discovered Consumer
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/unlisted-new-consumer.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+gpp_validate_ci_package_consumers_and_triggers "$mirror"
+[[ "$GPP_DISCOVERED_CONSUMER_COUNT" == "12" ]] || {
+  echo "Expected 12 discovered consumers with valid new consumer, got $GPP_DISCOVERED_CONSUMER_COUNT" >&2
+  exit 1
+}
+rm "$mirror/.github/workflows/unlisted-new-consumer.yml"
+
+# Negative 3: Indirect workflow consumer (release.yml -> smoke-zip.sh) losing .github/actions/stage-host-packages/** must fail.
+grep -v "stage-host-packages/\*\*" "$root/.github/workflows/release.yml" > "$mirror/.github/workflows/release.yml"
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Indirect release.yml consumer missing action trigger unexpectedly passed." >&2
+  exit 1
+fi
+cp "$root/.github/workflows/release.yml" "$mirror/.github/workflows/release.yml"
+
+# Negative 4: Silent removal of an established baseline consumer must fail.
+rm "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Removed baseline consumer unexpectedly passed." >&2
+  exit 1
+fi
+
+echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true"

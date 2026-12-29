@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  UPSTREAM_GF_KNOWN_ERROR,
+  isValidUpstreamGfErrorRecord,
+} from './upstream-gf-known-error.mjs';
 
 // The single authoritative inventory for the original 26 authentic Blocksy
 // qualification cases. Both the browser finalizer and the Actions gate use it.
@@ -25,7 +29,11 @@ if (EXPECTED_CASE_IDS.length !== 26 || new Set(EXPECTED_CASE_IDS).size !== 26) {
 }
 
 export const ALLOWED_UPSTREAM_EXCEPTION_SCENARIO = 'authorized-entry-navigation';
-export const ALLOWED_UPSTREAM_EXCEPTION_CODE = 'UPSTREAM_GF_KNOWN_ERROR_OBSERVED';
+export const ALLOWED_UPSTREAM_EXCEPTION_CODE = UPSTREAM_GF_KNOWN_ERROR;
+export const EXPECTED_LIMITATION_CODE = 'UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_DEFECT_ISOLATED';
+export const BOUNDED_UPSTREAM_CLAIM_BOUNDARY =
+  'BOUNDED_URL_AND_PROTECTED_DOM_WITNESS_ONLY_UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_ERROR_PRESENT';
+export const CLEAN_RUNTIME_CLAIM_BOUNDARY = 'CLEAN_NAVIGATION_AND_CLIENT_RUNTIME';
 
 export function executionIdentity(env = process.env) {
   return {
@@ -109,48 +117,189 @@ export function inspectSummaryConsistency(evidence) {
   };
 }
 
-export function inspectUpstreamExceptionBounds(evidence) {
-  if (!isPlainObject(evidence) || evidence.upstream_known_errors === undefined) {
-    return { valid: true, problems: [] };
+function documentMatchesNavigationObservations(documentValue, observations) {
+  if (!isPlainObject(observations)) return false;
+  let parsedDoc;
+  try {
+    parsedDoc = new URL(documentValue, 'http://127.0.0.1:8080');
+  } catch {
+    return false;
   }
-  if (!Array.isArray(evidence.upstream_known_errors)) {
-    return { valid: false, problems: ['Malformed upstream_known_errors record'] };
+  const docFormId = parsedDoc.searchParams.get('id');
+  const docEntryId = parsedDoc.searchParams.get('lid');
+  if (typeof observations.destination === 'string' && observations.destination.length > 0) {
+    try {
+      const dest = new URL(observations.destination);
+      if (parsedDoc.pathname !== dest.pathname ||
+          docFormId !== dest.searchParams.get('id') ||
+          docEntryId !== dest.searchParams.get('lid')) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  if (isPlainObject(observations.witness)) {
+    if (observations.witness.form_id !== undefined && String(observations.witness.form_id) !== docFormId) {
+      return false;
+    }
+    if (observations.witness.entry_id !== undefined && String(observations.witness.entry_id) !== docEntryId) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function inspectUpstreamExceptionBounds(evidence) {
+  if (!isPlainObject(evidence)) {
+    return { valid: false, problems: ['Evidence is missing or malformed'] };
   }
   const problems = [];
-  for (const item of evidence.upstream_known_errors) {
-    if (!isPlainObject(item) ||
-        item.code !== ALLOWED_UPSTREAM_EXCEPTION_CODE ||
-        item.scenario !== ALLOWED_UPSTREAM_EXCEPTION_SCENARIO ||
-        item.asset !== '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js' ||
-        typeof item.document !== 'string' ||
-        !item.document.includes('view=entry')) {
-      problems.push('Unbounded upstream known-error exception');
+  if (!Object.hasOwn(evidence, 'upstream_known_errors') || !Array.isArray(evidence.upstream_known_errors)) {
+    problems.push('Missing or malformed upstream_known_errors evidence array');
+    return { valid: false, problems };
+  }
+  if (!Object.hasOwn(evidence, 'qualification_limitations') || !Array.isArray(evidence.qualification_limitations)) {
+    problems.push('Missing or malformed qualification_limitations evidence array');
+    return { valid: false, problems };
+  }
+
+  const upstreamErrors = evidence.upstream_known_errors;
+  const limitations = evidence.qualification_limitations;
+  const cases = Array.isArray(evidence.cases) ? evidence.cases : [];
+  const navCase = cases.find(item => isPlainObject(item) && item.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO);
+  const navObs = isPlainObject(navCase?.observations) ? navCase.observations : null;
+
+  if (!navCase || !navObs) {
+    problems.push('Missing authorized-entry-navigation observations for upstream exception contract');
+  } else if (!Object.hasOwn(navObs, 'observed_upstream_known_error_count') ||
+             !isNonNegativeInt(navObs.observed_upstream_known_error_count)) {
+    problems.push('Missing or non-integer observed_upstream_known_error_count in authorized-entry-navigation');
+  } else if (navObs.observed_upstream_known_error_count !== upstreamErrors.length) {
+    problems.push(
+      `Upstream known error count mismatch: upstream_known_errors=${upstreamErrors.length}, observed_upstream_known_error_count=${navObs.observed_upstream_known_error_count}`
+    );
+  }
+
+  let referenceAssetVersion;
+  let referenceLocalHash;
+  let referenceBrowserHash;
+  const withOccurrence = [];
+  const unsequencedFingerprints = new Set();
+
+  for (let index = 0; index < upstreamErrors.length; index++) {
+    const item = upstreamErrors[index];
+    if (!isValidUpstreamGfErrorRecord(item, {
+      allowedScenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
+      requireScenario: true,
+    })) {
+      problems.push('Malformed or unbounded upstream known-error exception record');
       break;
     }
+    if (navObs && !documentMatchesNavigationObservations(item.document, navObs)) {
+      problems.push('Upstream known-error document contradicts authorized-entry-navigation destination or witness');
+      break;
+    }
+    if (index === 0) {
+      referenceAssetVersion = item.asset_version;
+      referenceLocalHash = item.local_asset_sha256;
+      referenceBrowserHash = item.browser_response_sha256;
+    } else {
+      if (item.asset_version !== referenceAssetVersion ||
+          (referenceLocalHash !== undefined && item.local_asset_sha256 !== undefined && item.local_asset_sha256 !== referenceLocalHash) ||
+          (referenceBrowserHash !== undefined && item.browser_response_sha256 !== undefined && item.browser_response_sha256 !== referenceBrowserHash)) {
+        problems.push('Contradictory asset identity across upstream known-error records');
+        break;
+      }
+    }
+    if (Object.hasOwn(item, 'occurrence')) {
+      withOccurrence.push(item.occurrence);
+    } else {
+      const fingerprint = `${item.document}|${item.line}|${item.column}|${item.asset_version ?? ''}`;
+      if (unsequencedFingerprints.has(fingerprint)) {
+        problems.push('Duplicate unsequenced upstream known-error record');
+        break;
+      }
+      unsequencedFingerprints.add(fingerprint);
+    }
   }
-  if (evidence.upstream_known_errors.length > 0) {
-    const limitations = Array.isArray(evidence.qualification_limitations)
-      ? evidence.qualification_limitations
-      : [];
-    const matchingLimitation = limitations.some(item =>
-      isPlainObject(item) &&
-      item.affected_scenario === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO &&
-      item.upstream_error_code === ALLOWED_UPSTREAM_EXCEPTION_CODE &&
-      item.clean_entry_detail_client_js_proven === false &&
-      item.upstream_known_error_not_treated_as_navigation_or_authorization_proof === true
-    );
-    if (!matchingLimitation) {
-      problems.push('Missing explicit limitation record for isolated upstream known error');
+
+  if (withOccurrence.length > 0) {
+    if (withOccurrence.length !== upstreamErrors.length) {
+      problems.push('Inconsistent occurrence numbering across upstream known-error records');
+    } else {
+      for (let i = 0; i < withOccurrence.length; i++) {
+        if (withOccurrence[i] !== i + 1) {
+          problems.push('Duplicate or non-sequential occurrence index in upstream known-error records');
+          break;
+        }
+      }
     }
-    const cases = Array.isArray(evidence.cases) ? evidence.cases : [];
-    const navCase = cases.find(item => isPlainObject(item) && item.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO);
-    if (navCase && navCase.observations?.entry_detail_client_script_clean !== false) {
-      problems.push('Upstream known error disguised as clean Entry Detail client-script execution');
+  }
+
+  if (upstreamErrors.length === 0) {
+    if (limitations.length !== 0) {
+      problems.push('Contradictory qualification_limitations present when upstream_known_errors is empty');
     }
+    if (navObs) {
+      if (navObs.entry_detail_client_script_clean !== true) {
+        problems.push('Empty upstream_known_errors contradicts entry_detail_client_script_clean!==true');
+      }
+      if (Object.hasOwn(navObs, 'claim_boundary') && navObs.claim_boundary !== CLEAN_RUNTIME_CLAIM_BOUNDARY) {
+        problems.push('Empty upstream_known_errors contradicts non-clean claim_boundary');
+      }
+    }
+  } else {
+    if (limitations.length !== 1) {
+      problems.push(
+        limitations.length === 0
+          ? 'Missing explicit limitation record for isolated upstream known error'
+          : 'Duplicate or contradictory qualification_limitations records'
+      );
+    } else {
+      const lim = limitations[0];
+      const validLimitation =
+        isPlainObject(lim) &&
+        lim.code === EXPECTED_LIMITATION_CODE &&
+        lim.affected_scenario === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO &&
+        lim.upstream_error_code === ALLOWED_UPSTREAM_EXCEPTION_CODE &&
+        Number.isInteger(lim.occurrences) &&
+        lim.occurrences === upstreamErrors.length &&
+        lim.clean_entry_detail_client_js_proven === false &&
+        lim.upstream_known_error_not_treated_as_navigation_or_authorization_proof === true &&
+        (!Object.hasOwn(lim, 'navigation_and_authorization_claim_scope') || nonempty(lim.navigation_and_authorization_claim_scope));
+      if (!validLimitation) {
+        problems.push('Malformed or contradictory qualification_limitations record (including occurrences mismatch)');
+      }
+    }
+
+    if (navObs) {
+      if (navObs.entry_detail_client_script_clean !== false) {
+        problems.push('Upstream known error disguised as clean Entry Detail client-script execution');
+      }
+      if (navObs.claim_boundary !== BOUNDED_UPSTREAM_CLAIM_BOUNDARY) {
+        problems.push('Missing or contradictory bounded claim_boundary for upstream known error');
+      }
+    }
+
     if (evidence.pageerror_negative_control?.status !== 'PASS') {
       problems.push('Missing passing pageerror negative control for isolated upstream known error');
     }
   }
+
+  if (Object.hasOwn(evidence, 'runtime_health')) {
+    const rh = evidence.runtime_health;
+    const pageErrorCount = Array.isArray(evidence.page_errors) ? evidence.page_errors.length : null;
+    const expectedClean = pageErrorCount === 0 && upstreamErrors.length === 0;
+    if (!isPlainObject(rh) ||
+        rh.upstream_known_error_count !== upstreamErrors.length ||
+        rh.unclassified_page_error_count !== pageErrorCount ||
+        rh.entry_detail_client_script_clean !== expectedClean ||
+        rh.complete_runtime_health_proven !== (expectedClean && Array.isArray(evidence.errors) && evidence.errors.length === 0)) {
+      problems.push('Contradictory runtime_health summary in qualification artifact');
+    }
+  }
+
   return { valid: problems.length === 0, problems };
 }
 
@@ -213,8 +362,25 @@ export function inspectQualificationGate(evidence, runner, options = {}) {
     failures.push('Node runner log capture exited abnormally or is missing');
   }
   if (options.stepOutcome !== 'success') failures.push('GitHub Actions Node execution step was not successful');
-  return { pass: failures.length === 0, failures, expected_count: EXPECTED_CASE_IDS.length,
-    observed_count: Array.isArray(evidence?.cases) ? evidence.cases.length : null };
+  const pass = failures.length === 0;
+  const upstreamCount = Array.isArray(evidence?.upstream_known_errors)
+    ? evidence.upstream_known_errors.length
+    : null;
+  const clientClean = pass && upstreamCount === 0;
+  return {
+    pass,
+    failures,
+    expected_count: EXPECTED_CASE_IDS.length,
+    observed_count: Array.isArray(evidence?.cases) ? evidence.cases.length : null,
+    upstream_known_error_count: upstreamCount,
+    entry_detail_client_script_clean: clientClean,
+    complete_runtime_health_proven: clientClean,
+    qualification_claim_scope: !pass
+      ? 'QUALIFICATION_FAILED'
+      : clientClean
+        ? 'APPLICATION_SCENARIOS_AND_CLEAN_CLIENT_RUNTIME'
+        : 'APPLICATION_SCENARIOS_PASSED_WITH_ISOLATED_UPSTREAM_GF_ENTRY_DETAIL_LIMITATION',
+  };
 }
 
 // Exactly the same gate is used in production CI and in falsification controls.

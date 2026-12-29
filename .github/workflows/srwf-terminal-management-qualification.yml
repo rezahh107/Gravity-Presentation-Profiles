@@ -16,6 +16,7 @@ on:
       - 'assets/css/srwf-gravity-flow-entry-detail-journey.css'
       - 'tests/cases/entry-detail-journey-presentation.php'
       - 'tests/repro-evidence-lab/srwf-terminal-management-*'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error*.mjs'
       - 'tests/repro-evidence-lab/srwf-journey-host-runtime.php'
       - 'tests/repro-evidence-lab/srwf-journey-production-setup.php'
       - 'tests/fixtures/wu21-packages/**'

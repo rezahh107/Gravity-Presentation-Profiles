@@ -22,6 +22,7 @@ on:
       - 'tests/repro-evidence-lab/print-dispatch-dependency-browser-tests.mjs'
       - 'tests/repro-evidence-lab/print-dispatch-gate-validator.mjs'
       - 'tests/repro-evidence-lab/print-dispatch-gate-validator.test.mjs'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error*.mjs'
   workflow_dispatch:
 
 permissions:
@@ -101,6 +102,7 @@ jobs:
           node --check tests/repro-evidence-lab/print-utility-ux-browser-tests.mjs
           node --check tests/repro-evidence-lab/print-dispatch-dependency-browser-tests.mjs
           node --test tests/repro-evidence-lab/print-dispatch-gate-validator.test.mjs
+          node --test tests/repro-evidence-lab/upstream-gf-known-error.test.mjs
 
       - name: Install exact WordPress runtime
         shell: bash

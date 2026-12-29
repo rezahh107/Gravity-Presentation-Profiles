@@ -108,7 +108,7 @@ foreach ( $iterator as $file_info ) {
         if ( false !== stripos( $line, 'iframe' ) ) {
             $record['iframe_lines'][] = $line_number;
         }
-        if ( preg_match( '/\.(?:on|one)\s*\(\s*[\'\"]load[\'\"]|addEventListener\s*\(\s*[\'\"]load[\'\"]|\.load\s*\(/i', $line ) ) {
+        if ( preg_match( '/\.onload\b|\.(?:on|one)\s*\(\s*[\'\"]load[\'\"]|addEventListener\s*\(\s*[\'\"]load[\'\"]|\.load\s*\(/i', $line ) ) {
             $record['load_lines'][] = $line_number;
         }
         if ( preg_match( '/\.print\s*\(/', $line ) ) {
@@ -128,8 +128,10 @@ $definition_files = array_values( array_filter( $print_page_files, static functi
 $action_files = array_values( array_filter( $source_files, static function ( $file ) {
     return ! empty( $file['native_action_lines'] );
 } ) );
-$iframe_in_print_page_files = array_values( array_filter( $print_page_files, static function ( $file ) {
-    return ! empty( $file['iframe_lines'] );
+$iframe_in_print_page_files = array_values( array_filter( $definition_files, static function ( $file ) {
+    return ! empty( $file['iframe_lines'] )
+        && ! empty( $file['load_lines'] )
+        && ! empty( $file['browser_print_lines'] );
 } ) );
 
 $hard_gates = array(

@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/wu21-repro-evidence-lab.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
       - 'tests/repro-evidence-lab/**'
       - 'tests/visual-regression/**'
       - 'tests/fixtures/owner-visual/PersianGravity-Visual-Reference-Final.html'
@@ -608,6 +612,13 @@ jobs:
           test -s "$WU21_ARTIFACT_DIR/inbox-mixed-readiness-php.json"
           node tests/repro-evidence-lab/inbox-mixed-readiness-browser.mjs
           test -s "$WU21_ARTIFACT_DIR/inbox-mixed-readiness-browser.json"
+
+      - name: Verify WU11 native-first AG Grid host runtime contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/repro-evidence-lab/wu11-ag-grid-host-contract.mjs
+          test -s "$WU21_ARTIFACT_DIR/wu17-wu11-ag-grid-host-contract.json"
 
       - name: Publish Inbox visual diagnostic summary
         if: always()

@@ -39,4 +39,10 @@ Change only the manifest rows, in a pull request:
 
 An admitted package must be an unaltered publisher distribution. Matching a recorded hash proves which bytes ran, not that they are genuine. A package that forges license responses, embeds license keys or redirects updates is not admissible, whatever its hash.
 
-The `print-utility-ux`, `wu10-entry-constrained-geometry`, `srwf-terminal-management-qualification` and `blocksy-free-inbox-smoke` workflows also install and test the `selected_packages` recorded in `manifest.json` (including on pull requests that change `tests/fixtures/wu21-packages/**`), though they remain supplementary pull-request workflows rather than among the seven release qualifications.
+The `print-utility-ux`, `wu10-entry-constrained-geometry`, `srwf-terminal-management-qualification` and `blocksy-free-inbox-smoke` workflows also install and test the `selected_packages` recorded in `manifest.json` (including on pull requests that change `tests/fixtures/wu21-packages/**` or any shared host-staging dependency), though they remain supplementary pull-request workflows rather than among the seven release qualifications.
+
+## Compatibility floor vs. selected host qualification
+
+Running CI through `release_install_selected_host_packages` qualifies the exact `selected_packages` versions currently recorded in `tests/fixtures/wu21-packages/manifest.json` (currently Gravity Forms `3.3.0` and Gravity Flow `3.1.3`) and verifies via `verify-wu21-package-fixtures.php` that each selected version meets or exceeds the declared minimum floor in `release/compatibility.json` (`gravity_forms_min: 3.1.1.1`, `gravity_flow_min: 3.1.0`).
+
+Selected-package success does **not** constitute an independent runtime execution witness on the older minimum-floor releases (`3.1.1.1` / `3.1.0`), whose historical non-publisher archives remain quarantined and absent from the repository. Direct runtime re-qualification of a minimum-floor host version requires staging an unaltered `PUBLISHER_DISTRIBUTION` archive for that floor version and invoking `release_install_selected_host_baseline`.

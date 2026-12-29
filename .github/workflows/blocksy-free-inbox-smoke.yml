@@ -35,6 +35,7 @@ on:
       - 'tests/repro-evidence-lab/blocksy-qualification-completeness-falsification.mjs'
       - 'tests/repro-evidence-lab/upstream-gf-known-error.mjs'
       - 'tests/repro-evidence-lab/upstream-gf-known-error.test.mjs'
+      - 'tests/repro-evidence-lab/gf-entry-detail-causal-experiment.mjs'
       - 'tests/repro-evidence-lab/inbox-mixed-readiness-fixture.php'
       - 'tests/repro-evidence-lab/inbox-mixed-readiness-browser.mjs'
       # Cross-surface qualification must re-exercise the original 26-case Inbox
@@ -379,6 +380,13 @@ jobs:
           test -s "$WU21_ARTIFACT_DIR/inbox-mixed-readiness-php.json"
           node tests/repro-evidence-lab/inbox-mixed-readiness-browser.mjs
           test -s "$WU21_ARTIFACT_DIR/inbox-mixed-readiness-browser.json"
+
+      - name: Execute controlled three-state Entry Detail script causal comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/repro-evidence-lab/gf-entry-detail-causal-experiment.mjs
+          test -s "$WU21_ARTIFACT_DIR/gf-entry-detail-causal-experiment.json"
 
       - name: Upload authentic smoke evidence
         if: always()

@@ -923,8 +923,19 @@ try {
     await journeyAdmin.close();
     await journeyViewer.close();
   }
+  await pageErrors.flush();
   pageErrors.assertClean();
-  checks.push('no_page_javascript_exceptions');
+  checks.push(
+    pageErrors.known.length === 0
+      ? 'no_page_javascript_exceptions'
+      : 'no_unclassified_page_javascript_exceptions_with_isolated_upstream_gf_limitation'
+  );
+  report.client_script_health = {
+    unclassified_page_error_count: pageErrors.fatal.length,
+    upstream_known_error_count: pageErrors.known.length,
+    entry_detail_client_script_clean: pageErrors.fatal.length === 0 && pageErrors.known.length === 0,
+    complete_client_runtime_clean: pageErrors.fatal.length === 0 && pageErrors.known.length === 0,
+  };
   report.pageerror_negative_control = await provePageErrorGateStaysFatal(context, detail, 'WU21_INSTALLED_ZIP_INBOX2');
   checks.push('other_page_javascript_exceptions_stay_fatal');
   if(retainedDetailFailure) throw retainedDetailFailure;

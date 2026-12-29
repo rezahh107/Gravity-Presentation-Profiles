@@ -4,9 +4,14 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  PRINT_HOST_SEAM_GATE_SPECS,
+  PRINT_QUALIFICATION_GATE_SPECS,
+  computePrintQualificationGatesFromEvidence,
   evaluatePrintHostSeamGates,
+  evaluatePrintQualificationArtifact,
   evaluatePrintQualificationHardGates,
 } from './print-dispatch-gate-validator.mjs';
+import { createPageErrorObserver } from './upstream-gf-known-error.mjs';
 
 const require = createRequire(import.meta.url);
 const playwrightVersion = require('playwright/package.json').version;
@@ -60,7 +65,7 @@ async function login(page) {
   ]);
 }
 async function newAuthenticatedPage(context) {
-  const page = await context.newPage();
+  const page = pageErrorObserver.attach(await context.newPage());
   await login(page);
   await page.goto(entryUrl, { waitUntil: 'networkidle' });
   const button = page.locator(buttonSelector);
@@ -110,6 +115,7 @@ async function installFrameProbe(page, targetHref) {
 }
 function attachPrintRequestRecorder(page, targetHref) {
   const records = [];
+  const statuses = [];
   const handler = request => {
     try {
       const url = new URL(request.url());
@@ -124,8 +130,24 @@ function attachPrintRequestRecorder(page, targetHref) {
       }
     } catch {}
   };
+  const responseHandler = response => {
+    try {
+      const url = new URL(response.url());
+      if (sameHref(url.href, targetHref)) {
+        statuses.push(response.status());
+      }
+    } catch {}
+  };
   page.on('request', handler);
-  return { records, detach: () => page.off('request', handler) };
+  page.on('response', responseHandler);
+  return {
+    records,
+    statuses,
+    detach: () => {
+      page.off('request', handler);
+      page.off('response', responseHandler);
+    },
+  };
 }
 async function readClientSignals(page) {
   return page.evaluate(() => ({
@@ -135,6 +157,10 @@ async function readClientSignals(page) {
   }));
 }
 
+const pageErrorObserver = createPageErrorObserver(
+  'WU12_PRINT_DISPATCH_DEPENDENCY',
+  error => String(error?.stack || error).slice(0, 1600)
+);
 const browser = await chromium.launch({ headless: true });
 const chromiumVersion = browser.version();
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -220,6 +246,10 @@ await test('WU12-DISPATCH-001', 'authentic pinned Entry Detail uses native print
   if (request.method !== 'GET' || request.action !== 'gravityflow_print_entries' || request.lid !== String(item.entry_id) || request.presentation !== 'dossier') {
     throw new Error(`Native request semantics changed: ${JSON.stringify(request)}`);
   }
+  const nativeResponseStatus = requestRecorder.statuses[0] ?? null;
+  if (nativeResponseStatus !== 200) {
+    throw new Error(`Expected HTTP 200 from native Print endpoint, observed ${nativeResponseStatus}.`);
+  }
   if (!signals.frameProbe || signals.frameProbe.matchingAdded < 1 || signals.frameProbe.matchingLoads < 1) {
     throw new Error(`Matching native Print iframe handoff not observed: ${JSON.stringify(signals.frameProbe)}`);
   }
@@ -233,6 +263,7 @@ await test('WU12-DISPATCH-001', 'authentic pinned Entry Detail uses native print
     print_page_invocations: dispatches.length,
     print_page_argument: new URL(dispatches[0][0]).href,
     native_requests: requestRecorder.records,
+    native_response_status: nativeResponseStatus,
     matching_iframes_created: signals.frameProbe.matchingAdded,
     matching_iframe_loads: signals.frameProbe.matchingLoads,
     unrelated_iframe_did_not_release_busy: true,
@@ -354,6 +385,7 @@ await test('WU12-DISPATCH-003', 'native printPage exception releases Busy withou
   };
 });
 
+await pageErrorObserver.flush();
 await browser.close();
 
 const browserResult = {
@@ -365,13 +397,15 @@ const browserResult = {
     chromium: chromiumVersion,
   },
   expected_native_print_url: new URL(expectedPrintUrl).href,
+  page_errors: pageErrorObserver.fatal,
+  upstream_known_errors: pageErrorObserver.known,
   results,
 };
 fs.writeFileSync(path.join(artifactDir, 'print-dispatch-dependency-browser-results.json'), JSON.stringify(browserResult, null, 2) + '\n');
 
 const failed = results.filter(result => result.status === 'FAIL');
-if (failed.length) {
-  console.error(JSON.stringify({ failed }, null, 2));
+if (failed.length || pageErrorObserver.fatal.length) {
+  console.error(JSON.stringify({ failed, page_errors: pageErrorObserver.fatal }, null, 2));
   process.exit(1);
 }
 
@@ -387,28 +421,24 @@ const authResult = byId(wu19, 'WU19-BROWSER-005');
 
 const hostSeamGateVerdict = evaluatePrintHostSeamGates(hostSeam);
 
-const hardGates = {
-  exact_repo_head_captured: /^[0-9a-f]{40}$/.test(repoHead),
-  pinned_host_seam_source_observed: hostSeamGateVerdict.valid,
-  authentic_print_page_available_and_invoked_once: nativeResult?.status === 'PASS' && nativeResult.details?.print_page_invocations === 1,
-  exact_native_request_identity_preserved: nativeResult?.status === 'PASS' && nativeResult.details?.native_requests?.length === 1,
-  matching_iframe_creation_and_load_observed: nativeResult?.status === 'PASS' && nativeResult.details?.matching_iframes_created >= 1 && nativeResult.details?.matching_iframe_loads >= 1,
-  unrelated_iframe_does_not_release_busy: nativeResult?.status === 'PASS' && nativeResult.details?.unrelated_iframe_did_not_release_busy === true,
-  duplicate_activation_guarded: nativeResult?.status === 'PASS' && nativeResult.details?.duplicate_activation_blocked === true,
-  native_iframe_reaches_browser_print_handoff: nativeResult?.status === 'PASS' && nativeResult.details?.native_frame_browser_print_handoffs >= 1,
-  gpp_parent_does_not_call_window_print: nativeResult?.status === 'PASS' && nativeResult.details?.parent_window_print_calls === 0,
-  fallback_same_url_single_dispatch: fallbackResult?.status === 'PASS' && fallbackResult.details?.window_open_calls === 1 && fallbackResult.details?.url_preserved === true,
-  fallback_has_no_parallel_iframe_or_browser_print_state_machine: fallbackResult?.status === 'PASS' && fallbackResult.details?.matching_parent_iframes_created === 0 && fallbackResult.details?.parent_window_print_calls === 0,
-  native_exception_releases_without_fallback_or_retry: exceptionResult?.status === 'PASS' && exceptionResult.details?.busy_released === true && exceptionResult.details?.fallback_calls === 0 && exceptionResult.details?.auto_retry === false,
-  bounded_timeout_recovery_without_retry: timeoutResult?.status === 'PASS' && timeoutResult.details?.auto_retry === false,
-  native_authorization_rechecked_on_print_request: authResult?.status === 'PASS' && authResult.details?.fresh_print_denied === true && authResult.details?.gpp_composer_executed === false,
+const observedPaths = {
+  native_print_page: nativeResult,
+  print_page_unavailable_fallback: fallbackResult,
+  print_page_exception: exceptionResult,
+  bounded_timeout_recovery: timeoutResult,
+  authorization_recheck: authResult,
 };
 
+const hardGates = computePrintQualificationGatesFromEvidence(
+  {
+    repository: { head: repoHead },
+    host_seam: hostSeam.host_seam,
+    observed_paths: observedPaths,
+  },
+  { hostSeam }
+);
+
 const qualificationHardGateVerdict = evaluatePrintQualificationHardGates(hardGates);
-const hardGateValidationProblems = [
-  ...hostSeamGateVerdict.problems,
-  ...qualificationHardGateVerdict.problems,
-];
 
 const qualification = {
   schema: 'GPP_WU12_PRINT_DISPATCH_QUALIFICATION_V1',
@@ -425,16 +455,16 @@ const qualification = {
     chromium: chromiumVersion,
   },
   host_seam: hostSeam.host_seam,
-  observed_paths: {
-    native_print_page: nativeResult,
-    print_page_unavailable_fallback: fallbackResult,
-    print_page_exception: exceptionResult,
-    bounded_timeout_recovery: timeoutResult,
-    authorization_recheck: authResult,
+  observed_paths: observedPaths,
+  page_errors: pageErrorObserver.fatal,
+  upstream_known_errors: pageErrorObserver.known,
+  gate_traceability: {
+    host_seam_gates: PRINT_HOST_SEAM_GATE_SPECS,
+    qualification_gates: PRINT_QUALIFICATION_GATE_SPECS,
   },
   hard_gates: hardGates,
-  hard_gate_validation_problems: hardGateValidationProblems,
-  hard_gate_result: hostSeamGateVerdict.valid && qualificationHardGateVerdict.valid ? 'PASS' : 'FAIL',
+  hard_gate_validation_problems: [],
+  hard_gate_result: 'FAIL',
   classifications: {
     native_print_page: {
       classification: 'REQUIRED_FOR_PINNED_RUNTIME',
@@ -477,8 +507,24 @@ const qualification = {
   ],
 };
 
+const artifactVerdict = evaluatePrintQualificationArtifact(qualification, { hostSeam });
+qualification.hard_gate_validation_problems = [
+  ...new Set([
+    ...hostSeamGateVerdict.problems,
+    ...qualificationHardGateVerdict.problems,
+    ...artifactVerdict.problems,
+  ]),
+];
+qualification.hard_gate_result =
+  hostSeamGateVerdict.valid && qualificationHardGateVerdict.valid && artifactVerdict.valid
+    ? 'PASS'
+    : 'FAIL';
+
 if (qualification.hard_gate_result !== 'PASS') {
-  console.error(JSON.stringify({ hard_gates: hardGates }, null, 2));
+  console.error(JSON.stringify({
+    hard_gates: hardGates,
+    problems: qualification.hard_gate_validation_problems,
+  }, null, 2));
   process.exit(1);
 }
 fs.writeFileSync(path.join(artifactDir, 'print-dispatch-dependency-qualification.json'), JSON.stringify(qualification, null, 2) + '\n');

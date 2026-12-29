@@ -6,6 +6,10 @@ The project follows Semantic Versioning for production releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Development tooling only: run supplementary and qualification CI suites against the selected host packages, enforce fail-closed Blocksy and Print qualification evidence contracts with HTTP script SHA-256 provenance, repair and wire the Native-First WU11 AG Grid host probe, and derive shared host-staging workflow invalidation from repository consumers. No change to runtime plugin behavior.
+
 ## [0.7.2] - 2026-12-27
 
 ### Changed

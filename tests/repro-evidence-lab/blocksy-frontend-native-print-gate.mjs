@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { UPSTREAM_GF_KNOWN_ERROR } from './upstream-gf-known-error.mjs';
+import {
+  UPSTREAM_GF_KNOWN_ERROR,
+  isValidUpstreamGfErrorRecord,
+} from './upstream-gf-known-error.mjs';
 
 const root = process.env.WU21_ARTIFACT_DIR;
 if (!root) throw new Error('Exact-head journey artifact directory missing.');
@@ -24,7 +27,22 @@ function verify(d) {
   assert.ok(d.results.every(r => r.status === 'PASS' && r.details && !r.error));
   assert.deepEqual(d.page_errors, []);
   assert.ok(Array.isArray(d.upstream_known_errors) &&
-    d.upstream_known_errors.every(error => error.code === UPSTREAM_GF_KNOWN_ERROR));
+    d.upstream_known_errors.every(error => isValidUpstreamGfErrorRecord(error)));
+  assert.ok(Array.isArray(d.qualification_limitations));
+  if (d.upstream_known_errors.length > 0) {
+    assert.equal(d.qualification_limitations.length, 1);
+    assert.equal(d.qualification_limitations[0]?.code, 'UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_DEFECT_ISOLATED');
+    assert.equal(d.qualification_limitations[0]?.upstream_error_code, UPSTREAM_GF_KNOWN_ERROR);
+    assert.equal(d.qualification_limitations[0]?.occurrences, d.upstream_known_errors.length);
+    assert.equal(d.qualification_limitations[0]?.clean_entry_detail_client_js_proven, false);
+  } else {
+    assert.deepEqual(d.qualification_limitations, []);
+  }
+  assert.ok(d.client_script_health && typeof d.client_script_health === 'object');
+  assert.equal(d.client_script_health.unclassified_page_error_count, d.page_errors.length);
+  assert.equal(d.client_script_health.upstream_known_error_count, d.upstream_known_errors.length);
+  assert.equal(d.client_script_health.entry_detail_client_script_clean, d.upstream_known_errors.length === 0);
+  assert.equal(d.client_script_health.complete_runtime_health_proven, d.upstream_known_errors.length === 0);
   assert.equal(d.pageerror_negative_control?.status, 'PASS');
   const positive = d.results[0].details;
   const negative = d.results[1].details;
@@ -58,7 +76,8 @@ function verify(d) {
 verify(data);
 
 // Falsification: a forged PASS must not compensate for missing/duplicate or
-// skipped cases, absent native HTTP evidence, or absent explicit host denial.
+// skipped cases, absent native HTTP evidence, absent explicit host denial, or
+// malformed upstream known-error records.
 const mutations = [
   d => d.results.pop(),
   d => d.results[1] = structuredClone(d.results[0]),
@@ -69,7 +88,13 @@ const mutations = [
   d => d.results[1].details.native_session_verified = false,
   d => d.page_errors.push('unrelated page error'),
   d => d.upstream_known_errors.push({ code: 'OTHER' }),
+  d => d.upstream_known_errors.push({ code: UPSTREAM_GF_KNOWN_ERROR, asset: '/wp-content/plugins/evil/bad.js' }),
   d => delete d.upstream_known_errors,
+  d => {
+    if (d.qualification_limitations.length > 0) d.qualification_limitations[0].occurrences += 1;
+    else d.qualification_limitations.push({ code: 'FORGED' });
+  },
+  d => { d.client_script_health.entry_detail_client_script_clean = !d.client_script_health.entry_detail_client_script_clean; },
   d => d.pageerror_negative_control.status = 'NOT_RUN',
 ];
 for (const mutate of mutations) {

@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createPageErrorObserver } from './upstream-gf-known-error.mjs';
 
 const baseUrl = process.env.WU21_BASE_URL || 'http://127.0.0.1:8080';
 const artifactDir = process.env.WU21_ARTIFACT_DIR;
@@ -193,7 +194,11 @@ async function restartApprovedThroughNativeAdmin(page, entryId) {
 
 const browser = await chromium.launch({ headless:true });
 const context = await browser.newContext({ viewport:{ width:1280, height:900 } });
-const page = await context.newPage();
+const pageErrors = createPageErrorObserver(
+  'SRWF_TERMINAL_MANAGEMENT',
+  error => String(error?.stack || error).slice(0, 1600)
+);
+const page = pageErrors.attach(await context.newPage());
 const result = {
   schema_version: '2.1.0',
   scope: 'QUALIFICATION_AND_PRODUCTION_REGRESSION',
@@ -203,6 +208,9 @@ const result = {
   negative_control: null,
   frontend_terminal: null,
   native_mutation: null,
+  page_errors: pageErrors.fatal,
+  upstream_known_errors: pageErrors.known,
+  client_script_health: null,
 };
 
 try {
@@ -237,7 +245,16 @@ try {
   result.frontend_terminal = { entry_id:entries.rejected, first:firstFrontend, reloaded:reloadFrontend };
 
   result.native_mutation = await restartApprovedThroughNativeAdmin(page, entries.approved);
+  await pageErrors.flush();
+  pageErrors.assertClean('Uncaught browser page error during terminal management qualification.');
 } finally {
+  await pageErrors.flush().catch(() => {});
+  result.client_script_health = {
+    unclassified_page_error_count: pageErrors.fatal.length,
+    upstream_known_error_count: pageErrors.known.length,
+    entry_detail_client_script_clean: pageErrors.fatal.length === 0 && pageErrors.known.length === 0,
+    complete_client_runtime_clean: pageErrors.fatal.length === 0 && pageErrors.known.length === 0,
+  };
   await browser.close();
   fs.writeFileSync(
     `${artifactDir}/srwf-terminal-management-discovery-browser.json`,
