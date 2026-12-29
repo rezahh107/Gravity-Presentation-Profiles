@@ -55,18 +55,32 @@ async function test(id, name, fn) {
     record(id, name, 'FAIL', { error: String(error?.stack || error).slice(0, 10000) });
   }
 }
-async function login(page) {
-  await page.goto(`${baseUrl}/wp-login.php`, { waitUntil: 'domcontentloaded' });
-  await page.fill('#user_login', 'bootstrap_admin');
-  await page.fill('#user_pass', ['wu21', 'bootstrap', 'pass', '2026'].join('-'));
-  await Promise.all([
-    page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
-    page.click('#wp-submit'),
-  ]);
+let contextAuthenticated = false;
+async function ensureContextAuthenticated(context) {
+  if (contextAuthenticated) return;
+  const authPage = await context.newPage();
+  try {
+    await authPage.goto(
+      `${baseUrl}/wp-login.php?redirect_to=${encodeURIComponent(entryUrl)}`,
+      { waitUntil: 'networkidle' }
+    );
+    await authPage.fill('#user_login', 'bootstrap_admin');
+    await authPage.fill('#user_pass', ['wu21', 'bootstrap', 'pass', '2026'].join('-'));
+    await Promise.all([
+      authPage.waitForNavigation({ waitUntil: 'networkidle' }),
+      authPage.click('#wp-submit'),
+    ]);
+    if (new URL(authPage.url()).pathname.endsWith('/wp-login.php')) {
+      throw new Error('Authentication failed for bootstrap_admin.');
+    }
+    contextAuthenticated = true;
+  } finally {
+    await authPage.close();
+  }
 }
 async function newAuthenticatedPage(context) {
+  await ensureContextAuthenticated(context);
   const page = pageErrorObserver.attach(await context.newPage());
-  await login(page);
   await page.goto(entryUrl, { waitUntil: 'networkidle' });
   const button = page.locator(buttonSelector);
   if (await button.count() !== 1) throw new Error('Authentic Entry Detail Print utility missing.');

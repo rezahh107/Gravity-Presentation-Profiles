@@ -112,7 +112,39 @@ function restoreGppOptions() {
   `);
 }
 
-function enablePrintUtilityWithoutFormOrEntryMutation() {
+function disablePrintUtilityWithoutFormOrEntryMutation() {
+  const status = JSON.parse(wpEval(`
+    use GravityPresentationProfiles\\SRWF\\GravityFlow\\PrintDossierPresentationAdapter;
+    use GravityPresentationProfiles\\SRWF\\GravityFlow\\PrintDossierRuntime;
+
+    $opt = get_option('gpp_visual_package_lifecycle_v1');
+    if (is_array($opt) && isset($opt['activations']['print.dossier'])) {
+      unset($opt['activations']['print.dossier']);
+      update_option('gpp_visual_package_lifecycle_v1', $opt, false);
+    }
+    PrintDossierPresentationAdapter::resetRuntimeCache();
+    $entry = GFAPI::get_entry(${entryId});
+    echo wp_json_encode(array(
+      'print_utility_available' => PrintDossierRuntime::utilityAvailable($entry),
+    ));
+  `));
+  assert.equal(status.print_utility_available, false, 'Condition A failed to disable Print Utility.');
+}
+
+function ensurePrintUtilityEnabledWithoutFormOrEntryMutation() {
+  restoreGppOptions();
+  const initial = JSON.parse(wpEval(`
+    use GravityPresentationProfiles\\SRWF\\GravityFlow\\PrintDossierPresentationAdapter;
+    use GravityPresentationProfiles\\SRWF\\GravityFlow\\PrintDossierRuntime;
+    PrintDossierPresentationAdapter::resetRuntimeCache();
+    $entry = GFAPI::get_entry(${entryId});
+    echo wp_json_encode(array(
+      'print_utility_available' => PrintDossierRuntime::utilityAvailable($entry),
+    ));
+  `));
+  if (initial.print_utility_available === true) {
+    return;
+  }
   const status = JSON.parse(wpEval(`
     use GravityPresentationProfiles\\Core\\Lifecycle\\BindingSetLifecycle;
     use GravityPresentationProfiles\\Core\\Lifecycle\\EvidenceReferenceGate;
@@ -371,8 +403,9 @@ let stateA;
 let stateB;
 let stateC;
 try {
-  // Condition A: GPP active, Print Utility disabled (default WU21 Blocksy fixture state).
+  // Condition A: GPP active, Print Utility disabled (temporarily deactivate only print.dossier surface).
   restoreGppOptions();
+  disablePrintUtilityWithoutFormOrEntryMutation();
   stateA = await observeCondition(
     browser,
     'A_GPP_ACTIVE_PRINT_UTILITY_DISABLED',
@@ -381,7 +414,7 @@ try {
   );
 
   // Condition B: GPP active, Print Utility enabled on the identical Form 1 & Entry.
-  enablePrintUtilityWithoutFormOrEntryMutation();
+  ensurePrintUtilityEnabledWithoutFormOrEntryMutation();
   stateB = await observeCondition(
     browser,
     'B_GPP_ACTIVE_PRINT_UTILITY_ENABLED',
