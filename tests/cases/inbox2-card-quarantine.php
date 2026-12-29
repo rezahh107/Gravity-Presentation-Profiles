@@ -8,6 +8,11 @@ namespace GravityPresentationProfiles\SRWF\GravityFlow {
 	function header( $string, $replace = true ) {
 		unset( $string, $replace );
 	}
+
+	function error_log( $message ) {
+		$GLOBALS['gpp_q_error_logs'][] = (string) $message;
+		return true;
+	}
 }
 
 namespace Elementor\Modules\AtomicWidgets\Elements\Base {
@@ -39,6 +44,7 @@ namespace Elementor {
 }
 
 namespace {
+	use GravityPresentationProfiles\Core\Diagnostics\RuntimeDiagnostics;
 	use GravityPresentationProfiles\Elementor\Inbox2AtomicIntegration;
 	use GravityPresentationProfiles\SRWF\GravityFlow\Inbox2Shortcode;
 
@@ -284,6 +290,23 @@ namespace {
 
 	function nocache_headers() {}
 
+	function do_action( $hook, ...$args ) {
+		$GLOBALS['gpp_q_actions'][] = array(
+			'hook' => $hook,
+			'args' => $args,
+		);
+	}
+
+	function get_transient( $key ) {
+		return array_key_exists( $key, $GLOBALS['gpp_q_transients'] ) ? $GLOBALS['gpp_q_transients'][ $key ] : false;
+	}
+
+	function set_transient( $key, $value, $expiration = 0 ) {
+		unset( $expiration );
+		$GLOBALS['gpp_q_transients'][ $key ] = $value;
+		return true;
+	}
+
 	function wp_send_json_success( $data = null, $status_code = null ) {
 		throw new GppTestJsonResponse(
 			array( 'success' => true, 'data' => $data ),
@@ -346,6 +369,10 @@ namespace {
 			array( 'field' => 'nid', 'displayKey' => 'native_nid' ),
 			array( 'field' => 'grade', 'displayKey' => 'native_grade' ),
 		);
+		$GLOBALS['gpp_q_error_logs'] = array();
+		$GLOBALS['gpp_q_actions']    = array();
+		$GLOBALS['gpp_q_transients'] = array();
+		RuntimeDiagnostics::resetSurface( 'gravity_flow.inbox' );
 	};
 
 	$detail_url = static function ( $entry_id ) {
@@ -547,6 +574,140 @@ namespace {
 	gpp_assert_same( 'student_name,national_id,school_grade', $multi_cards[202]['invalid_fields'], 'All three missing/invalid fields must be tracked.' );
 	gpp_assert_true( false !== strpos( (string) $multi_cards[202]['warning_text'], 'فیلدهای ناقص یا نامعتبر: نام دانش‌آموز، کد ملی، مدرسه/پایه.' ), 'Three-field warning must list all three fields.' );
 
+	// 2b. Single-row missing native display key must quarantine only the affected card.
+	$reset_fixtures(
+		array(
+			$make_entry( 301, '2026-01-01 10:00:00' ),
+			$make_entry( 302, '2026-01-01 10:05:00' ),
+		),
+		array(
+			$make_task( 301, 'علی رضایی', '0011111111', 'دهم' ),
+			array(
+				'id'           => '302',
+				'native_name'  => 'سارا احمدی',
+				'native_grade' => 'یازدهم',
+				'url_entry'    => $detail_url( 302 ),
+			),
+		)
+	);
+	$missing_rows = $read_once->invoke( null, array( 'form_id' => 17, 'native_page_id' => 8 ) );
+	gpp_assert_same( false, is_wp_error( $missing_rows ), 'Single-row missing display key must not fail the whole snapshot.' );
+	gpp_assert_same( 2, count( $missing_rows ), 'Both rows must be preserved when one lacks a display key.' );
+	gpp_assert_same( false, $missing_rows[0]['quarantined'], 'Healthy row must not be quarantined.' );
+	gpp_assert_same( true, $missing_rows[1]['quarantined'], 'Row missing display key must be quarantined.' );
+	gpp_assert_same( array( 'national_id' ), $missing_rows[1]['invalid_fields'], 'Missing key field must be tracked in invalid_fields.' );
+	gpp_assert_same( array( 'national_id' ), $missing_rows[1]['missing_key_fields'], 'Missing key field must be tracked in missing_key_fields.' );
+	gpp_assert_same( false, array_key_exists( 'national_id', $missing_rows[1]['cells'] ), 'Missing display key must be absent from cells.' );
+
+	$missing_html  = Inbox2Shortcode::render( array( 'form' => '17', 'native_page' => '8' ) );
+	$missing_ajax  = $call_ajax_read( 50 );
+	$missing_atom  = $call_ajax_read( 60, $atomic_element_id );
+	gpp_assert_same( 200, $missing_ajax->status, 'Shortcode ajaxRead must return 200 for single-row missing display key.' );
+	gpp_assert_same( 2, $missing_ajax->payload['data']['count'], 'Shortcode ajaxRead must keep both rows.' );
+	gpp_assert_same( 200, $missing_atom->status, 'Atomic ajaxRead must return 200 for single-row missing display key.' );
+	gpp_assert_same( 2, $missing_atom->payload['data']['count'], 'Atomic ajaxRead must keep both rows.' );
+	foreach ( array( 'render' => $missing_html, 'shortcode_ajax' => $missing_ajax->payload['data']['html'], 'atomic_ajax' => $missing_atom->payload['data']['html'] ) as $surface => $html ) {
+		$cards = $parse_cards( $html );
+		gpp_assert_same( array( 301, 302 ), array_keys( $cards ), $surface . ': both cards must render for single-row missing key.' );
+		gpp_assert_same( '', $cards[301]['quarantined'], $surface . ': healthy card must stay unquarantined.' );
+		gpp_assert_same( 'true', $cards[302]['quarantined'], $surface . ': missing-key card must be quarantined.' );
+		gpp_assert_same( 'نامشخص', $cards[302]['national_id'], $surface . ': missing national_id must display placeholder.' );
+		gpp_assert_true( false !== strpos( (string) $cards[302]['warning_text'], 'مقدار این فیلد از سامانه دریافت نشد: کد ملی.' ), $surface . ': missing-key warning must blame producer/system.' );
+		gpp_assert_true( false !== strpos( (string) $cards[302]['warning_text'], 'مشاهدهٔ اطلاعات کامل' ), $surface . ': missing-key warning must direct user to view full info.' );
+		gpp_assert_same( false, strpos( (string) $cards[302]['warning_text'], 'اصلاح' ), $surface . ': missing-key warning must not tell user to edit entry.' );
+		gpp_assert_same( false, strpos( (string) $cards[302]['warning_text'], 'ناقص یا نامعتبر' ), $surface . ': missing-key warning must not label producer absence as invalid value.' );
+	}
+	gpp_assert_same( 1, count( $GLOBALS['gpp_q_error_logs'] ), 'Repeated reads with same missing key must be throttled to one error_log line.' );
+	$log_line = $GLOBALS['gpp_q_error_logs'][0];
+	gpp_assert_true( false !== strpos( $log_line, 'form_id=17' ), 'Log must include form_id.' );
+	gpp_assert_true( false !== strpos( $log_line, 'total_rows=2' ), 'Log must include total_rows.' );
+	gpp_assert_true( false !== strpos( $log_line, 'national_id(column=nid,display_key=native_nid,affected=1/2)' ), 'Log must include schema field and affected/total counts.' );
+	foreach ( array( 'علی رضایی', 'سارا احمدی', '0011111111', '301', '302' ) as $pii ) {
+		gpp_assert_same( false, strpos( $log_line, $pii ), 'Aggregate diagnostic log must not contain PII or entry identifiers: ' . $pii );
+	}
+	$missing_actions = array_values( array_filter( $GLOBALS['gpp_q_actions'], static function ( $item ) {
+		return 'gpp_inbox2_missing_display_keys' === $item['hook'];
+	} ) );
+	gpp_assert_true( ! empty( $missing_actions ), 'Structured action hook must fire for missing display keys.' );
+	gpp_assert_same( array(
+		'form_id'      => 17,
+		'total_rows'   => 2,
+		'missing_keys' => array(
+			array(
+				'field'         => 'national_id',
+				'column_id'     => 'nid',
+				'display_key'   => 'native_nid',
+				'affected_rows' => 1,
+			),
+		),
+	), $missing_actions[0]['args'][0], 'Structured action payload must contain only aggregate schema stats.' );
+	$diag_snap = RuntimeDiagnostics::snapshot( 'gravity_flow.inbox' );
+	gpp_assert_same( 'DEGRADED', $diag_snap['status'], 'RuntimeDiagnostics must record missing display key as DEGRADED.' );
+	gpp_assert_same( 'inbox2_missing_native_display_key', $diag_snap['events'][0]['reason_code'], 'RuntimeDiagnostics reason_code mismatch.' );
+
+	// 2c. Mixed-cause card: BOTH missing display key and invalid value on another field.
+	$reset_fixtures(
+		array(
+			$make_entry( 401, '2026-01-01 10:00:00' ),
+			$make_entry( 402, '2026-01-01 10:05:00' ),
+		),
+		array(
+			$make_task( 401, 'علی رضایی', '0011111111', 'دهم' ),
+			array(
+				'id'           => '402',
+				'native_name'  => 'مریم حسینی',
+				'native_grade' => '-',
+				'url_entry'    => $detail_url( 402 ),
+			),
+		)
+	);
+	$mixed_rows = $read_once->invoke( null, array( 'form_id' => 17, 'native_page_id' => 8 ) );
+	gpp_assert_same( false, is_wp_error( $mixed_rows ), 'Mixed-cause card must not fail the snapshot.' );
+	gpp_assert_same( array( 'national_id', 'school_grade' ), $mixed_rows[1]['invalid_fields'], 'Mixed-cause card must list both invalid fields.' );
+	gpp_assert_same( array( 'national_id' ), $mixed_rows[1]['missing_key_fields'], 'Mixed-cause card must distinguish missing key field only.' );
+	gpp_assert_same( false, array_key_exists( 'national_id', $mixed_rows[1]['cells'] ), 'Mixed-cause missing key must be absent from cells.' );
+	gpp_assert_same( false, array_key_exists( 'school_grade', $mixed_rows[1]['cells'] ), 'Mixed-cause invalid field must be absent from cells.' );
+	gpp_assert_same( 'مریم حسینی', $mixed_rows[1]['cells']['student_name']['text'], 'Valid field on mixed-cause card must stay intact.' );
+	$mixed_cards = $parse_cards( Inbox2Shortcode::render( array( 'form' => '17', 'native_page' => '8' ) ) );
+	gpp_assert_same( 'true', $mixed_cards[402]['quarantined'], 'Mixed-cause card must be quarantined.' );
+	gpp_assert_true( false !== strpos( (string) $mixed_cards[402]['warning_text'], 'فیلد ناقص یا نامعتبر: مدرسه/پایه.' ), 'Mixed-cause warning must report invalid field value.' );
+	gpp_assert_true( false !== strpos( (string) $mixed_cards[402]['warning_text'], 'مقدار این فیلد از سامانه دریافت نشد: کد ملی.' ), 'Mixed-cause warning must report missing producer key.' );
+	gpp_assert_same( 1, count( $GLOBALS['gpp_q_error_logs'] ), 'Mixed-cause card must log only missing display key once.' );
+	gpp_assert_true( false !== strpos( $GLOBALS['gpp_q_error_logs'][0], 'national_id(column=nid,display_key=native_nid,affected=1/2)' ), 'Mixed-cause log must count only missing key.' );
+	gpp_assert_same( false, strpos( $GLOBALS['gpp_q_error_logs'][0], 'school_grade' ), 'Mixed-cause log must not treat invalid value as missing key.' );
+	gpp_assert_same( false, strpos( $GLOBALS['gpp_q_error_logs'][0], 'مریم حسینی' ), 'Mixed-cause log must not leak student name.' );
+
+	// 2d. All rows missing the same display key: cards quarantined, single aggregate log, no snapshot crash.
+	$reset_fixtures(
+		array(
+			$make_entry( 501, '2026-01-01 10:00:00' ),
+			$make_entry( 502, '2026-01-01 10:05:00' ),
+			$make_entry( 503, '2026-01-01 10:10:00' ),
+		),
+		array(
+			array( 'id' => '501', 'native_name' => 'الف', 'native_grade' => 'دهم', 'url_entry' => $detail_url( 501 ) ),
+			array( 'id' => '502', 'native_name' => 'ب', 'native_grade' => 'یازدهم', 'url_entry' => $detail_url( 502 ) ),
+			array( 'id' => '503', 'native_name' => 'پ', 'native_grade' => 'دوازدهم', 'url_entry' => $detail_url( 503 ) ),
+		)
+	);
+	$all_ajax = $call_ajax_read( 50 );
+	gpp_assert_same( 200, $all_ajax->status, 'All-rows missing display key must not crash snapshot with 503.' );
+	gpp_assert_same( 3, $all_ajax->payload['data']['count'], 'All three quarantined rows must remain in response.' );
+	$all_cards = $parse_cards( $all_ajax->payload['data']['html'] );
+	gpp_assert_same( array( 501, 502, 503 ), array_keys( $all_cards ), 'All three rows must render.' );
+	foreach ( array( 501, 502, 503 ) as $row_id ) {
+		gpp_assert_same( 'true', $all_cards[ $row_id ]['quarantined'], 'Row ' . $row_id . ' must be quarantined.' );
+		gpp_assert_same( 'نامشخص', $all_cards[ $row_id ]['national_id'], 'Row ' . $row_id . ' must show placeholder for missing key.' );
+		gpp_assert_true( is_string( $all_cards[ $row_id ]['href'] ) && false !== strpos( $all_cards[ $row_id ]['href'], 'lid=' . $row_id ), 'Row ' . $row_id . ' must preserve Detail link.' );
+		gpp_assert_true( false !== strpos( (string) $all_cards[ $row_id ]['warning_text'], 'مقدار این فیلد از سامانه دریافت نشد: کد ملی.' ), 'Row ' . $row_id . ' must carry system missing-key warning.' );
+	}
+	gpp_assert_same( 1, count( $GLOBALS['gpp_q_error_logs'] ), 'All-rows missing display key must emit one aggregate error_log entry.' );
+	gpp_assert_true( false !== strpos( $GLOBALS['gpp_q_error_logs'][0], 'total_rows=3' ), 'All-rows log must record total_rows=3.' );
+	gpp_assert_true( false !== strpos( $GLOBALS['gpp_q_error_logs'][0], 'affected=3/3' ), 'All-rows log must record affected=3/3.' );
+	foreach ( array( 'الف', 'ب', 'پ', '501', '502', '503' ) as $pii ) {
+		gpp_assert_same( false, strpos( $GLOBALS['gpp_q_error_logs'][0], $pii ), 'All-rows log must not contain PII or entry IDs: ' . $pii );
+	}
+
 	// 3. Fail-closed negative cases must still reject the whole queue.
 	$expect_fail_closed = static function ( $name, $setup, $expected_code ) use ( $read_once, $call_ajax_read ) {
 		$setup();
@@ -568,28 +729,25 @@ namespace {
 		}
 	};
 
-	$expect_fail_closed( 'missing_native_display_key', static function () use ( $reset_fixtures, $make_entry, $make_task, $detail_url ) {
-		$reset_fixtures(
-			array(
-				$make_entry( 1, '2026-01-01 10:00:00' ),
-				$make_entry( 2, '2026-01-01 10:05:00' ),
-			),
-			array(
-				$make_task( 1, 'علی', '0011111111', 'دهم' ),
-				array(
-					'id'           => '2',
-					'native_name'  => 'سارا',
-					'native_grade' => 'دهم',
-					'url_entry'    => $detail_url( 2 ),
-				),
-			)
-		);
-	}, 'ciq2_native_row_contract_changed' );
-
 	$expect_fail_closed( 'header_contract_mismatch', static function () use ( $reset_fixtures, $make_entry, $make_task ) {
 		$reset_fixtures( array( $make_entry( 1, '2026-01-01 10:00:00' ) ), array( $make_task( 1, 'علی', '1', 'دهم' ) ) );
 		$GLOBALS['gpp_q_headers'] = array();
 	}, 'ciq2_native_header_contract_changed' );
+
+	$expect_fail_closed( 'invalid_native_detail_url_even_with_missing_display_key', static function () use ( $reset_fixtures, $make_entry ) {
+		$reset_fixtures(
+			array( $make_entry( 1, '2026-01-01 10:00:00' ) ),
+			array(
+				array(
+					'id'           => '1',
+					'native_name'  => 'علی',
+					'native_grade' => 'دهم',
+					'url_entry'    => 'https://evil.invalid/phish',
+				),
+			)
+		);
+	}, 'ciq2_unqualified_native_detail_url' );
+	gpp_assert_same( array(), $GLOBALS['gpp_q_error_logs'], 'Rejected snapshot must not emit missing-key diagnostic logs.' );
 
 	$expect_fail_closed( 'task_set_mismatch', static function () use ( $reset_fixtures, $make_entry, $make_task ) {
 		$reset_fixtures( array( $make_entry( 1, '2026-01-01 10:00:00' ) ), array( $make_task( 2, 'علی', '1', 'دهم' ) ) );

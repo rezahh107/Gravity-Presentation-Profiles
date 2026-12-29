@@ -8,8 +8,8 @@ The project follows Semantic Versioning for production releases.
 
 ### Fixed
 
-- Isolate Inbox 2 entries with incomplete or unqualified required field values (`''`, `'-'`, `'—'`, `null`, or raw HTML) into per-card semantic warning cards naming the exact affected field(s) in Persian across both Shortcode and Native Atomic views, while keeping healthy cards visible and retaining whole-queue fail-closed handling for `MISSING_NATIVE_DISPLAY_KEY` and all structural or contract errors.
-- Apply the same `noCachePage()` protection (`DONOTCACHEPAGE`, `Cache-Control: private, no-store`, and `Vary: Cookie`) to pages containing the Inbox 2 Native Atomic widget (`e-gpp-inbox-2`) as to `[gpp_inbox_2]` Shortcode pages, without affecting unrelated pages.
+- Isolate Inbox 2 entries with incomplete/unqualified required field values (`''`, `'-'`, `'—'`, `null`, or raw HTML) or missing native display keys (`MISSING_NATIVE_DISPLAY_KEY`) into per-card warning cards across both Shortcode and Native Atomic views while keeping healthy cards visible; distinguish producer-missing-key Persian warning text from invalid-value text, emit privacy-safe throttled aggregate diagnostic logs for missing display keys (schema identifiers and affected/total counts only, with no entry IDs or values), and retain whole-queue fail-closed handling for structural, contract, and security errors.
+- Apply the same `noCachePage()` protection (`DONOTCACHEPAGE`, `Cache-Control: private, no-store`, and `Vary: Cookie`) to pages containing a real Inbox 2 Native Atomic widget (`e-gpp-inbox-2`) via structural `_elementor_data` JSON inspection (including nested containers/sections) as to `[gpp_inbox_2]` Shortcode pages, without false positives from unrelated widgets mentioning `e-gpp-inbox-2` in text/settings or malformed JSON.
 
 ## [0.7.2] - 2026-12-27
 

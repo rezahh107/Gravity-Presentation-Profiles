@@ -85,6 +85,45 @@ namespace {
 	gpp_assert_same( 0, $GLOBALS['gpp_cache_parity_nocache_calls'], 'Non-page post without shortcode must not invoke nocache_headers().' );
 	gpp_assert_same( array(), $GLOBALS['gpp_cache_parity_headers'], 'Non-page post without shortcode must not emit Inbox 2 no-cache headers.' );
 
+	// 3b. Elementor page with unrelated widget text/settings mentioning Atomic widget type.
+	$unrelated_text_doc = json_encode(
+		array(
+			array(
+				'id'       => 'ccddeeff',
+				'elType'   => 'container',
+				'elements' => array(
+					array(
+						'id'         => '11223344',
+						'elType'     => 'widget',
+						'widgetType' => 'text-editor',
+						'settings'   => array(
+							'editor' => 'Do not cache {"elType":"widget","widgetType":"' . Inbox2AtomicIntegration::TYPE . '"}',
+						),
+						'elements'   => array(),
+					),
+				),
+			),
+		)
+	);
+	$GLOBALS['gpp_cache_parity_post'] = new WP_Post( 105, 'page', '<p>Guide</p>' );
+	$GLOBALS['gpp_cache_parity_meta'] = array(
+		105 => array( '_elementor_data' => $unrelated_text_doc ),
+	);
+	Inbox2Shortcode::noCachePage();
+	gpp_assert_same( false, defined( 'DONOTCACHEPAGE' ), 'Unrelated widget mentioning Atomic type in text/settings must not define DONOTCACHEPAGE.' );
+	gpp_assert_same( 0, $GLOBALS['gpp_cache_parity_nocache_calls'], 'Unrelated widget mentioning Atomic type must not invoke nocache_headers().' );
+	gpp_assert_same( array(), $GLOBALS['gpp_cache_parity_headers'], 'Unrelated widget mentioning Atomic type must not emit Inbox 2 no-cache headers.' );
+
+	// 3c. Elementor page with malformed JSON mentioning Atomic widget type.
+	$GLOBALS['gpp_cache_parity_post'] = new WP_Post( 106, 'page', '' );
+	$GLOBALS['gpp_cache_parity_meta'] = array(
+		106 => array( '_elementor_data' => '{malformed "' . Inbox2AtomicIntegration::TYPE . '"' ),
+	);
+	Inbox2Shortcode::noCachePage();
+	gpp_assert_same( false, defined( 'DONOTCACHEPAGE' ), 'Malformed Elementor JSON must not define DONOTCACHEPAGE.' );
+	gpp_assert_same( 0, $GLOBALS['gpp_cache_parity_nocache_calls'], 'Malformed Elementor JSON must not invoke nocache_headers().' );
+	gpp_assert_same( array(), $GLOBALS['gpp_cache_parity_headers'], 'Malformed Elementor JSON must not emit Inbox 2 no-cache headers.' );
+
 	// 4. Atomic-only page positive case.
 	$GLOBALS['gpp_cache_parity_post'] = new WP_Post( 103, 'page', '' );
 	$GLOBALS['gpp_cache_parity_meta'] = array(
@@ -106,6 +145,51 @@ namespace {
 	);
 	gpp_assert_same( 1, $atomic_nocache_calls, 'Atomic-only page must invoke nocache_headers() once.' );
 	gpp_assert_same( $expected_headers, $atomic_headers, 'Atomic-only page must emit exact Inbox 2 private no-cache headers.' );
+
+	// 4b. Nested Atomic widget positive case (section -> column -> container -> e-flexbox -> widget).
+	$nested_atomic_doc = json_encode(
+		array(
+			array(
+				'id'       => 'sec00001',
+				'elType'   => 'section',
+				'elements' => array(
+					array(
+						'id'       => 'col00001',
+						'elType'   => 'column',
+						'elements' => array(
+							array(
+								'id'       => 'con00001',
+								'elType'   => 'container',
+								'elements' => array(
+									array(
+										'id'       => 'flx00001',
+										'elType'   => 'e-flexbox',
+										'elements' => array(
+											array(
+												'id'         => 'a1b2c3d4',
+												'elType'     => 'widget',
+												'widgetType' => Inbox2AtomicIntegration::TYPE,
+												'elements'   => array(),
+											),
+										),
+									),
+								),
+							),
+						),
+					),
+				),
+			),
+		)
+	);
+	$GLOBALS['gpp_cache_parity_nocache_calls'] = 0;
+	$GLOBALS['gpp_cache_parity_headers']       = array();
+	$GLOBALS['gpp_cache_parity_post']          = new WP_Post( 107, 'page', '' );
+	$GLOBALS['gpp_cache_parity_meta']          = array(
+		107 => array( '_elementor_data' => $nested_atomic_doc ),
+	);
+	Inbox2Shortcode::noCachePage();
+	gpp_assert_same( 1, $GLOBALS['gpp_cache_parity_nocache_calls'], 'Nested Atomic widget page must invoke nocache_headers() once.' );
+	gpp_assert_same( $expected_headers, $GLOBALS['gpp_cache_parity_headers'], 'Nested Atomic widget page must emit exact Inbox 2 private no-cache headers.' );
 
 	// 5. Shortcode-only page parity check.
 	$GLOBALS['gpp_cache_parity_nocache_calls'] = 0;
