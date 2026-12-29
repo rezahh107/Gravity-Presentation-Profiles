@@ -570,4 +570,22 @@ YAML
 done
 rm "$mirror/.github/workflows/general-heredoc-spoof.yml"
 
+# Control 18 (pipefail / SIGPIPE regression): A script consumer whose stripped output exceeds
+# Linux glibc stdio (4 KB) and pipe (64 KB) buffers (> 130 KB) with early installer matches must
+# still be discovered cleanly under set -euo pipefail (no early-close SIGPIPE 141 drop).
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'release_install_selected_host_packages "$ROOT" "$WORK" "$WP_PATH/wp-content/plugins" gravityforms,gravityflow\n'
+  printf 'php "$WPCLI" --path="$WP_PATH" eval-file "$ROOT/tests/repro-evidence-lab/complete-host-installation.php"\n'
+  for _ in $(seq 1 1600); do
+    printf 'echo "pipefail-buffer-padding-line-0123456789abcdefghijklmnopqrstuvwxyz0123456789"\n'
+  done
+} > "$mirror/scripts/release/large-pipefail-consumer.sh"
+gpp_validate_ci_package_consumers_and_triggers "$mirror"
+[[ "$GPP_DISCOVERED_CONSUMER_COUNT" == "12" ]] || {
+  echo "Expected 12 discovered consumers with >130KB pipefail consumer script, got $GPP_DISCOVERED_CONSUMER_COUNT" >&2
+  exit 1
+}
+rm "$mirror/scripts/release/large-pipefail-consumer.sh"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"

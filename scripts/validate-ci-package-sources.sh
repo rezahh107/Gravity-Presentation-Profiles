@@ -77,7 +77,7 @@ gpp_strip_shell_comments_and_heredocs() {
           if (c == "\\" && i < n) { i++; continue }
           if (c == "\047") { in_sq = 1; continue }
           if (c == "\"") { in_dq = 1; continue }
-          if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];|&()<>]/)) {
+          if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t;|<>()&]/)) {
             return substr(s, 1, i - 1)
           }
         }
@@ -272,7 +272,7 @@ gpp_audit_workflow_jobs() {
           if (c == "\\" && i < n) { i++; continue }
           if (c == "\047") { in_sq = 1; continue }
           if (c == "\"") { in_dq = 1; continue }
-          if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];|&()<>]/)) {
+          if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t;|<>()&]/)) {
             return substr(s, 1, i - 1)
           }
         }
@@ -676,7 +676,7 @@ gpp_require_fixture_consumer() {
     gpp_require_workflow_pr_trigger_coverage "$root" "$rel" "${GPP_SHARED_STAGING_DEPENDENCIES[@]}" || return 1
   fi
   if [[ "$rel" == '.github/workflows/blocksy-free-inbox-smoke.yml' ]]; then
-    grep -Ev '^[[:space:]]*#' "$file" | grep -Fq 'name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}' || {
+    awk '!/^[[:space:]]*#/ && index($0, "name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}") > 0 { found=1 } END { exit(found ? 0 : 1) }' "$file" || {
       echo "$rel does not scope its uploaded artifact name to run_id and run_attempt." >&2
       return 1
     }
@@ -684,7 +684,7 @@ gpp_require_fixture_consumer() {
 }
 
 gpp_discover_installer_consumers() {
-  local root="$1" file rel
+  local root="$1" file rel active_shell
   if [[ -d "$root/.github/workflows" ]]; then
     while IFS= read -r file; do
       rel="${file#"$root/"}"
@@ -700,7 +700,8 @@ gpp_discover_installer_consumers() {
         scripts/validate-ci-package-sources.sh|scripts/release/release-lib.sh|scripts/ci/stage-host-packages.mjs|scripts/ci/stage-host-packages.test.mjs)
           continue ;;
       esac
-      if gpp_strip_shell_comments_and_heredocs "$file" | grep -Eq 'release_install_selected_host_(packages|baseline)|complete-host-installation\.php'; then
+      active_shell="$(gpp_strip_shell_comments_and_heredocs "$file")"
+      if grep -Eq 'release_install_selected_host_(packages|baseline)|complete-host-installation\.php' <<< "$active_shell"; then
         printf '%s\n' "$rel"
       fi
     done < <(find "$root/scripts" -type f \( -name '*.sh' -o -name '*.php' -o -name '*.mjs' -o -name '*.js' \) | LC_ALL=C sort)
