@@ -1,6 +1,7 @@
 import {
   hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
+  isValidUpstreamHttpObservation,
 } from './upstream-gf-known-error.mjs';
 
 export const PRINT_HOST_SEAM_GATE_SPECS = Object.freeze([
@@ -354,15 +355,31 @@ export function evaluatePrintQualificationArtifact(qualification, { hostSeam } =
   if (!Object.hasOwn(qualification, 'upstream_asset_responses') ||
       !Array.isArray(qualification.upstream_asset_responses)) {
     problems.push('qualification.upstream_asset_responses: missing or non-array upstream_asset_responses HTTP witness field');
+  } else if (!qualification.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs))) {
+    problems.push('qualification.upstream_asset_responses: every entry must be a canonical HTTP observation matching its own URL pathname and asset_version');
   }
-  if (Array.isArray(qualification.upstream_known_errors)) {
-    if (!qualification.upstream_known_errors.every(item =>
-          isValidUpstreamGfErrorRecord(item, { requireContentHashes: true }))) {
-      problems.push('qualification.upstream_known_errors: every record must satisfy the closed schema with verified local and browser HTTP SHA-256 parity');
+  let expectedOrigin = null;
+  const nativeRequestUrl = qualification?.observed_paths?.native_print_page?.details?.native_requests?.[0]?.url;
+  if (typeof nativeRequestUrl === 'string' && nativeRequestUrl.length > 0) {
+    try {
+      const parsedNativeUrl = new URL(nativeRequestUrl);
+      if (parsedNativeUrl.protocol === 'http:' || parsedNativeUrl.protocol === 'https:') {
+        expectedOrigin = parsedNativeUrl.origin;
+      }
+    } catch {
+      expectedOrigin = null;
+    }
+  }
+  if (Array.isArray(qualification.upstream_known_errors) && qualification.upstream_known_errors.length > 0) {
+    if (!expectedOrigin) {
+      problems.push('qualification.upstream_known_errors: missing authoritative native_print_page request origin for script_url attribution');
+    } else if (!qualification.upstream_known_errors.every(item =>
+          isValidUpstreamGfErrorRecord(item, { requireContentHashes: true, expectedOrigin }))) {
+      problems.push('qualification.upstream_known_errors: every record must satisfy the closed schema with verified script_url, origin, and local/browser HTTP SHA-256 parity');
     } else if (Array.isArray(qualification.upstream_asset_responses) &&
                !qualification.upstream_known_errors.every(item =>
-                 hasUnambiguousUpstreamHttpResponseWitness(item, qualification.upstream_asset_responses))) {
-      problems.push('qualification.upstream_known_errors: every record must have an unambiguous matching HTTP 200/304 SHA-256 witness in upstream_asset_responses');
+                 hasUnambiguousUpstreamHttpResponseWitness(item, qualification.upstream_asset_responses, { expectedOrigin }))) {
+      problems.push('qualification.upstream_known_errors: every record must have an unambiguous matching full-URL HTTP 200/304 SHA-256 witness in upstream_asset_responses');
     }
   }
 

@@ -264,6 +264,7 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
     code: 'UPSTREAM_GF_KNOWN_ERROR_OBSERVED',
     message: "Cannot read properties of null (reading 'getAttribute')",
     asset: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    script_url: 'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5',
     asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
     local_asset_sha256: sampleSha,
     browser_response_sha256: sampleSha,
@@ -311,10 +312,11 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
     assert.ok(verdict.problems.some(p => p.includes('upstream_asset_responses')));
   }
 
-  // Non-array, malformed, hash-missing, or hash-mismatched upstream_known_errors must fail.
+  // Non-array, malformed, hash-missing, script_url-missing, or hash-mismatched upstream_known_errors must fail.
   for (const badUpstream of [
     'not-an-array',
     [{ code: 'OTHER' }],
+    [(() => { const r = { ...validKnownRecord }; delete r.script_url; return r; })()],
     [(() => { const r = { ...validKnownRecord }; delete r.browser_response_sha256; return r; })()],
     [{ ...validKnownRecord, browser_response_sha256: 'f'.repeat(64) }],
   ]) {
@@ -324,6 +326,17 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
     assert.equal(verdict.valid, false);
     assert.ok(verdict.problems.some(p => p.includes('upstream_known_errors')));
   }
+
+  // F-18/R-4: foreign-origin pair and extra-query-param HTTP witness must fail against native_requests[0].url origin.
+  const foreignUrl = 'http://127.0.0.1:9090/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5';
+  const forgedForeign = structuredClone(withValidUpstream);
+  forgedForeign.upstream_known_errors[0].script_url = foreignUrl;
+  forgedForeign.upstream_asset_responses[0].url = foreignUrl;
+  assert.equal(evaluatePrintQualificationArtifact(forgedForeign, { hostSeam: host }).valid, false);
+
+  const forgedExtraQuery = structuredClone(withValidUpstream);
+  forgedExtraQuery.upstream_asset_responses[0].url = `${validHttpObs.url}&tampered=1`;
+  assert.equal(evaluatePrintQualificationArtifact(forgedExtraQuery, { hostSeam: host }).valid, false);
 
   // Per-gate evidence forgery falsifications (hard_gates stays all-true while backing evidence is broken):
   const evidenceMutations = [

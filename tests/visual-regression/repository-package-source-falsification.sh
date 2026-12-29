@@ -383,4 +383,106 @@ if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; the
 fi
 rm "$mirror/.github/workflows/package-id-mismatch.yml"
 
+# Negative 13 (F-19/R-4 Case A): Heredoc-hollowed baseline direct consumer (zero real staging/install steps) must fail.
+cat > "$mirror/.github/workflows/wu18-entry-detail-runtime.yml" <<'YAML'
+name: Heredoc Hollowed WU18
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/wu18-entry-detail-runtime.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  entry-detail-runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          cat > /tmp/fake.txt <<'EOF'
+          uses: ./.github/actions/stage-host-packages
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          EOF
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "F-19/R-4 heredoc-hollowed baseline consumer unexpectedly passed." >&2
+  exit 1
+fi
+cp "$root/.github/workflows/wu18-entry-detail-runtime.yml" "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
+
+# Negative 14 (F-19/R-4): Comment-spoofed indirect consumer workflow (release.yml) must fail.
+sed -E \
+  -e 's|^([[:space:]]*)(uses: \./\.github/actions/stage-host-packages)|\1# \2|' \
+  -e 's|^([[:space:]]*)(bash scripts/release/smoke-zip\.sh)|\1# \2|' \
+  "$root/.github/workflows/release.yml" > "$mirror/.github/workflows/release.yml"
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "F-19/R-4 comment-spoofed release.yml unexpectedly passed." >&2
+  exit 1
+fi
+cp "$root/.github/workflows/release.yml" "$mirror/.github/workflows/release.yml"
+
+# Negative 15 (F-19/R-4): Shell heredoc (bash <<'EOF') and inline comment heredoc decoy (true # <<'EOF') must fail.
+cat > "$mirror/.github/workflows/shell-heredoc-bypass.yml" <<'YAML'
+name: Shell Heredoc Bypass
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/shell-heredoc-bypass.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          bash <<'EOF'
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          EOF
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "F-19/R-4 bash heredoc unstaged installer unexpectedly passed." >&2
+  exit 1
+fi
+cat > "$mirror/.github/workflows/shell-heredoc-bypass.yml" <<'YAML'
+name: Inline Comment Heredoc Decoy
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/shell-heredoc-bypass.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          true # <<'EOF'
+          echo 'uses: ./.github/actions/stage-host-packages'
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "F-19/R-4 inline comment heredoc decoy unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/shell-heredoc-bypass.yml"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"

@@ -5,6 +5,7 @@ import {
   UPSTREAM_GF_KNOWN_ERROR,
   hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
+  isValidUpstreamHttpObservation,
 } from './upstream-gf-known-error.mjs';
 
 // The single authoritative inventory for the original 26 authentic Blocksy
@@ -168,12 +169,26 @@ export function inspectUpstreamExceptionBounds(evidence) {
     problems.push('Missing or malformed upstream_asset_responses evidence array');
     return { valid: false, problems };
   }
+  if (!evidence.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs))) {
+    problems.push('Malformed or URL-inconsistent entry in upstream_asset_responses');
+  }
 
   const upstreamErrors = evidence.upstream_known_errors;
   const limitations = evidence.qualification_limitations;
   const cases = Array.isArray(evidence.cases) ? evidence.cases : [];
   const navCase = cases.find(item => isPlainObject(item) && item.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO);
   const navObs = isPlainObject(navCase?.observations) ? navCase.observations : null;
+  let expectedOrigin = null;
+  if (typeof navObs?.destination === 'string' && navObs.destination.length > 0) {
+    try {
+      const destUrl = new URL(navObs.destination);
+      if (destUrl.protocol === 'http:' || destUrl.protocol === 'https:') {
+        expectedOrigin = destUrl.origin;
+      }
+    } catch {
+      expectedOrigin = null;
+    }
+  }
 
   if (!navCase || !navObs) {
     problems.push('Missing authorized-entry-navigation observations for upstream exception contract');
@@ -186,6 +201,7 @@ export function inspectUpstreamExceptionBounds(evidence) {
     );
   }
 
+  let referenceScriptUrl;
   let referenceAssetVersion;
   let referenceLocalHash;
   let referenceBrowserHash;
@@ -194,16 +210,21 @@ export function inspectUpstreamExceptionBounds(evidence) {
 
   for (let index = 0; index < upstreamErrors.length; index++) {
     const item = upstreamErrors[index];
+    if (!expectedOrigin) {
+      problems.push('Missing or non-HTTP authorized-entry-navigation destination origin for upstream script_url attribution');
+      break;
+    }
     if (!isValidUpstreamGfErrorRecord(item, {
       allowedScenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
       requireScenario: true,
       requireContentHashes: true,
+      expectedOrigin,
     })) {
       problems.push('Malformed or unbounded upstream known-error exception record');
       break;
     }
-    if (!hasUnambiguousUpstreamHttpResponseWitness(item, evidence.upstream_asset_responses)) {
-      problems.push('Upstream known-error record lacks unambiguous matching HTTP response SHA-256 witness in upstream_asset_responses');
+    if (!hasUnambiguousUpstreamHttpResponseWitness(item, evidence.upstream_asset_responses, { expectedOrigin })) {
+      problems.push('Upstream known-error record lacks unambiguous matching full-URL HTTP response SHA-256 witness in upstream_asset_responses');
       break;
     }
     if (navObs && !documentMatchesNavigationObservations(item.document, navObs)) {
@@ -211,11 +232,13 @@ export function inspectUpstreamExceptionBounds(evidence) {
       break;
     }
     if (index === 0) {
+      referenceScriptUrl = item.script_url;
       referenceAssetVersion = item.asset_version;
       referenceLocalHash = item.local_asset_sha256;
       referenceBrowserHash = item.browser_response_sha256;
     } else {
-      if (item.asset_version !== referenceAssetVersion ||
+      if (item.script_url !== referenceScriptUrl ||
+          item.asset_version !== referenceAssetVersion ||
           (referenceLocalHash !== undefined && item.local_asset_sha256 !== undefined && item.local_asset_sha256 !== referenceLocalHash) ||
           (referenceBrowserHash !== undefined && item.browser_response_sha256 !== undefined && item.browser_response_sha256 !== referenceBrowserHash)) {
         problems.push('Contradictory asset identity across upstream known-error records');

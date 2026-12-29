@@ -59,11 +59,48 @@ gpp_reject_package_network_fallback_file() {
   fi
 }
 
+# Strips comment lines and data-heredoc bodies from shell scripts so passive
+# comments or generated files cannot spoof consumer checks.
+gpp_strip_shell_comments_and_heredocs() {
+  local file="$1"
+  awk '
+    heredoc_end != "" {
+      trimmed = $0
+      sub(/^[[:space:]]+/, "", trimmed)
+      sub(/[[:space:]]+$/, "", trimmed)
+      if (trimmed == heredoc_end) heredoc_end = ""
+      next
+    }
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    {
+      line_clean = $0
+      sub(/[[:space:]]+#.*$/, "", line_clean)
+      print line_clean
+      cmd_clean = line_clean
+      sub(/^[[:space:]]+/, "", cmd_clean)
+      while (match(cmd_clean, /^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|\047[^\047]*\047|[^[:space:]]+)[[:space:]]+/)) {
+        cmd_clean = substr(cmd_clean, RLENGTH + 1)
+      }
+      if (cmd_clean ~ /^(cat[[:space:]]+>|node([[:space:]]|$)|python3?([[:space:]]|$)|php([[:space:]]|$))/ &&
+          match(line_clean, /(^|[[:space:]>])<<-?[[:space:]]*([A-Za-z_][A-Za-z0-9_]*|\047[A-Za-z_][A-Za-z0-9_]*\047|"[A-Za-z_][A-Za-z0-9_]*")[[:space:]]*$/)) {
+        tok = substr(line_clean, RSTART, RLENGTH)
+        sub(/^[^<]*<<-?[[:space:]]*[\047"]?/, "", tok)
+        sub(/[\047"]?[[:space:]]*$/, "", tok)
+        heredoc_end = tok
+      }
+    }
+  ' "$file"
+}
+
 # Private storage is an approved source, but only through the one shared action:
 # it admits by recorded identity and keeps the credential out of every consumer.
 gpp_require_shared_staging() {
   local root="$1" rel="$2" expected="$3" file="$1/$2" count
-  count="$(grep -Fc 'uses: ./.github/actions/stage-host-packages' "$file" || true)"
+  if grep -Eq '^jobs:[[:space:]]*$' "$file"; then
+    count="$(gpp_audit_workflow_jobs "$file" | awk -F'\t' '{ s += $3 } END { print s + 0 }')"
+  else
+    count="$(grep -Ec '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*\./\.github/actions/stage-host-packages([[:space:]]+#.*|[[:space:]]*)$' "$file" || true)"
+  fi
   if [[ "$expected" == 'at-least-1' ]]; then
     (( count >= 1 )) || { echo "$rel must stage host packages through the shared action at least once, found $count." >&2; return 1; }
   else
@@ -161,9 +198,10 @@ gpp_require_workflow_pr_trigger_coverage() {
   done
 }
 
-# Audits every job inside a workflow's jobs: section (heredoc-aware) so shared
-# host-package staging, unconditional execution, installer calls, wizard
-# completion, and indirect script invocations are proven within the same job.
+# Audits every job inside a workflow's jobs: section (YAML run-block and
+# heredoc-aware) so shared host-package staging, unconditional execution,
+# installer calls, wizard completion, indirect script invocations, and spoofed
+# run/heredoc directives are proven structurally within the same job.
 gpp_audit_workflow_jobs() {
   local file="$1"
   local scripts_csv="${2:-}"
@@ -172,19 +210,20 @@ gpp_audit_workflow_jobs() {
       if (in_step && step_has_if && (step_has_stage || step_has_consumer)) {
         conditional_consumer_count++
       }
-      in_step = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
+      in_step = 0; in_run_block = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
       heredoc_end = ""
     }
     function flush_job() {
       flush_step()
       if (job != "") {
-        printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n",
+        printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%d\n",
           job, pr_reachable, stage_count, first_stage, conditional_consumer_count,
           install_count, first_install, baseline_install_count,
           wizard_count, first_wizard, indirect_count, first_indirect,
           (indirect_list == "" ? "-" : indirect_list),
           (staged_pkgs == "" ? "-" : staged_pkgs),
-          (installed_pkgs == "" ? "-" : installed_pkgs)
+          (installed_pkgs == "" ? "-" : installed_pkgs),
+          spoof_count
       }
       job = ""
     }
@@ -194,12 +233,18 @@ gpp_audit_workflow_jobs() {
     /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
     in_jobs && /^[^ #]/ { flush_job(); in_jobs = 0; next }
     !in_jobs { next }
-    /^ {0,8}[^ #]/ { heredoc_end = "" }
+    /^ {0,8}[^ #]/ { in_run_block = 0; heredoc_end = "" }
     heredoc_end != "" {
       trimmed = $0
       sub(/^[[:space:]]+/, "", trimmed)
       sub(/[[:space:]]+$/, "", trimmed)
-      if (trimmed == heredoc_end) heredoc_end = ""
+      if (trimmed == heredoc_end) {
+        heredoc_end = ""
+        next
+      }
+      if ($0 ~ /uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages|release_install_selected_host_(packages|baseline)|complete-host-installation\.php/) {
+        spoof_count++
+      }
       next
     }
     /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
@@ -209,12 +254,12 @@ gpp_audit_workflow_jobs() {
       sub(/^  /, "", job)
       sub(/:[[:space:]]*$/, "", job)
       pr_reachable = 1
-      in_steps = 0; in_step = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
+      in_steps = 0; in_step = 0; in_run_block = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
       stage_count = 0; first_stage = 0; conditional_consumer_count = 0
       install_count = 0; first_install = 0; baseline_install_count = 0
       wizard_count = 0; first_wizard = 0
       indirect_count = 0; first_indirect = 0; indirect_list = ""
-      staged_pkgs = ""; installed_pkgs = ""
+      staged_pkgs = ""; installed_pkgs = ""; spoof_count = 0
       delete seen_indirect
       heredoc_end = ""
       next
@@ -231,7 +276,7 @@ gpp_audit_workflow_jobs() {
       next
     }
     /^    steps:[[:space:]]*$/ {
-      in_steps = 1; in_step = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
+      in_steps = 1; in_step = 0; in_run_block = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
       next
     }
     in_steps && /^    [A-Za-z0-9_-]+:/ {
@@ -243,63 +288,76 @@ gpp_audit_workflow_jobs() {
       flush_step()
       in_step = 1
     }
-    in_step && /^      (- |[[:space:]]{2})if:/ {
+    in_step && !in_run_block && /^      (- |[[:space:]]{2})if:/ {
       step_has_if = 1
     }
-    in_step && /^        [^ ]/ && !/^        with:[[:space:]]*$/ {
+    in_step && !in_run_block && /^        [^ ]/ && !/^        with:[[:space:]]*$/ {
       in_stage_with = 0
     }
-    in_step && /^      (- |[[:space:]]{2})uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages([[:space:]]|$)/ {
+    in_step && !in_run_block && /^      (- |[[:space:]]{2})uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages([[:space:]]+#.*|[[:space:]]*)$/ {
       step_has_stage = 1
       stage_count++
       if (first_stage == 0) first_stage = NR
       if (staged_pkgs == "") staged_pkgs = "gravityforms,gravityflow"
     }
-    in_step && step_has_stage && /^        with:[[:space:]]*$/ {
+    in_step && !in_run_block && step_has_stage && /^        with:[[:space:]]*$/ {
       in_stage_with = 1
       next
     }
-    in_step && in_stage_with && /^          packages:[[:space:]]*/ {
+    in_step && !in_run_block && in_stage_with && /^          packages:[[:space:]]*/ {
       val = $0
       sub(/^          packages:[[:space:]]*[\047"]?/, "", val)
       sub(/[\047"]?[[:space:]]*$/, "", val)
       staged_pkgs = val
     }
-    in_step && /(^|[[:space:]])release_install_selected_host_packages([[:space:]]|$)/ {
-      step_has_consumer = 1
-      install_count++
-      if (first_install == 0) first_install = NR
-      line_pkgs = $0
-      sub(/.*release_install_selected_host_packages[[:space:]]+/, "", line_pkgs)
-      sub(/[[:space:]]*$/, "", line_pkgs)
-      n_toks = split(line_pkgs, toks, /[[:space:]]+/)
-      if (n_toks >= 4) {
-        pkg_arg = toks[4]
-        gsub(/[\047"]/, "", pkg_arg)
-        installed_pkgs = (installed_pkgs == "" ? pkg_arg : installed_pkgs ";" pkg_arg)
-      }
-    }
-    in_step && /(^|[[:space:]])release_install_selected_host_baseline([[:space:]]|$)/ {
-      step_has_consumer = 1
-      baseline_install_count++
-      install_count++
-      if (first_install == 0) first_install = NR
-    }
-    in_step && /eval-file[[:space:]]+[^#]*complete-host-installation\.php/ {
-      step_has_consumer = 1
-      wizard_count++
-      if (first_wizard == 0) first_wizard = NR
+    in_step && !in_run_block && /^      (- |[[:space:]]{2})run:[[:space:]]*[|>][-+]?[[:space:]]*(#.*)?$/ {
+      in_run_block = 1
+      next
     }
     in_step {
-      cmd = $0
-      sub(/^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]*)?/, "", cmd)
+      line_clean = $0
+      sub(/[[:space:]]+#.*$/, "", line_clean)
+      if ((in_run_block || /^      (- |[[:space:]]{2})run:[[:space:]]*/) &&
+          line_clean ~ /uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages/) {
+        spoof_count++
+      }
+      if (line_clean ~ /(^|[[:space:]])release_install_selected_host_packages([[:space:]]|$)/) {
+        step_has_consumer = 1
+        install_count++
+        if (first_install == 0) first_install = NR
+        line_pkgs = line_clean
+        sub(/.*release_install_selected_host_packages[[:space:]]+/, "", line_pkgs)
+        sub(/[[:space:]]*$/, "", line_pkgs)
+        n_toks = split(line_pkgs, toks, /[[:space:]]+/)
+        if (n_toks >= 4) {
+          pkg_arg = toks[4]
+          gsub(/[\047"]/, "", pkg_arg)
+          installed_pkgs = (installed_pkgs == "" ? pkg_arg : installed_pkgs ";" pkg_arg)
+        }
+      }
+      if (line_clean ~ /(^|[[:space:]])release_install_selected_host_baseline([[:space:]]|$)/) {
+        step_has_consumer = 1
+        baseline_install_count++
+        install_count++
+        if (first_install == 0) first_install = NR
+      }
+      if (line_clean ~ /eval-file[[:space:]]+[^#]*complete-host-installation\.php/) {
+        step_has_consumer = 1
+        wizard_count++
+        if (first_wizard == 0) first_wizard = NR
+      }
+      cmd_clean = line_clean
+      sub(/^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]*)?/, "", cmd_clean)
+      while (match(cmd_clean, /^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|\047[^\047]*\047|[^[:space:]]+)[[:space:]]+/)) {
+        cmd_clean = substr(cmd_clean, RLENGTH + 1)
+      }
       for (i = 1; i <= n_scripts; i++) {
         s = scripts_arr[i]
         if (s == "") continue
         esc = s
         gsub(/\./, "\\.", esc)
-        pat = "^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)*(bash[[:space:]]+|sh[[:space:]]+)?(\\.\\/)?" esc "([[:space:]]|$)"
-        if (cmd ~ pat) {
+        pat = "^(bash[[:space:]]+|sh[[:space:]]+)?(\\.\\/)?" esc "([[:space:]]|$)"
+        if (cmd_clean ~ pat) {
           step_has_consumer = 1
           indirect_count++
           if (first_indirect == 0) first_indirect = NR
@@ -309,11 +367,9 @@ gpp_audit_workflow_jobs() {
           }
         }
       }
-      if (cmd !~ /^(echo|printf)[[:space:]]/ &&
-          (match($0, /(^|[[:space:]>])<<-?[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*$/) ||
-           match($0, /(^|[[:space:]>])<<-?[[:space:]]*\047[A-Za-z_][A-Za-z0-9_]*\047[[:space:]]*$/) ||
-           match($0, /(^|[[:space:]>])<<-?[[:space:]]*"[A-Za-z_][A-Za-z0-9_]*"[[:space:]]*$/))) {
-        tok = substr($0, RSTART, RLENGTH)
+      if (cmd_clean ~ /^(cat[[:space:]]+>|node([[:space:]]|$)|python3?([[:space:]]|$)|php([[:space:]]|$))/ &&
+          match(line_clean, /(^|[[:space:]>])<<-?[[:space:]]*([A-Za-z_][A-Za-z0-9_]*|\047[A-Za-z_][A-Za-z0-9_]*\047|"[A-Za-z_][A-Za-z0-9_]*")[[:space:]]*$/)) {
+        tok = substr(line_clean, RSTART, RLENGTH)
         sub(/^[^<]*<<-?[[:space:]]*[\047"]?/, "", tok)
         sub(/[\047"]?[[:space:]]*$/, "", tok)
         heredoc_end = tok
@@ -344,7 +400,7 @@ gpp_validate_workflow_job_staging() {
   local -a pr_indirect_scripts=()
   local job_id pr_reachable stage_count first_stage conditional_consumer_count
   local install_count first_install baseline_install_count wizard_count first_wizard
-  local indirect_count first_indirect indirect_list staged_pkgs installed_pkgs
+  local indirect_count first_indirect indirect_list staged_pkgs installed_pkgs spoof_count
   local -a parsed_scripts=()
   local already seen_s
 
@@ -352,9 +408,13 @@ gpp_validate_workflow_job_staging() {
     job_id pr_reachable stage_count first_stage conditional_consumer_count \
     install_count first_install baseline_install_count \
     wizard_count first_wizard indirect_count first_indirect indirect_list \
-    staged_pkgs installed_pkgs; do
+    staged_pkgs installed_pkgs spoof_count; do
     [[ -z "$job_id" ]] && continue
 
+    if (( spoof_count > 0 )); then
+      echo "$rel job '$job_id' embeds host-package staging or installer directives inside a shell run block or heredoc." >&2
+      return 1
+    fi
     if (( conditional_consumer_count > 0 )); then
       echo "$rel job '$job_id' puts a step-level if: condition on a host-package staging or consumer step." >&2
       return 1
@@ -455,10 +515,31 @@ gpp_require_fixture_consumer() {
   if [[ "$mode" == 'gf-only' ]] || [[ "$mode" == 'auto' && "$rel" == '.github/workflows/srwf-registration-runtime.yml' ]]; then
     ids='gravityforms'
   fi
-  grep -Eq "release_install_selected_host_packages .* $ids[[:space:]]*$" "$file" || {
-    echo "$rel does not consume its explicit shared selected host installer ($ids)." >&2
-    return 1
-  }
+  if [[ "$rel" == .github/workflows/* ]]; then
+    gpp_audit_workflow_jobs "$file" | awk -F'\t' -v expected_ids="$ids" '
+      {
+        inst += $6; base += $8; wiz += $9; spoof += $16
+        if ($15 != "-" && $15 != expected_ids) bad_pkg = 1
+      }
+      END {
+        exit((inst >= 1 && base == 0 && wiz >= 1 && spoof == 0 && bad_pkg == 0) ? 0 : 1)
+      }
+    ' || {
+      echo "$rel does not structurally consume its explicit shared selected host installer ($ids) and wizard completion." >&2
+      return 1
+    }
+  else
+    local active_shell
+    active_shell="$(gpp_strip_shell_comments_and_heredocs "$file")"
+    grep -Eq "release_install_selected_host_packages .* $ids[[:space:]]*$" <<< "$active_shell" || {
+      echo "$rel does not consume its explicit shared selected host installer ($ids)." >&2
+      return 1
+    }
+    grep -Fq 'tests/repro-evidence-lab/complete-host-installation.php' <<< "$active_shell" || {
+      echo "$rel does not complete the host installation wizard." >&2
+      return 1
+    }
+  fi
   if grep -Fq 'release_install_selected_host_baseline' "$file"; then
     echo "$rel still binds a fixed minimum-version baseline host installer." >&2
     return 1
@@ -469,15 +550,11 @@ gpp_require_fixture_consumer() {
     return 1
   fi
   [[ "$rel" == scripts/* ]] || gpp_require_shared_staging "$root" "$rel" 1 || return 1
-  grep -Fq 'tests/repro-evidence-lab/complete-host-installation.php' "$file" || {
-    echo "$rel does not complete the host installation wizard." >&2
-    return 1
-  }
   if [[ "$rel" == .github/workflows/* ]]; then
     gpp_require_workflow_pr_trigger_coverage "$root" "$rel" "${GPP_SHARED_STAGING_DEPENDENCIES[@]}" || return 1
   fi
   if [[ "$rel" == '.github/workflows/blocksy-free-inbox-smoke.yml' ]]; then
-    grep -Fq 'name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}' "$file" || {
+    grep -Ev '^[[:space:]]*#' "$file" | grep -Fq 'name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}' || {
       echo "$rel does not scope its uploaded artifact name to run_id and run_attempt." >&2
       return 1
     }
@@ -489,7 +566,7 @@ gpp_discover_installer_consumers() {
   if [[ -d "$root/.github/workflows" ]]; then
     while IFS= read -r file; do
       rel="${file#"$root/"}"
-      if grep -Eq 'release_install_selected_host_(packages|baseline)|eval-file [^#]*complete-host-installation\.php' "$file"; then
+      if gpp_audit_workflow_jobs "$file" | awk -F'\t' '($6 + $8 + $9) > 0 { found=1 } END { exit(found ? 0 : 1) }'; then
         printf '%s\n' "$rel"
       fi
     done < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) | LC_ALL=C sort)
@@ -501,7 +578,7 @@ gpp_discover_installer_consumers() {
         scripts/validate-ci-package-sources.sh|scripts/release/release-lib.sh|scripts/ci/stage-host-packages.mjs|scripts/ci/stage-host-packages.test.mjs)
           continue ;;
       esac
-      if grep -Eq 'release_install_selected_host_(packages|baseline)|complete-host-installation\.php' "$file"; then
+      if gpp_strip_shell_comments_and_heredocs "$file" | grep -Eq 'release_install_selected_host_(packages|baseline)|complete-host-installation\.php'; then
         printf '%s\n' "$rel"
       fi
     done < <(find "$root/scripts" -type f \( -name '*.sh' -o -name '*.php' -o -name '*.mjs' -o -name '*.js' \) | LC_ALL=C sort)

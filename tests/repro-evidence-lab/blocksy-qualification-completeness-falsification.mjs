@@ -209,6 +209,65 @@ const deletedHttpWitnessField = clone(original);
 delete deletedHttpWitnessField.upstream_asset_responses;
 check('J10-deleted-upstream-asset-responses-field', deletedHttpWitnessField, runner, 1);
 
+// F-18/R-4 falsification controls: full-URL query tampering and foreign-origin attribution.
+const mismatchedFullUrlQuery = clone(original);
+if (mismatchedFullUrlQuery.upstream_known_errors.length > 0 && mismatchedFullUrlQuery.upstream_asset_responses.length > 0) {
+  const targetUrl = mismatchedFullUrlQuery.upstream_known_errors[0].script_url;
+  for (const obs of mismatchedFullUrlQuery.upstream_asset_responses) {
+    if (obs.url === targetUrl) obs.url = `${obs.url}&tampered=1`;
+  }
+} else {
+  mismatchedFullUrlQuery.upstream_asset_responses.push({
+    url: 'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5&tampered=1',
+    pathname: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    asset_version: 'mismatch',
+    status: 200,
+    byte_length: 100,
+    sha256: 'a'.repeat(64),
+  });
+}
+check('J11-mismatched-full-url-query-http-witness', mismatchedFullUrlQuery, runner, 1);
+
+const foreignOriginAttribution = clone(original);
+const foreignOrigin = 'http://127.0.0.1:9090';
+if (foreignOriginAttribution.upstream_known_errors.length > 0 && foreignOriginAttribution.upstream_asset_responses.length > 0) {
+  const origUrl = foreignOriginAttribution.upstream_known_errors[0].script_url;
+  const parsed = new URL(origUrl);
+  const foreignUrl = `${foreignOrigin}${parsed.pathname}${parsed.search}`;
+  foreignOriginAttribution.upstream_known_errors[0].script_url = foreignUrl;
+  for (const obs of foreignOriginAttribution.upstream_asset_responses) {
+    if (obs.url === origUrl) obs.url = foreignUrl;
+  }
+} else {
+  const sha = 'a'.repeat(64);
+  const foreignUrl = `${foreignOrigin}/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`;
+  foreignOriginAttribution.upstream_known_errors = [{
+    scenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
+    occurrence: 1,
+    code: ALLOWED_UPSTREAM_EXCEPTION_CODE,
+    message: "Cannot read properties of null (reading 'getAttribute')",
+    asset: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    script_url: foreignUrl,
+    asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    local_asset_sha256: sha,
+    browser_response_sha256: sha,
+    line: 1,
+    column: 66285,
+    document: '/wu21-frontend-inbox/?view=entry&id=1&lid=25',
+  }];
+  foreignOriginAttribution.upstream_asset_responses = [{
+    url: foreignUrl,
+    pathname: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    status: 200,
+    byte_length: 100,
+    sha256: sha,
+  }];
+  foreignOriginAttribution.cases.find(c => c.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO)
+    .observations.observed_upstream_known_error_count = 1;
+}
+check('J12-foreign-origin-script-url-and-http-witness', foreignOriginAttribution, runner, 1);
+
 fs.writeFileSync(path.join(out, 'blocksy-completeness-falsification-results.json'),
   JSON.stringify({ status: 'PASS', controls: records, base_cases: original.cases.length }, null, 2) + '\n');
 console.log('BLOCKSY_COMPLETENESS_FALSIFICATION_PASS controls=' + records.length);

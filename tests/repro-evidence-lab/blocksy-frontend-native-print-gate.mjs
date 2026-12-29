@@ -6,6 +6,7 @@ import {
   UPSTREAM_GF_KNOWN_ERROR,
   hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
+  isValidUpstreamHttpObservation,
 } from './upstream-gf-known-error.mjs';
 
 const root = process.env.WU21_ARTIFACT_DIR;
@@ -27,11 +28,20 @@ function verify(d) {
   assert.deepEqual(d.results.map(r => r.id), ids, 'Print case order and exact IDs must be preserved.');
   assert.ok(d.results.every(r => r.status === 'PASS' && r.details && !r.error));
   assert.deepEqual(d.page_errors, []);
+  const positive = d.results[0].details;
+  const negative = d.results[1].details;
+  const request = positive.dispatched_native_request;
+  assert.ok(request && request.method === 'GET');
+  const url = new URL(request.url);
+  assert.ok(url.protocol === 'http:' || url.protocol === 'https:');
+  const expectedOrigin = url.origin;
   assert.ok(Array.isArray(d.upstream_known_errors));
   assert.ok(Array.isArray(d.upstream_asset_responses), 'Missing or malformed upstream_asset_responses HTTP witness field.');
+  assert.ok(d.upstream_asset_responses.every(obs => isValidUpstreamHttpObservation(obs)),
+    'Malformed or URL-inconsistent entry in upstream_asset_responses.');
   assert.ok(d.upstream_known_errors.every(error =>
-    isValidUpstreamGfErrorRecord(error, { requireContentHashes: true }) &&
-    hasUnambiguousUpstreamHttpResponseWitness(error, d.upstream_asset_responses)
+    isValidUpstreamGfErrorRecord(error, { requireContentHashes: true, expectedOrigin }) &&
+    hasUnambiguousUpstreamHttpResponseWitness(error, d.upstream_asset_responses, { expectedOrigin })
   ));
   assert.ok(Array.isArray(d.qualification_limitations));
   if (d.upstream_known_errors.length > 0) {
@@ -49,16 +59,11 @@ function verify(d) {
   assert.equal(d.client_script_health.entry_detail_client_script_clean, d.upstream_known_errors.length === 0);
   assert.equal(d.client_script_health.complete_runtime_health_proven, d.upstream_known_errors.length === 0);
   assert.equal(d.pageerror_negative_control?.status, 'PASS');
-  const positive = d.results[0].details;
-  const negative = d.results[1].details;
   assert.equal(positive.entry_id, d.selected_entry_id);
   assert.equal(positive.authenticated_as, 'bootstrap_admin');
   assert.equal(positive.selected_entry_verified, true);
   assert.ok(['gravity_flow_printPage', 'supported_window_open_fallback'].includes(positive.dispatch));
   assert.equal(positive.print_page_available, positive.dispatch === 'gravity_flow_printPage');
-  const request = positive.dispatched_native_request;
-  assert.ok(request && request.method === 'GET');
-  const url = new URL(request.url);
   assert.equal(url.pathname, '/wp-admin/admin-ajax.php');
   assert.equal(url.searchParams.get('action'), 'gravityflow_print_entries');
   assert.equal(url.searchParams.get('lid'), String(d.selected_entry_id));
@@ -122,6 +127,68 @@ const mutations = [
   },
   d => { d.client_script_health.entry_detail_client_script_clean = !d.client_script_health.entry_detail_client_script_clean; },
   d => d.pageerror_negative_control.status = 'NOT_RUN',
+  d => {
+    if (d.upstream_known_errors.length > 0 && d.upstream_asset_responses.length > 0) {
+      for (const obs of d.upstream_asset_responses) {
+        if (obs.url === d.upstream_known_errors[0].script_url) {
+          obs.url = `${obs.url}&extra=1`;
+        }
+      }
+    } else {
+      d.upstream_asset_responses.push({
+        url: 'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5&extra=1',
+        pathname: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+        asset_version: 'other-ver',
+        status: 200,
+        byte_length: 100,
+        sha256: 'a'.repeat(64),
+      });
+    }
+  },
+  d => {
+    const foreignOrigin = 'http://127.0.0.1:9090';
+    if (d.upstream_known_errors.length > 0 && d.upstream_asset_responses.length > 0) {
+      const origUrl = d.upstream_known_errors[0].script_url;
+      const parsed = new URL(origUrl);
+      const foreignUrl = `${foreignOrigin}${parsed.pathname}${parsed.search}`;
+      d.upstream_known_errors[0].script_url = foreignUrl;
+      for (const obs of d.upstream_asset_responses) {
+        if (obs.url === origUrl) obs.url = foreignUrl;
+      }
+    } else {
+      const sha = 'a'.repeat(64);
+      const foreignUrl = `${foreignOrigin}/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`;
+      d.upstream_known_errors.push({
+        code: UPSTREAM_GF_KNOWN_ERROR,
+        message: "Cannot read properties of null (reading 'getAttribute')",
+        asset: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+        script_url: foreignUrl,
+        asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+        local_asset_sha256: sha,
+        browser_response_sha256: sha,
+        line: 1,
+        column: 66285,
+        document: '/inbox/?view=entry&id=1&lid=1',
+      });
+      d.upstream_asset_responses.push({
+        url: foreignUrl,
+        pathname: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+        asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+        status: 200,
+        byte_length: 100,
+        sha256: sha,
+      });
+      d.qualification_limitations = [{
+        code: 'UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_DEFECT_ISOLATED',
+        upstream_error_code: UPSTREAM_GF_KNOWN_ERROR,
+        occurrences: 1,
+        clean_entry_detail_client_js_proven: false,
+      }];
+      d.client_script_health.upstream_known_error_count = 1;
+      d.client_script_health.entry_detail_client_script_clean = false;
+      d.client_script_health.complete_runtime_health_proven = false;
+    }
+  },
 ];
 for (const mutate of mutations) {
   const copy = structuredClone(data);

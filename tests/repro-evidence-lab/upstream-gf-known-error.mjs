@@ -34,6 +34,7 @@ const ALLOWED_RECORD_KEYS = new Set([
   'code',
   'message',
   'asset',
+  'script_url',
   'asset_version',
   'local_asset_sha256',
   'browser_response_sha256',
@@ -44,8 +45,46 @@ const ALLOWED_RECORD_KEYS = new Set([
   'occurrence',
 ]);
 
+const ALLOWED_OBSERVATION_KEYS = new Set([
+  'url',
+  'pathname',
+  'asset_version',
+  'status',
+  'byte_length',
+  'sha256',
+]);
+
 const CANONICAL_ENTRY_DOCUMENT_RE = /^\/[^\s?#]*\?view=entry&id=[1-9]\d*&lid=[1-9]\d*$/;
 const recordAttribution = new WeakMap();
+
+function parseCanonicalHttpUrl(raw) {
+  if (typeof raw !== 'string' || raw.length === 0) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return null;
+  if (parsed.href !== raw) return null;
+  return parsed;
+}
+
+function parseCanonicalOrigin(rawOrigin) {
+  if (typeof rawOrigin !== 'string' || rawOrigin.length === 0) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawOrigin);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return null;
+  if (parsed.pathname !== '/' || parsed.search !== '') return null;
+  if (parsed.origin !== rawOrigin) return null;
+  return parsed.origin;
+}
 
 function topFrame(stack) {
   const line = String(stack || '').split('\n').find(value => /^\s*at\s/.test(value));
@@ -61,6 +100,7 @@ export function isValidUpstreamGfErrorRecord(record, {
   allowedScenario = undefined,
   requireScenario = false,
   requireContentHashes = false,
+  expectedOrigin = undefined,
 } = {}) {
   if (!isPlainObject(record)) return false;
   for (const key of Object.keys(record)) {
@@ -73,6 +113,21 @@ export function isValidUpstreamGfErrorRecord(record, {
   if (record.asset_version !== null &&
       (typeof record.asset_version !== 'string' || record.asset_version.trim().length === 0)) {
     return false;
+  }
+  const hasScriptUrl = Object.hasOwn(record, 'script_url');
+  if ((requireContentHashes || expectedOrigin !== undefined) && !hasScriptUrl) {
+    return false;
+  }
+  if (hasScriptUrl) {
+    const parsedScriptUrl = parseCanonicalHttpUrl(record.script_url);
+    if (!parsedScriptUrl) return false;
+    if (parsedScriptUrl.pathname !== ASSET) return false;
+    if (parsedScriptUrl.searchParams.get('ver') !== record.asset_version) return false;
+  }
+  if (expectedOrigin !== undefined) {
+    const canonicalOrigin = parseCanonicalOrigin(expectedOrigin);
+    if (!canonicalOrigin) return false;
+    if (new URL(record.script_url).origin !== canonicalOrigin) return false;
   }
   if (!Number.isInteger(record.line) || record.line < 1) return false;
   if (!Number.isInteger(record.column) || record.column < 1) return false;
@@ -107,21 +162,57 @@ export function isValidUpstreamGfErrorRecord(record, {
 }
 
 /**
- * Verifies that an upstream GF known-error record carries matching local and
- * browser SHA-256 digests AND has an unambiguous HTTP 200/304 witness for the
- * exact same (pathname, asset_version) in the observed HTTP response list.
+ * Validates that an HTTP response observation recorded in
+ * `upstream_asset_responses` has closed keys and a canonical HTTP(S) `url`
+ * whose pathname and `?ver=` query parameter agree with `pathname` and
+ * `asset_version`.
  */
-export function hasUnambiguousUpstreamHttpResponseWitness(record, assetResponses) {
-  if (!isValidUpstreamGfErrorRecord(record, { requireContentHashes: true })) return false;
+export function isValidUpstreamHttpObservation(obs) {
+  if (!isPlainObject(obs)) return false;
+  const keys = Object.keys(obs);
+  if (keys.length !== ALLOWED_OBSERVATION_KEYS.size) return false;
+  for (const key of ALLOWED_OBSERVATION_KEYS) {
+    if (!Object.hasOwn(obs, key)) return false;
+  }
+  const parsedUrl = parseCanonicalHttpUrl(obs.url);
+  if (!parsedUrl) return false;
+  if (obs.pathname !== ASSET || parsedUrl.pathname !== obs.pathname) return false;
+  if (obs.asset_version !== null &&
+      (typeof obs.asset_version !== 'string' || obs.asset_version.trim().length === 0)) {
+    return false;
+  }
+  if (parsedUrl.searchParams.get('ver') !== obs.asset_version) return false;
+  if (!Number.isInteger(obs.status) || obs.status < 100 || obs.status > 599) return false;
+  if (obs.status === 200 || obs.status === 304) {
+    if (!Number.isInteger(obs.byte_length) || obs.byte_length < 0) return false;
+    if (!isSha256Hex(obs.sha256)) return false;
+  } else {
+    if (obs.byte_length !== null && (!Number.isInteger(obs.byte_length) || obs.byte_length < 0)) {
+      return false;
+    }
+    if (obs.sha256 !== null && !isSha256Hex(obs.sha256)) return false;
+  }
+  return true;
+}
+
+/**
+ * Verifies that an upstream GF known-error record carries matching local and
+ * browser SHA-256 digests, a canonical `script_url` (matching `expectedOrigin`
+ * when supplied), AND an unambiguous HTTP 200/304 witness for the exact same
+ * full URL in the observed HTTP response list.
+ */
+export function hasUnambiguousUpstreamHttpResponseWitness(record, assetResponses, {
+  expectedOrigin = undefined,
+} = {}) {
+  if (!isValidUpstreamGfErrorRecord(record, { requireContentHashes: true, expectedOrigin })) return false;
   if (!Array.isArray(assetResponses)) return false;
-  const matchingResponses = assetResponses.filter(
-    obs => isPlainObject(obs) &&
-      obs.pathname === record.asset &&
-      (obs.asset_version ?? null) === record.asset_version
-  );
+  if (!assetResponses.every(obs => isValidUpstreamHttpObservation(obs))) return false;
+  const matchingResponses = assetResponses.filter(obs => obs.url === record.script_url);
   if (matchingResponses.length === 0) return false;
   return matchingResponses.every(
     obs => (obs.status === 200 || obs.status === 304) &&
+      obs.pathname === record.asset &&
+      obs.asset_version === record.asset_version &&
       obs.sha256 === record.browser_response_sha256
   );
 }
@@ -166,6 +257,7 @@ export function classifyUpstreamGfError(error, pageUrl, wpPath = process.env.WU2
       code: UPSTREAM_GF_KNOWN_ERROR,
       message: error.message,
       asset: ASSET,
+      script_url: frame.url.href,
       asset_version: frame.url.searchParams.get('ver'),
       local_asset_sha256: localSha256,
       ...(resolvedBrowserSha256 !== null ? { browser_response_sha256: resolvedBrowserSha256 } : {}),
@@ -362,8 +454,15 @@ export function attachUpstreamAssetResponseTracker(page, assetPath = ASSET) {
           if (attr?.tracker && attr.tracker !== tracker) continue;
 
           let verdict;
-          if (attr?.frameUrl) {
-            verdict = inspectUrl(attr.frameUrl, record.local_asset_sha256);
+          if (attr?.frameUrl && Object.hasOwn(record, 'script_url') && record.script_url !== attr.frameUrl) {
+            verdict = {
+              status: 'INVALID_RECORD',
+              reason: 'SCRIPT_URL_ATTRIBUTION_MISMATCH',
+              script_url: String(record.script_url),
+            };
+          } else if (attr?.frameUrl || typeof record.script_url === 'string') {
+            const targetUrl = attr?.frameUrl ?? record.script_url;
+            verdict = inspectUrl(targetUrl, record.local_asset_sha256);
             if (verdict.status === 'PENDING_OR_MISSING') {
               verdict = { ...verdict, status: 'MISSING_RESPONSE' };
             }

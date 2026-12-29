@@ -79,6 +79,7 @@ function makeBoundedUpstreamEvidence({ occurrences = 1, includeHashes = true, in
     code: ALLOWED_UPSTREAM_EXCEPTION_CODE,
     message: "Cannot read properties of null (reading 'getAttribute')",
     asset: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    script_url: 'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5',
     asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
     ...(includeHashes ? {
       local_asset_sha256: sampleSha,
@@ -249,6 +250,8 @@ test('falsification 6: rejects duplicate unsequenced records, duplicate occurren
   // Contradictory asset_version across records
   const contradictoryAssetVer = makeBoundedUpstreamEvidence({ occurrences: 2 });
   contradictoryAssetVer.upstream_known_errors[1].asset_version = 'different_version_hash';
+  contradictoryAssetVer.upstream_known_errors[1].script_url =
+    'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=different_version_hash';
   assert.equal(inspectUpstreamExceptionBounds(contradictoryAssetVer).valid, false);
 
   // Duplicate/contradictory qualification_limitations entries
@@ -377,4 +380,19 @@ test('rejects upstream known error if explicit limitation or negative control is
   const modernBadStatus = structuredClone(modernValid);
   modernBadStatus.upstream_asset_responses = [{ ...matchingObs, status: 500 }];
   assert.equal(inspectUpstreamExceptionBounds(modernBadStatus).valid, false);
+
+  // F-18/R-4: missing script_url, extra query param on obs.url, and foreign origin (even matching both sides) must fail.
+  const missingScriptUrl = structuredClone(modernValid);
+  delete missingScriptUrl.upstream_known_errors[0].script_url;
+  assert.equal(inspectUpstreamExceptionBounds(missingScriptUrl).valid, false);
+
+  const extraQueryWitness = structuredClone(modernValid);
+  extraQueryWitness.upstream_asset_responses = [{ ...matchingObs, url: `${matchingObs.url}&tampered=1` }];
+  assert.equal(inspectUpstreamExceptionBounds(extraQueryWitness).valid, false);
+
+  const foreignOriginBoth = structuredClone(modernValid);
+  const foreignUrl = 'http://127.0.0.1:9090/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5';
+  foreignOriginBoth.upstream_known_errors[0].script_url = foreignUrl;
+  foreignOriginBoth.upstream_asset_responses = [{ ...matchingObs, url: foreignUrl }];
+  assert.equal(inspectUpstreamExceptionBounds(foreignOriginBoth).valid, false);
 });

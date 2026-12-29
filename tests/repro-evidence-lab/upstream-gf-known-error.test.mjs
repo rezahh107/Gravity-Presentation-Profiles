@@ -14,6 +14,7 @@ import {
   createPageErrorObserver,
   hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
+  isValidUpstreamHttpObservation,
 } from './upstream-gf-known-error.mjs';
 
 const wp = fs.mkdtempSync(path.join(os.tmpdir(), 'gpp-upstream-gf-'));
@@ -47,11 +48,13 @@ test('the exact upstream defect on Flow Entry Detail records distinct asset_vers
   const record = classifyUpstreamGfError(pageError(), detail, wp, { browserResponseSha256: expectedSha256 });
   assert.equal(record?.code, UPSTREAM_GF_KNOWN_ERROR);
   assert.equal(record.document, '/wp-admin/admin.php?view=entry&id=3&lid=41');
+  assert.equal(record.script_url, `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`);
   assert.equal(record.asset_version, 'aadb4fd5a52ecf204a2cc5cbd58b14b5');
   assert.equal(record.local_asset_sha256, expectedSha256);
   assert.equal(record.browser_response_sha256, expectedSha256);
   assert.notEqual(record.asset_version, record.local_asset_sha256);
-  assert.equal(isValidUpstreamGfErrorRecord(record, { requireContentHashes: true }), true);
+  assert.equal(isValidUpstreamGfErrorRecord(record, { requireContentHashes: true, expectedOrigin: origin }), true);
+  assert.equal(isValidUpstreamGfErrorRecord(record, { requireContentHashes: true, expectedOrigin: 'http://127.0.0.1:9090' }), false);
 });
 
 const rejected = {
@@ -320,22 +323,45 @@ test('isValidUpstreamGfErrorRecord enforces closed record schema and hash parity
     requireScenario: true,
   }), true);
 
-  // hasUnambiguousUpstreamHttpResponseWitness requires content hashes and exact matching HTTP 200/304 witness.
+  // hasUnambiguousUpstreamHttpResponseWitness requires content hashes, canonical script_url,
+  // authoritative origin parity (when provided), and exact full-URL HTTP 200/304 witness.
+  const fullScriptUrl = `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`;
   const validHashed = {
     ...validHistorical,
+    script_url: fullScriptUrl,
     local_asset_sha256: expectedSha256,
     browser_response_sha256: expectedSha256,
   };
   const validObs = {
-    url: `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`,
+    url: fullScriptUrl,
     pathname: UPSTREAM_GF_KNOWN_ASSET,
     asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
     status: 200,
     byte_length: source.length,
     sha256: expectedSha256,
   };
-  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [validObs]), true);
+  assert.equal(isValidUpstreamHttpObservation(validObs), true);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [validObs], { expectedOrigin: origin }), true);
   assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHistorical, [validObs]), false);
+  // Missing script_url on hashed record must fail closed (F-18/R-4).
+  const missingScriptUrl = { ...validHashed };
+  delete missingScriptUrl.script_url;
+  assert.equal(isValidUpstreamGfErrorRecord(missingScriptUrl, { requireContentHashes: true }), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(missingScriptUrl, [validObs], { expectedOrigin: origin }), false);
+  // Foreign origin or extra query parameter on obs.url or script_url must fail closed (F-18/R-4).
+  const foreignUrl = `https://foreign-origin.example:9443${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`;
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [{ ...validObs, url: `${fullScriptUrl}&tampered=1` }], { expectedOrigin: origin }), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [{ ...validObs, url: foreignUrl }], { expectedOrigin: origin }), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(
+    { ...validHashed, script_url: foreignUrl },
+    [{ ...validObs, url: foreignUrl }],
+    { expectedOrigin: origin }
+  ), false);
+  assert.equal(isValidUpstreamHttpObservation({ ...validObs, url: `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=different` }), false);
+  assert.equal(isValidUpstreamHttpObservation({ ...validObs, asset_version: 'different' }), false);
+  assert.equal(isValidUpstreamHttpObservation({ ...validObs, url: `${fullScriptUrl}#frag` }), false);
+  assert.equal(isValidUpstreamHttpObservation({ ...validObs, extra: true }), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [{ ...validObs, asset_version: 'different' }]), false);
   assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, null), false);
   assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, []), false);
   assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [{ ...validObs, asset_version: 'other' }]), false);
@@ -348,6 +374,9 @@ test('isValidUpstreamGfErrorRecord enforces closed record schema and hash parity
     { ...validHistorical, extra_key: true },
     { ...validHistorical, message: '' },
     { ...validHistorical, asset: '/wp-content/plugins/evil/bad.js' },
+    { ...validHistorical, script_url: `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=wrong` },
+    { ...validHistorical, script_url: `${origin}/wp-content/plugins/evil/bad.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5` },
+    { ...validHistorical, script_url: `${fullScriptUrl}#frag` },
     (() => { const r = { ...validHistorical }; delete r.asset_version; return r; })(),
     { ...validHistorical, asset_version: '' },
     { ...validHistorical, line: 0 },
