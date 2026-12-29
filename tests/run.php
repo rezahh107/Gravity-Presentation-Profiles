@@ -51,6 +51,8 @@ $cases = array(
     'inbox-package-authority.php',
     'inbox-production-activation.php',
     'inbox2-atomic-document-boundary.php',
+    'inbox2-card-quarantine.php',
+    'inbox2-cache-parity.php',
     'inbox-settings-contract.php',
     'inbox-asset-reachability.php',
     'inbox-block-full-width-composition.php',

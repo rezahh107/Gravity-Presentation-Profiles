@@ -115,9 +115,53 @@ final class Inbox2AtomicIntegration {
         return self::locateSavedInstance( get_post_meta( $page_id, '_elementor_data', true ), $element_id );
     }
 
+    /**
+     * Pure structural check over persisted Elementor JSON. Matches real Atomic
+     * Inbox 2 widgets at any nested element depth while ignoring text/settings
+     * references and failing closed on malformed JSON.
+     */
+    public static function documentContainsWidget( $raw ) {
+        if ( ! is_string( $raw ) || '' === $raw || strlen( $raw ) > 2097152 || false === strpos( $raw, self::TYPE ) ) {
+            return false;
+        }
+        $nodes = json_decode( $raw, true, 64 );
+        if ( ! is_array( $nodes ) ) {
+            return false;
+        }
+
+        $seen = 0;
+        $found = false;
+        $walk = static function ( $items, $depth ) use ( &$walk, &$seen, &$found ) {
+            if ( $found || ! is_array( $items ) || $depth > 32 ) {
+                return;
+            }
+            foreach ( $items as $node ) {
+                if ( ! is_array( $node ) ) {
+                    continue;
+                }
+                if ( ++$seen > 5000 ) {
+                    return;
+                }
+                if ( ( $node['elType'] ?? null ) === 'widget' && ( $node['widgetType'] ?? null ) === self::TYPE ) {
+                    $found = true;
+                    return;
+                }
+                $children = $node['elements'] ?? null;
+                if ( is_array( $children ) && ! empty( $children ) ) {
+                    $walk( $children, $depth + 1 );
+                    if ( $found ) {
+                        return;
+                    }
+                }
+            }
+        };
+        $walk( $nodes, 0 );
+        return $found;
+    }
+
     /** Asset discovery only; NOT authority. Every request independently re-reads the saved document. */
     public static function pageMayContainWidget( $post ) {
         return $post instanceof \WP_Post && 'page' === $post->post_type
-            && false !== strpos( (string) get_post_meta( $post->ID, '_elementor_data', true ), self::TYPE );
+            && self::documentContainsWidget( get_post_meta( $post->ID, '_elementor_data', true ) );
     }
 }
