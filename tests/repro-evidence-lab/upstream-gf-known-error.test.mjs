@@ -12,6 +12,7 @@ import {
   attachUpstreamAssetResponseTracker,
   classifyUpstreamGfError,
   createPageErrorObserver,
+  hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
 } from './upstream-gf-known-error.mjs';
 
@@ -102,6 +103,8 @@ test('response tracker captures async HTTP response SHA-256 and promotes byte ta
     assert.equal(cleanObserver.known.length, 1);
     assert.equal(cleanObserver.known[0].browser_response_sha256, expectedSha256);
     assert.equal(cleanObserver.known[0].local_asset_sha256, expectedSha256);
+    assert.equal(cleanObserver.observations().length, 1);
+    assert.equal(cleanObserver.observations()[0].sha256, expectedSha256);
 
     const tamperedPage = Object.assign(new EventEmitter(), { url: () => detail });
     const tamperedObserver = createPageErrorObserver('unit-tampered');
@@ -316,6 +319,28 @@ test('isValidUpstreamGfErrorRecord enforces closed record schema and hash parity
     allowedScenario: 'authorized-entry-navigation',
     requireScenario: true,
   }), true);
+
+  // hasUnambiguousUpstreamHttpResponseWitness requires content hashes and exact matching HTTP 200/304 witness.
+  const validHashed = {
+    ...validHistorical,
+    local_asset_sha256: expectedSha256,
+    browser_response_sha256: expectedSha256,
+  };
+  const validObs = {
+    url: `${origin}${UPSTREAM_GF_KNOWN_ASSET}?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5`,
+    pathname: UPSTREAM_GF_KNOWN_ASSET,
+    asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    status: 200,
+    byte_length: source.length,
+    sha256: expectedSha256,
+  };
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [validObs]), true);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHistorical, [validObs]), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, null), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, []), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [{ ...validObs, asset_version: 'other' }]), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [{ ...validObs, status: 500 }]), false);
+  assert.equal(hasUnambiguousUpstreamHttpResponseWitness(validHashed, [validObs, { ...validObs, sha256: 'f'.repeat(64) }]), false);
 
   for (const invalid of [
     null,

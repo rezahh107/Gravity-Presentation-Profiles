@@ -106,6 +106,26 @@ export function isValidUpstreamGfErrorRecord(record, {
   return true;
 }
 
+/**
+ * Verifies that an upstream GF known-error record carries matching local and
+ * browser SHA-256 digests AND has an unambiguous HTTP 200/304 witness for the
+ * exact same (pathname, asset_version) in the observed HTTP response list.
+ */
+export function hasUnambiguousUpstreamHttpResponseWitness(record, assetResponses) {
+  if (!isValidUpstreamGfErrorRecord(record, { requireContentHashes: true })) return false;
+  if (!Array.isArray(assetResponses)) return false;
+  const matchingResponses = assetResponses.filter(
+    obs => isPlainObject(obs) &&
+      obs.pathname === record.asset &&
+      (obs.asset_version ?? null) === record.asset_version
+  );
+  if (matchingResponses.length === 0) return false;
+  return matchingResponses.every(
+    obs => (obs.status === 200 || obs.status === 304) &&
+      obs.sha256 === record.browser_response_sha256
+  );
+}
+
 /** Returns the evidence record for the one known defect, otherwise null. */
 export function classifyUpstreamGfError(error, pageUrl, wpPath = process.env.WU21_WP_PATH, options = {}) {
   try {
@@ -414,6 +434,9 @@ export function createPageErrorObserver(label, format = String) {
   const observer = {
     fatal: [],
     known: [],
+    observations() {
+      return trackers.flatMap(tracker => tracker.observations());
+    },
     attach(page) {
       const tracker = attachUpstreamAssetResponseTracker(page);
       trackers.push(tracker);

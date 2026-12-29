@@ -413,6 +413,7 @@ const browserResult = {
   expected_native_print_url: new URL(expectedPrintUrl).href,
   page_errors: pageErrorObserver.fatal,
   upstream_known_errors: pageErrorObserver.known,
+  upstream_asset_responses: pageErrorObserver.observations(),
   results,
 };
 fs.writeFileSync(path.join(artifactDir, 'print-dispatch-dependency-browser-results.json'), JSON.stringify(browserResult, null, 2) + '\n');
@@ -472,6 +473,7 @@ const qualification = {
   observed_paths: observedPaths,
   page_errors: pageErrorObserver.fatal,
   upstream_known_errors: pageErrorObserver.known,
+  upstream_asset_responses: pageErrorObserver.observations(),
   gate_traceability: {
     host_seam_gates: PRINT_HOST_SEAM_GATE_SPECS,
     qualification_gates: PRINT_QUALIFICATION_GATE_SPECS,

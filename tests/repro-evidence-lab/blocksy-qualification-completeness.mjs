@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   UPSTREAM_GF_KNOWN_ERROR,
+  hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
 } from './upstream-gf-known-error.mjs';
 
@@ -163,6 +164,10 @@ export function inspectUpstreamExceptionBounds(evidence) {
     problems.push('Missing or malformed qualification_limitations evidence array');
     return { valid: false, problems };
   }
+  if (!Object.hasOwn(evidence, 'upstream_asset_responses') || !Array.isArray(evidence.upstream_asset_responses)) {
+    problems.push('Missing or malformed upstream_asset_responses evidence array');
+    return { valid: false, problems };
+  }
 
   const upstreamErrors = evidence.upstream_known_errors;
   const limitations = evidence.qualification_limitations;
@@ -187,34 +192,19 @@ export function inspectUpstreamExceptionBounds(evidence) {
   const withOccurrence = [];
   const unsequencedFingerprints = new Set();
 
-  const hasAssetResponses = Object.hasOwn(evidence, 'upstream_asset_responses');
-  if (hasAssetResponses && !Array.isArray(evidence.upstream_asset_responses)) {
-    problems.push('Malformed upstream_asset_responses evidence array');
-  }
-
   for (let index = 0; index < upstreamErrors.length; index++) {
     const item = upstreamErrors[index];
     if (!isValidUpstreamGfErrorRecord(item, {
       allowedScenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
       requireScenario: true,
-      requireContentHashes: hasAssetResponses,
+      requireContentHashes: true,
     })) {
       problems.push('Malformed or unbounded upstream known-error exception record');
       break;
     }
-    if (hasAssetResponses && Array.isArray(evidence.upstream_asset_responses)) {
-      const matchingResponses = evidence.upstream_asset_responses.filter(
-        obs => isPlainObject(obs) &&
-          obs.pathname === item.asset &&
-          (obs.asset_version ?? null) === item.asset_version
-      );
-      if (matchingResponses.length === 0 ||
-          !matchingResponses.every(obs =>
-            (obs.status === 200 || obs.status === 304) &&
-            obs.sha256 === item.browser_response_sha256)) {
-        problems.push('Upstream known-error record lacks unambiguous matching HTTP response SHA-256 witness in upstream_asset_responses');
-        break;
-      }
+    if (!hasUnambiguousUpstreamHttpResponseWitness(item, evidence.upstream_asset_responses)) {
+      problems.push('Upstream known-error record lacks unambiguous matching HTTP response SHA-256 witness in upstream_asset_responses');
+      break;
     }
     if (navObs && !documentMatchesNavigationObservations(item.document, navObs)) {
       problems.push('Upstream known-error document contradicts authorized-entry-navigation destination or witness');

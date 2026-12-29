@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   UPSTREAM_GF_KNOWN_ERROR,
+  hasUnambiguousUpstreamHttpResponseWitness,
   isValidUpstreamGfErrorRecord,
 } from './upstream-gf-known-error.mjs';
 
@@ -26,8 +27,12 @@ function verify(d) {
   assert.deepEqual(d.results.map(r => r.id), ids, 'Print case order and exact IDs must be preserved.');
   assert.ok(d.results.every(r => r.status === 'PASS' && r.details && !r.error));
   assert.deepEqual(d.page_errors, []);
-  assert.ok(Array.isArray(d.upstream_known_errors) &&
-    d.upstream_known_errors.every(error => isValidUpstreamGfErrorRecord(error, { requireContentHashes: true })));
+  assert.ok(Array.isArray(d.upstream_known_errors));
+  assert.ok(Array.isArray(d.upstream_asset_responses), 'Missing or malformed upstream_asset_responses HTTP witness field.');
+  assert.ok(d.upstream_known_errors.every(error =>
+    isValidUpstreamGfErrorRecord(error, { requireContentHashes: true }) &&
+    hasUnambiguousUpstreamHttpResponseWitness(error, d.upstream_asset_responses)
+  ));
   assert.ok(Array.isArray(d.qualification_limitations));
   if (d.upstream_known_errors.length > 0) {
     assert.equal(d.qualification_limitations.length, 1);
@@ -106,6 +111,11 @@ const mutations = [
     }
   },
   d => delete d.upstream_known_errors,
+  d => delete d.upstream_asset_responses,
+  d => {
+    if (d.upstream_known_errors.length > 0) d.upstream_asset_responses = [];
+    else d.upstream_asset_responses = 'invalid';
+  },
   d => {
     if (d.qualification_limitations.length > 0) d.qualification_limitations[0].occurrences += 1;
     else d.qualification_limitations.push({ code: 'FORGED' });

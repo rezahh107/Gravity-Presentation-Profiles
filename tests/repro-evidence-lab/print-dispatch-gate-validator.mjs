@@ -1,4 +1,7 @@
-import { isValidUpstreamGfErrorRecord } from './upstream-gf-known-error.mjs';
+import {
+  hasUnambiguousUpstreamHttpResponseWitness,
+  isValidUpstreamGfErrorRecord,
+} from './upstream-gf-known-error.mjs';
 
 export const PRINT_HOST_SEAM_GATE_SPECS = Object.freeze([
   Object.freeze({
@@ -344,11 +347,22 @@ export function evaluatePrintQualificationArtifact(qualification, { hostSeam } =
     problems.push('qualification.page_errors: must be an explicitly empty array of uncaught browser errors');
   }
 
-  if (Object.hasOwn(qualification, 'upstream_known_errors')) {
-    if (!Array.isArray(qualification.upstream_known_errors) ||
-        !qualification.upstream_known_errors.every(item =>
+  if (!Object.hasOwn(qualification, 'upstream_known_errors') ||
+      !Array.isArray(qualification.upstream_known_errors)) {
+    problems.push('qualification.upstream_known_errors: missing or non-array upstream_known_errors evidence field');
+  }
+  if (!Object.hasOwn(qualification, 'upstream_asset_responses') ||
+      !Array.isArray(qualification.upstream_asset_responses)) {
+    problems.push('qualification.upstream_asset_responses: missing or non-array upstream_asset_responses HTTP witness field');
+  }
+  if (Array.isArray(qualification.upstream_known_errors)) {
+    if (!qualification.upstream_known_errors.every(item =>
           isValidUpstreamGfErrorRecord(item, { requireContentHashes: true }))) {
       problems.push('qualification.upstream_known_errors: every record must satisfy the closed schema with verified local and browser HTTP SHA-256 parity');
+    } else if (Array.isArray(qualification.upstream_asset_responses) &&
+               !qualification.upstream_known_errors.every(item =>
+                 hasUnambiguousUpstreamHttpResponseWitness(item, qualification.upstream_asset_responses))) {
+      problems.push('qualification.upstream_known_errors: every record must have an unambiguous matching HTTP 200/304 SHA-256 witness in upstream_asset_responses');
     }
   }
 

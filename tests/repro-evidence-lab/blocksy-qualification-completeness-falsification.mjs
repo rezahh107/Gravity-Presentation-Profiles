@@ -205,6 +205,10 @@ if (original.upstream_known_errors.length > 0) {
   check('J9-upstream-error-without-matching-http-response-witness', noHttpWitness, runner, 1);
 }
 
+const deletedHttpWitnessField = clone(original);
+delete deletedHttpWitnessField.upstream_asset_responses;
+check('J10-deleted-upstream-asset-responses-field', deletedHttpWitnessField, runner, 1);
+
 fs.writeFileSync(path.join(out, 'blocksy-completeness-falsification-results.json'),
   JSON.stringify({ status: 'PASS', controls: records, base_cases: original.cases.length }, null, 2) + '\n');
 console.log('BLOCKSY_COMPLETENESS_FALSIFICATION_PASS controls=' + records.length);

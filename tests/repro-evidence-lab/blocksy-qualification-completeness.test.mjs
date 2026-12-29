@@ -38,6 +38,7 @@ function makeCleanEvidence() {
     errors: [],
     page_errors: [],
     upstream_known_errors: [],
+    upstream_asset_responses: [],
     qualification_limitations: [],
     runtime_health: {
       application_scenarios_passed: true,
@@ -52,7 +53,7 @@ function makeCleanEvidence() {
   };
 }
 
-function makeBoundedUpstreamEvidence({ occurrences = 1, includeHashes = true, includeOccurrenceField = true } = {}) {
+function makeBoundedUpstreamEvidence({ occurrences = 1, includeHashes = true, includeOccurrenceField = true, includeAssetResponses = true } = {}) {
   const ev = makeCleanEvidence();
   const nav = ev.cases.find(c => c.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO);
   nav.observations = {
@@ -64,6 +65,14 @@ function makeBoundedUpstreamEvidence({ occurrences = 1, includeHashes = true, in
     observed_upstream_known_error_count: occurrences,
     claim_boundary: BOUNDED_UPSTREAM_CLAIM_BOUNDARY,
   };
+  ev.upstream_asset_responses = includeAssetResponses ? [{
+    url: 'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    pathname: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    status: 200,
+    byte_length: 104006,
+    sha256: sampleSha,
+  }] : [];
   ev.upstream_known_errors = Array.from({ length: occurrences }, (_, index) => ({
     scenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
     ...(includeOccurrenceField ? { occurrence: index + 1 } : {}),
@@ -115,8 +124,8 @@ test('accepts valid empty upstream_known_errors list with clean runtime health',
   assert.equal(verdict.qualification_claim_scope, 'APPLICATION_SCENARIOS_AND_CLEAN_CLIENT_RUNTIME');
 });
 
-test('accepts valid complete bounded upstream evidence and preserves historical single-occurrence artifact compatibility', () => {
-  const current = makeBoundedUpstreamEvidence({ occurrences: 1, includeHashes: true, includeOccurrenceField: true });
+test('accepts valid complete bounded upstream evidence and rejects hashless or HTTP-witness-less records unconditionally', () => {
+  const current = makeBoundedUpstreamEvidence({ occurrences: 1, includeHashes: true, includeOccurrenceField: true, includeAssetResponses: true });
   const verdict = inspectQualificationGate(current, cleanRunner, { identity, stepOutcome: 'success' });
   assert.equal(verdict.pass, true);
   assert.equal(verdict.upstream_known_error_count, 1);
@@ -127,12 +136,18 @@ test('accepts valid complete bounded upstream evidence and preserves historical 
     'APPLICATION_SCENARIOS_PASSED_WITH_ISOLATED_UPSTREAM_GF_ENTRY_DETAIL_LIMITATION'
   );
 
-  // Backward compatibility with existing valid Run 52303176084 artifact shape.
-  const historical = makeBoundedUpstreamEvidence({ occurrences: 1, includeHashes: false, includeOccurrenceField: false });
-  delete historical.runtime_health;
-  assert.equal(inspectUpstreamExceptionBounds(historical).valid, true);
-  assert.equal(inspectCaseCompletion(historical).complete, true);
-  assert.equal(inspectQualificationGate(historical, cleanRunner, { identity, stepOutcome: 'success' }).pass, true);
+  // Hashless record with deleted upstream_asset_responses must be rejected unconditionally.
+  const missingBoth = makeBoundedUpstreamEvidence({ occurrences: 1, includeHashes: false, includeOccurrenceField: false, includeAssetResponses: false });
+  delete missingBoth.upstream_asset_responses;
+  assert.equal(inspectUpstreamExceptionBounds(missingBoth).valid, false);
+  assert.equal(inspectCaseCompletion(missingBoth).complete, false);
+  assert.equal(inspectQualificationGate(missingBoth, cleanRunner, { identity, stepOutcome: 'success' }).pass, false);
+
+  // Even a clean empty-error artifact missing upstream_asset_responses must be rejected unconditionally.
+  const cleanMissingResponses = makeCleanEvidence();
+  delete cleanMissingResponses.upstream_asset_responses;
+  assert.equal(inspectUpstreamExceptionBounds(cleanMissingResponses).valid, false);
+  assert.equal(inspectQualificationGate(cleanMissingResponses, cleanRunner, { identity, stepOutcome: 'success' }).pass, false);
 });
 
 test('accepts legitimate multiple occurrences when sequentially numbered and matched across counts and limitations', () => {
@@ -145,7 +160,7 @@ test('accepts legitimate multiple occurrences when sequentially numbered and mat
   assert.equal(verdict.entry_detail_client_script_clean, false);
 });
 
-test('falsification 1: rejects missing or non-array upstream_known_errors or qualification_limitations', () => {
+test('falsification 1: rejects missing or non-array upstream_known_errors, qualification_limitations, or upstream_asset_responses', () => {
   for (const mutate of [
     ev => { delete ev.upstream_known_errors; },
     ev => { ev.upstream_known_errors = undefined; },
@@ -153,6 +168,9 @@ test('falsification 1: rejects missing or non-array upstream_known_errors or qua
     ev => { ev.upstream_known_errors = {}; },
     ev => { delete ev.qualification_limitations; },
     ev => { ev.qualification_limitations = null; },
+    ev => { delete ev.upstream_asset_responses; },
+    ev => { ev.upstream_asset_responses = null; },
+    ev => { ev.upstream_asset_responses = {}; },
   ]) {
     const ev = makeBoundedUpstreamEvidence();
     mutate(ev);

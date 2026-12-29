@@ -257,6 +257,7 @@ const data = {
   runtime: manifest.runtime, theme: 'blocksy', theme_version: '2.1.59',
   selected_entry_id: entryId, expected_case_ids: expectedIds,
   results, page_errors: errors, upstream_known_errors: observer.known,
+  upstream_asset_responses: observer.observations(),
   qualification_limitations: hasUpstreamLimitation ? [{
     code: 'UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_DEFECT_ISOLATED',
     upstream_error_code: 'UPSTREAM_GF_KNOWN_ERROR_OBSERVED',

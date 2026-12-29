@@ -52,6 +52,7 @@ const validQualificationArtifact = () => {
     host_seam: hostSeam.host_seam,
     page_errors: [],
     upstream_known_errors: [],
+    upstream_asset_responses: [],
     observed_paths: {
       native_print_page: {
         id: 'WU12-DISPATCH-001',
@@ -258,7 +259,7 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
   withPageError.page_errors = ['TypeError: unexpected failure'];
   assert.equal(evaluatePrintQualificationArtifact(withPageError, { hostSeam: host }).valid, false);
 
-  // Valid upstream_known_errors record with matching local/browser SHA-256 passes.
+  // Valid upstream_known_errors record with matching local/browser SHA-256 and HTTP 200 witness passes.
   const validKnownRecord = {
     code: 'UPSTREAM_GF_KNOWN_ERROR_OBSERVED',
     message: "Cannot read properties of null (reading 'getAttribute')",
@@ -270,9 +271,45 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
     column: 66285,
     document: '/wp-admin/admin.php?view=entry&id=1&lid=25',
   };
+  const validHttpObs = {
+    url: 'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    pathname: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    status: 200,
+    byte_length: 104006,
+    sha256: sampleSha,
+  };
   const withValidUpstream = structuredClone(base);
   withValidUpstream.upstream_known_errors = [validKnownRecord];
+  withValidUpstream.upstream_asset_responses = [validHttpObs];
   assert.equal(evaluatePrintQualificationArtifact(withValidUpstream, { hostSeam: host }).valid, true);
+
+  // Deleting upstream_known_errors or upstream_asset_responses completely must fail closed.
+  const deletedKnownField = structuredClone(base);
+  delete deletedKnownField.upstream_known_errors;
+  const deletedKnownVerdict = evaluatePrintQualificationArtifact(deletedKnownField, { hostSeam: host });
+  assert.equal(deletedKnownVerdict.valid, false);
+  assert.ok(deletedKnownVerdict.problems.some(p => p.includes('upstream_known_errors')));
+
+  const deletedResponsesField = structuredClone(base);
+  delete deletedResponsesField.upstream_asset_responses;
+  const deletedResponsesVerdict = evaluatePrintQualificationArtifact(deletedResponsesField, { hostSeam: host });
+  assert.equal(deletedResponsesVerdict.valid, false);
+  assert.ok(deletedResponsesVerdict.problems.some(p => p.includes('upstream_asset_responses')));
+
+  // Missing, wrong-version, divergent, or non-OK HTTP witness for a known error must fail.
+  for (const badResponses of [
+    [],
+    [{ ...validHttpObs, asset_version: 'other-ver' }],
+    [validHttpObs, { ...validHttpObs, sha256: 'f'.repeat(64) }],
+    [{ ...validHttpObs, status: 500 }],
+  ]) {
+    const forged = structuredClone(withValidUpstream);
+    forged.upstream_asset_responses = badResponses;
+    const verdict = evaluatePrintQualificationArtifact(forged, { hostSeam: host });
+    assert.equal(verdict.valid, false);
+    assert.ok(verdict.problems.some(p => p.includes('upstream_asset_responses')));
+  }
 
   // Non-array, malformed, hash-missing, or hash-mismatched upstream_known_errors must fail.
   for (const badUpstream of [
@@ -281,7 +318,7 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
     [(() => { const r = { ...validKnownRecord }; delete r.browser_response_sha256; return r; })()],
     [{ ...validKnownRecord, browser_response_sha256: 'f'.repeat(64) }],
   ]) {
-    const forged = structuredClone(base);
+    const forged = structuredClone(withValidUpstream);
     forged.upstream_known_errors = badUpstream;
     const verdict = evaluatePrintQualificationArtifact(forged, { hostSeam: host });
     assert.equal(verdict.valid, false);
