@@ -159,6 +159,7 @@ $fixture = array(
     'url' => get_permalink( (int) $page_id ), 'multi_url' => get_permalink( (int) $multi_page ), 'page_id' => (int) $page_id,
     'form_id' => $form_id, 'native_page_id' => $native_page,
     'operator_id' => $operator, 'viewer_id' => (int) $manifest['viewer']['id'],
+    'national_id_field_id' => (int) $alpha['national_id_field_id'],
     'expected_native_ids' => $ids, 'expected_fifo_ids' => $expected_fifo_ids,
     'expected_count' => count( $ids ), 'added_synthetic_count' => count( $extra['ids'] ),
     'expected_final_cells' => $expected_cells,

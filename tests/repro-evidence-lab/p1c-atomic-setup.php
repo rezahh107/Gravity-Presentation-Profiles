@@ -12,7 +12,7 @@ require_once __DIR__ . '/setup-fixtures.php'; // Reuses WU21 real GF/Flow fixtur
 $assert = static function ($ok, $why) {
     if (!$ok) { throw new RuntimeException('P1C_' . $why); }
 };
-$users = array(); $forms = array(); $entry_ids = array(); $native_columns = array();
+$users = array(); $forms = array(); $steps = array(); $entry_ids = array(); $native_columns = array();
 $action_fixture = null;
 $synthetic_login = array();
 foreach (array('a', 'b') as $key) {
@@ -94,7 +94,7 @@ foreach ($users as $key=>$uid) {
         $assert($current && (int)$current->get_id()===$step, 'WORKFLOW_ASSIGNMENT');
         $ids[] = (int)$id;
     }
-    $forms[$key]=$fid; $entry_ids[$key]=$ids;
+    $forms[$key]=$fid; $steps[$key]=(int)$step; $entry_ids[$key]=$ids;
     // The fixture creates forms and activates bindings in this same WP-CLI
     // process. The host's per-request geometry cache predates those writes.
     // Revalidate against the newly persisted lifecycle rather than asserting
@@ -164,7 +164,7 @@ update_post_meta($page,'_elementor_edit_mode','builder');
 $assert(!get_post_meta($page,'_elementor_data',true),'EDITOR_NOT_EMPTY');
 $m=array('data_class'=>'SYNTHETIC_NON_PII','post_id'=>(int)$page,
     'native_page_id'=>(int)$previous['frontend_inbox_page_id'],
-    'forms'=>$forms,'users'=>$users,'entry_ids'=>$entry_ids,'native_oracle'=>$oracle,
+    'forms'=>$forms,'steps'=>$steps,'users'=>$users,'entry_ids'=>$entry_ids,'native_oracle'=>$oracle,
     'native_fifo_a'=>$fifo_a,'native_cells_a'=>$cells_a,'action_fixture'=>$action_fixture);
 update_option('gpp_p1c_fixture_manifest',$m,false);
 file_put_contents(getenv('WU21_ARTIFACT_DIR').'/p1c-atomic-fixture.json',wp_json_encode($m,JSON_PRETTY_PRINT));
