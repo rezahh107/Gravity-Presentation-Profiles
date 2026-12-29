@@ -29,6 +29,7 @@ function cookies(id) {
 }
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 let failure=null;
+let sameStepReassignment=null;
 const resources=[],requests=[],pageErrors=[];
 async function context(id=null) {
   const ctx=await browser.newContext({viewport:{width:390,height:844}});
@@ -361,19 +362,66 @@ try {
     '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
     '$step=$api->get_current_step(GFAPI::get_entry(' + Number(entryId) + '));' +
     'if(!$step)throw new RuntimeException("REASSIGN_CURRENT_STEP_MISSING");' +
-    '$keys=array_values(array_map(static function($assignee){return $assignee->get_key();},$step->get_assignees()));' +
-    'sort($keys);echo wp_json_encode(["step_id"=>(int)$step->get_id(),"assignees"=>$keys]);'
+    '$details=[];' +
+    'foreach($step->get_assignees() as $assignee){' +
+      '$details[]=[' +
+        '"key"=>(string)$assignee->get_key(),' +
+        '"type"=>method_exists($assignee,"get_type")?(string)$assignee->get_type():null,' +
+        '"id"=>method_exists($assignee,"get_id")?(string)$assignee->get_id():null,' +
+        '"status"=>method_exists($assignee,"get_status")?$assignee->get_status():null,' +
+      '];' +
+    '}' +
+    'usort($details,static function($x,$y){return strcmp($x["key"],$y["key"]);});' +
+    '$keys=array_values(array_column($details,"key"));' +
+    'echo wp_json_encode(["step_id"=>(int)$step->get_id(),"step_type"=>(string)$step->get_type(),"assignees"=>$keys,"assignee_details"=>$details]);'
   ));
   const bFormARoot = bLoaded.page.locator('[data-ciq2-root][data-ciq2-form="' + m.forms.a + '"]');
   const bFormBRoot = bLoaded.page.locator('[data-ciq2-root][data-ciq2-form="' + m.forms.b + '"]');
+  const fixtureStepAId = Number(m.steps?.a);
+  assert.ok(Number.isSafeInteger(fixtureStepAId) && fixtureStepAId > 0, 'REASSIGN_FIXTURE_STEP_A_MISSING');
   const origStepInfo = JSON.parse(wp(
-    '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');$steps=$api->get_steps();' +
-    'if(count($steps)!==1)throw new RuntimeException("REASSIGN_EXPECTED_SINGLE_STEP");' +
-    '$step=$steps[0];echo wp_json_encode(["step_id"=>(int)$step->get_id(),"meta_b64"=>base64_encode(wp_json_encode($step->get_feed_meta()))]);'
+    '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
+    '$steps_raw=$api->get_steps();' +
+    '$inv=array_values(array_map(static function($s){' +
+      'return [' +
+        '"id"=>(int)$s->get_id(),' +
+        '"type"=>(string)$s->get_type(),' +
+        '"name"=>method_exists($s,"get_name")?(string)$s->get_name():"",' +
+        '"form_id"=>method_exists($s,"get_form_id")?(int)$s->get_form_id():null,' +
+      '];' +
+    '},is_array($steps_raw)?$steps_raw:[]));' +
+    '$step=$api->get_step(' + fixtureStepAId + ');' +
+    '$current=$api->get_current_step(GFAPI::get_entry(' + Number(m.native_fifo_a[0]) + '));' +
+    'echo wp_json_encode([' +
+      '"steps_inventory"=>$inv,' +
+      '"step_id"=>$step?(int)$step->get_id():null,' +
+      '"step_type"=>$step?(string)$step->get_type():null,' +
+      '"current_step_id"=>$current?(int)$current->get_id():null,' +
+      '"current_step_type"=>$current?(string)$current->get_type():null,' +
+      '"meta_b64"=>$step?base64_encode(wp_json_encode($step->get_feed_meta())):"",' +
+    ']);'
   ));
-  const stepAId = Number(origStepInfo.step_id);
+  sameStepReassignment = {
+    form_a_id: Number(m.forms.a),
+    fixture_step_a_id: fixtureStepAId,
+    form_a_steps_inventory: origStepInfo.steps_inventory,
+    current_step_on_first_entry: origStepInfo.current_step_id,
+    entry_id: 0,
+    before: null,
+    after: null,
+    oracle_before: null,
+    oracle_after: null,
+    ui_before: null,
+    ui_after: null,
+    cleanup: null,
+  };
+  assert.equal(origStepInfo.step_id, fixtureStepAId, 'REASSIGN_STEP_A_LOOKUP_MISMATCH');
+  assert.equal(origStepInfo.current_step_id, fixtureStepAId, 'REASSIGN_STEP_A_CURRENT_MISMATCH');
+  assert.equal(origStepInfo.step_type, 'approval', 'REASSIGN_STEP_A_TYPE_MISMATCH');
+  const stepAId = fixtureStepAId;
   const origStepAMetaB64 = String(origStepInfo.meta_b64 || '');
-  assert.ok(Number.isSafeInteger(stepAId) && stepAId > 0 && origStepAMetaB64.length > 0, 'REASSIGN_STEP_A_INVALID');
+  assert.ok(origStepAMetaB64.length > 0, 'REASSIGN_STEP_A_META_EMPTY');
+  const origStepAMeta = JSON.parse(Buffer.from(origStepAMetaB64, 'base64').toString('utf8'));
   let stepAMutated = false;
   let reassignedId = 0;
   let primaryReassignError = null;
@@ -388,29 +436,48 @@ try {
         '["assignee"=>"user_id|' + Number(m.users.a) + '","fieldId"=>"4","operator"=>"isnot","value"=>"SYN-P1C-REASSIGN-TO-B","type"=>""],' +
       '];' +
       '$updated=GFAPI::update_feed(' + stepAId + ',$meta,' + Number(m.forms.a) + ');' +
-      'if(!$updated||is_wp_error($updated))throw new RuntimeException("REASSIGN_STEP_A_ROUTING_UPDATE_FAILED");'
+      'if(is_wp_error($updated)||false===$updated)throw new RuntimeException("REASSIGN_STEP_A_ROUTING_UPDATE_FAILED:".(is_wp_error($updated)?$updated->get_error_message():"false"));'
     );
     reassignedId = Number(wp(
       '$eid=GFAPI::add_entry(["form_id"=>' + Number(m.forms.a) + ',"created_by"=>' + Number(m.users.a) + ',"1"=>"P1C","2"=>"Same-Step Reassign","4"=>"SYN-P1C-REASSIGN-TO-A","5"=>"گروه انتقال","6"=>"مدرسه انتقال"]);' +
       'if(!$eid||is_wp_error($eid))throw new RuntimeException("REASSIGN_ENTRY_CREATE_FAILED");echo (int)$eid;'
     ));
     assert.ok(Number.isSafeInteger(reassignedId) && reassignedId > 0, 'REASSIGN_ENTRY_ID_INVALID');
+    sameStepReassignment.entry_id = reassignedId;
     wp(
       '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
       '$api->process_workflow(' + reassignedId + ');'
     );
     const beforeStep = inspectStepAndAssignees(reassignedId);
+    sameStepReassignment.before = beforeStep;
     assert.equal(beforeStep.step_id, stepAId, 'REASSIGN_BEFORE_STEP_ID');
+    assert.equal(beforeStep.step_type, 'approval', 'REASSIGN_BEFORE_STEP_TYPE');
     assert.deepEqual(beforeStep.assignees, ['user_id|' + m.users.a], 'REASSIGN_BEFORE_ASSIGNEE_A');
     const expectedAWithTask = sortNums([...m.native_oracle.a.a, reassignedId]);
-    assert.deepEqual(nativeFormAOracle(m.users.a), expectedAWithTask, 'REASSIGN_ORACLE_BEFORE_A');
-    assert.deepEqual(nativeFormAOracle(m.users.b), [], 'REASSIGN_ORACLE_BEFORE_B');
+    const oracleBeforeA = nativeFormAOracle(m.users.a);
+    const oracleBeforeB = nativeFormAOracle(m.users.b);
+    sameStepReassignment.oracle_before = {
+      a_count: oracleBeforeA.length,
+      a_contains_entry: oracleBeforeA.includes(reassignedId),
+      b_count: oracleBeforeB.length,
+      b_contains_entry: oracleBeforeB.includes(reassignedId),
+    };
+    assert.deepEqual(oracleBeforeA, expectedAWithTask, 'REASSIGN_ORACLE_BEFORE_A');
+    assert.deepEqual(oracleBeforeB, [], 'REASSIGN_ORACLE_BEFORE_B');
 
     await refreshAtomicForm(aLoaded.page, m.forms.a);
     await refreshAtomicForm(bLoaded.page, m.forms.a);
     // Before reassignment: Completeness (A) and Soundness (B).
-    assert.deepEqual(await ids(aRoot), expectedAWithTask, 'REASSIGN_BEFORE_COMPLETENESS_A');
-    assert.deepEqual(await ids(bFormARoot), [], 'REASSIGN_BEFORE_SOUNDNESS_B');
+    const aIdsBefore = await ids(aRoot);
+    const bFormAIdsBefore = await ids(bFormARoot);
+    sameStepReassignment.ui_before = {
+      a_count: aIdsBefore.length,
+      a_contains_entry: aIdsBefore.includes(reassignedId),
+      b_count: bFormAIdsBefore.length,
+      b_contains_entry: bFormAIdsBefore.includes(reassignedId),
+    };
+    assert.deepEqual(aIdsBefore, expectedAWithTask, 'REASSIGN_BEFORE_COMPLETENESS_A');
+    assert.deepEqual(bFormAIdsBefore, [], 'REASSIGN_BEFORE_SOUNDNESS_B');
     assert.deepEqual(await ids(bFormBRoot), m.native_oracle.b.b, 'REASSIGN_BEFORE_FORM_B_UNTOUCHED');
 
     // Reassign the EXACT SAME entry on the EXACT SAME step from Actor A to Actor B.
@@ -421,15 +488,31 @@ try {
       '$api->restart_step(GFAPI::get_entry(' + reassignedId + '));'
     );
     const afterStep = inspectStepAndAssignees(reassignedId);
+    sameStepReassignment.after = afterStep;
     assert.equal(afterStep.step_id, stepAId, 'REASSIGN_AFTER_SAME_STEP_ID_REQUIRED');
+    assert.equal(afterStep.step_type, 'approval', 'REASSIGN_AFTER_STEP_TYPE');
     assert.deepEqual(afterStep.assignees, ['user_id|' + m.users.b], 'REASSIGN_AFTER_ASSIGNEE_B');
-    assert.deepEqual(nativeFormAOracle(m.users.a), m.native_oracle.a.a, 'REASSIGN_ORACLE_AFTER_A');
-    assert.deepEqual(nativeFormAOracle(m.users.b), [reassignedId], 'REASSIGN_ORACLE_AFTER_B');
+    const oracleAfterA = nativeFormAOracle(m.users.a);
+    const oracleAfterB = nativeFormAOracle(m.users.b);
+    sameStepReassignment.oracle_after = {
+      a_count: oracleAfterA.length,
+      a_contains_entry: oracleAfterA.includes(reassignedId),
+      b_count: oracleAfterB.length,
+      b_contains_entry: oracleAfterB.includes(reassignedId),
+    };
+    assert.deepEqual(oracleAfterA, m.native_oracle.a.a, 'REASSIGN_ORACLE_AFTER_A');
+    assert.deepEqual(oracleAfterB, [reassignedId], 'REASSIGN_ORACLE_AFTER_B');
 
     await refreshAtomicForm(aLoaded.page, m.forms.a);
     await refreshAtomicForm(bLoaded.page, m.forms.a);
     const aIdsAfter = await ids(aRoot);
     const bFormAIdsAfter = await ids(bFormARoot);
+    sameStepReassignment.ui_after = {
+      a_count: aIdsAfter.length,
+      a_contains_entry: aIdsAfter.includes(reassignedId),
+      b_count: bFormAIdsAfter.length,
+      b_contains_entry: bFormAIdsAfter.includes(reassignedId),
+    };
     // After reassignment: Soundness & Completeness checked separately for A and B.
     assert.equal(aIdsAfter.includes(reassignedId), false, 'REASSIGN_AFTER_SOUNDNESS_A');
     assert.deepEqual(aIdsAfter, m.native_oracle.a.a, 'REASSIGN_AFTER_COMPLETENESS_A');
@@ -445,21 +528,40 @@ try {
     throw err;
   } finally {
     const cleanupErrors = [];
+    let entryDeleted = false;
+    let metaRestoredExactMatch = false;
+    let restoredStepType = null;
+    let restoredAssignees = [];
     if (reassignedId > 0) {
       try {
         wp('$d=GFAPI::delete_entry(' + reassignedId + ');if(is_wp_error($d)||$d===false)throw new RuntimeException("REASSIGN_ENTRY_CLEANUP_FAILED");');
+        entryDeleted = true;
       } catch (e) { cleanupErrors.push(e); }
     }
     if (stepAMutated) {
       try {
-        wp(
+        const restoredMeta = JSON.parse(wp(
           '$orig=json_decode(base64_decode(' + JSON.stringify(origStepAMetaB64) + '),true);' +
           'if(!is_array($orig))throw new RuntimeException("REASSIGN_ORIG_META_RESTORE_DECODE_FAILED");' +
           '$r=GFAPI::update_feed(' + stepAId + ',$orig,' + Number(m.forms.a) + ');' +
-          'if(!$r||is_wp_error($r))throw new RuntimeException("REASSIGN_STEP_A_RESTORE_FAILED");'
-        );
+          'if(is_wp_error($r)||false===$r)throw new RuntimeException("REASSIGN_STEP_A_RESTORE_FAILED:".(is_wp_error($r)?$r->get_error_message():"false"));' +
+          '$api=new Gravity_Flow_API(' + Number(m.forms.a) + ');' +
+          '$restored_step=$api->get_step(' + stepAId + ');' +
+          'if(!$restored_step)throw new RuntimeException("REASSIGN_STEP_A_RESTORE_READBACK_MISSING");' +
+          'echo wp_json_encode($restored_step->get_feed_meta());'
+        ));
+        restoredStepType = restoredMeta?.type || null;
+        restoredAssignees = Array.isArray(restoredMeta?.assignees) ? restoredMeta.assignees : [];
+        assert.deepEqual(restoredMeta, origStepAMeta, 'REASSIGN_STEP_A_RESTORE_META_DRIFT');
+        metaRestoredExactMatch = true;
       } catch (e) { cleanupErrors.push(e); }
     }
+    sameStepReassignment.cleanup = {
+      entry_deleted: entryDeleted,
+      meta_restored_exact_match: metaRestoredExactMatch,
+      restored_step_type: restoredStepType,
+      restored_assignees: restoredAssignees,
+    };
     if (!primaryReassignError && cleanupErrors.length === 0) {
       assert.deepEqual(nativeFormAOracle(m.users.a), m.native_oracle.a.a, 'REASSIGN_CLEANUP_ORACLE_A');
       assert.deepEqual(nativeFormAOracle(m.users.b), [], 'REASSIGN_CLEANUP_ORACLE_B');
@@ -1167,7 +1269,7 @@ try {
       gravityflow:admittedHost.gravity_flow,elementor:env.P1C_ELEMENTOR_VERSION},
     selected_host_package_sha256:{gravityforms:admittedHost.gravity_forms_zip_sha256,
       gravityflow:admittedHost.gravity_flow_zip_sha256},
-    checks,private_requests:requests,private_responses:resources,pageErrors,failure
+    checks,same_step_reassignment:sameStepReassignment,private_requests:requests,private_responses:resources,pageErrors,failure
   },null,2));
   await browser.close();
 }
