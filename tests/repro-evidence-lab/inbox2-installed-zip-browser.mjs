@@ -709,6 +709,126 @@ try {
   assert.deepEqual([...await ids(page)].sort((a,b)=>a-b), expected);
   checks.push('manual_refresh_and_detail_return');
 
+  // Real-browser quarantine and same-card recovery on the installed Shortcode ZIP.
+  const quarantineEntryId = Number(fixture.expected_fifo_ids[0]);
+  const nidFieldId = Number(fixture.national_id_field_id);
+  const originalRowCells = fixture.expected_final_cells[String(quarantineEntryId)];
+  const expectedOriginalNid = originalRowCells?.national_id?.trim();
+  assert.ok(Number.isSafeInteger(quarantineEntryId) && quarantineEntryId > 0, 'QUARANTINE_ENTRY_ID_INVALID');
+  assert.ok(Number.isSafeInteger(nidFieldId) && nidFieldId > 0, 'QUARANTINE_NID_FIELD_ID_INVALID');
+  assert.ok(typeof expectedOriginalNid === 'string' && expectedOriginalNid.length > 0, 'QUARANTINE_ORIGINAL_NID_MISSING');
+  const readNidField = () => wp(
+    '$e=GFAPI::get_entry(' + quarantineEntryId + ');' +
+    'if(!is_array($e))throw new RuntimeException("SHORTCODE_Q_ENTRY_MISSING");' +
+    'echo (string)rgar($e,"' + nidFieldId + '");'
+  );
+  const setNidField = value => wp(
+    '$ok=GFAPI::update_entry_field(' + quarantineEntryId + ',"' + nidFieldId + '",' + JSON.stringify(value) + ');' +
+    'if(!$ok||is_wp_error($ok))throw new RuntimeException("SHORTCODE_Q_UPDATE_FAILED");' +
+    '$e=GFAPI::get_entry(' + quarantineEntryId + ');' +
+    'if(!is_array($e)||(string)rgar($e,"' + nidFieldId + '")!==' + JSON.stringify(value) + ')throw new RuntimeException("SHORTCODE_Q_READBACK_MISMATCH");'
+  );
+  const refreshShortcode = async () => {
+    const [resp] = await Promise.all([
+      page.waitForResponse(
+        r => r.url().includes('/admin-ajax.php') && (r.request().postData() || '').includes('gpp_inbox2_read'),
+        {timeout: 30000}
+      ),
+      page.locator('[data-ciq2-refresh]').click(),
+    ]);
+    assert.equal(resp.status(), 200, 'SHORTCODE_Q_REFRESH_HTTP_STATUS');
+    await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'current', null, {timeout: 30000});
+  };
+  assert.equal(readNidField(), expectedOriginalNid, 'SHORTCODE_Q_BASELINE_NID_MISMATCH');
+  const sortAsc = list => [...list].sort((a, b) => a - b);
+  let quarantineMutated = false;
+  let primaryQError = null;
+  try {
+    quarantineMutated = true;
+    setNidField('');
+    await refreshShortcode();
+    assert.equal(await page.locator('[data-ciq2-entry]').count(), fixture.expected_count, 'SHORTCODE_Q_TOTAL_COUNT_CHANGED');
+    const qState = await page.locator('[data-ciq2-entry]').evaluateAll((nodes, targetId) => {
+      const quarantined = nodes.filter(n => n.dataset.ciq2Quarantined === 'true');
+      const healthy = nodes.filter(n => n.dataset.ciq2Entry !== String(targetId));
+      const target = nodes.find(n => n.dataset.ciq2Entry === String(targetId));
+      const warn = target?.querySelector('[data-ciq2-warning]');
+      const warnStyle = warn ? getComputedStyle(warn) : null;
+      const warnRect = warn ? warn.getBoundingClientRect() : null;
+      const detailLink = target?.querySelector('a[data-ciq2-detail]');
+      return {
+        allIds: nodes.map(n => Number(n.dataset.ciq2Entry)),
+        healthyIds: healthy.map(n => Number(n.dataset.ciq2Entry)),
+        quarantinedIds: quarantined.map(n => n.dataset.ciq2Entry),
+        healthyHasFlag: healthy.some(n => n.hasAttribute('data-ciq2-quarantined') || n.classList.contains('ciq2-case--quarantined') || !!n.querySelector('[data-ciq2-warning]')),
+        healthyCount: healthy.length,
+        hasClass: !!target?.classList.contains('ciq2-case--quarantined'),
+        invalidFields: target?.dataset.ciq2InvalidFields || '',
+        name: target?.querySelector('[data-ciq2-name]')?.textContent.trim() || '',
+        nid: target?.querySelector('[data-ciq2-national-id]')?.textContent.trim() || '',
+        schoolGrade: target?.querySelector('[data-ciq2-school-grade]')?.textContent.trim() || '',
+        detailHref: detailLink?.getAttribute('href') || '',
+        detailVisible: !!detailLink && detailLink.checkVisibility({opacityProperty: true, visibilityProperty: true}),
+        warningPresent: !!warn,
+        warningRole: warn?.getAttribute('role') || '',
+        warningText: warn?.textContent.trim() || '',
+        warningVisible: !!warn && warnStyle?.display !== 'none' && warnStyle?.visibility === 'visible' && (warnRect?.width || 0) > 0 && (warnRect?.height || 0) > 0,
+      };
+    }, quarantineEntryId);
+    assert.deepEqual(sortAsc(qState.allIds), expected, 'SHORTCODE_Q_EXACT_ALL_IDS_MISMATCH');
+    assert.deepEqual(sortAsc(qState.healthyIds), expected.filter(id => id !== quarantineEntryId), 'SHORTCODE_Q_EXACT_HEALTHY_IDS_MISMATCH');
+    assert.deepEqual(qState.quarantinedIds, [String(quarantineEntryId)], 'SHORTCODE_Q_WRONG_CARD_QUARANTINED');
+    assert.equal(qState.healthyHasFlag, false, 'SHORTCODE_Q_HEALTHY_CARD_TAINTED');
+    assert.equal(qState.hasClass, true, 'SHORTCODE_Q_CLASS_MISSING');
+    assert.equal(qState.invalidFields, 'national_id', 'SHORTCODE_Q_INVALID_FIELDS_MISMATCH');
+    assert.equal(qState.nid, 'نامشخص', 'SHORTCODE_Q_PLACEHOLDER_MISSING');
+    assert.equal(qState.name, originalRowCells.student_name.trim(), 'SHORTCODE_Q_HEALTHY_NAME_LOST');
+    assert.equal(qState.schoolGrade, originalRowCells.school_grade.trim(), 'SHORTCODE_Q_HEALTHY_GRADE_LOST');
+    assert.equal(qState.detailVisible, true, 'SHORTCODE_Q_DETAIL_NOT_VISIBLE');
+    const qDetailUrl = new URL(qState.detailHref);
+    assert.equal(qDetailUrl.searchParams.get('page'), 'gravityflow-inbox', 'SHORTCODE_Q_DETAIL_PAGE');
+    assert.equal(qDetailUrl.searchParams.get('view'), 'entry', 'SHORTCODE_Q_DETAIL_VIEW');
+    assert.equal(Number(qDetailUrl.searchParams.get('lid')), quarantineEntryId, 'SHORTCODE_Q_DETAIL_LID');
+    assert.equal(qState.warningPresent, true, 'SHORTCODE_Q_WARNING_MISSING');
+    assert.equal(qState.warningVisible, true, 'SHORTCODE_Q_WARNING_NOT_VISIBLE');
+    assert.notEqual(qState.warningRole, 'alert', 'SHORTCODE_Q_WARNING_MUST_NOT_USE_ALERT_ROLE');
+    assert.match(qState.warningText, /نیاز به بررسی/, 'SHORTCODE_Q_BADGE_MISSING');
+    assert.match(qState.warningText, /فیلد ناقص یا نامعتبر: کد ملی/, 'SHORTCODE_Q_WARNING_TEXT_MISMATCH');
+
+    setNidField(expectedOriginalNid);
+    quarantineMutated = false;
+    await refreshShortcode();
+    assert.equal(await page.locator('[data-ciq2-quarantined="true"]').count(), 0, 'SHORTCODE_Q_NOT_RECOVERED');
+    assert.equal(await page.locator('[data-ciq2-warning]').count(), 0, 'SHORTCODE_Q_WARNING_STILL_PRESENT');
+    const recovered = await page.locator('[data-ciq2-entry="' + quarantineEntryId + '"]').evaluate(node => ({
+      hasClass: node.classList.contains('ciq2-case--quarantined'),
+      nid: node.querySelector('[data-ciq2-national-id]')?.textContent.trim() || '',
+    }));
+    assert.equal(recovered.hasClass, false, 'SHORTCODE_Q_RECOVERY_CLASS_RETAINED');
+    assert.equal(recovered.nid, expectedOriginalNid, 'SHORTCODE_Q_RECOVERY_NID_MISMATCH');
+    assert.deepEqual([...await ids(page)].sort((a,b)=>a-b), expected, 'SHORTCODE_Q_RECOVERY_SET_MISMATCH');
+    report.shortcode_quarantine_recovery = {
+      entryId: quarantineEntryId,
+      quarantinedCount: qState.quarantinedIds.length,
+      healthyCount: qState.healthyCount,
+      healthyIdsExactMatch: true,
+      warningVisible: qState.warningVisible,
+      recoveredSameEntry: true,
+    };
+  } catch (err) {
+    primaryQError = err;
+    throw err;
+  } finally {
+    if (quarantineMutated) {
+      try { setNidField(expectedOriginalNid); }
+      catch (restoreError) {
+        if (!primaryQError) throw restoreError;
+        console.error('SHORTCODE_Q_RESTORE_FAILED', restoreError);
+      }
+    }
+  }
+  checks.push('installed_zip_shortcode_real_quarantine_and_recovery');
+
   await page.evaluate(() => document.querySelector('[data-ciq2-root]').dataset.ciq2Nonce = 'invalid');
   await page.locator('[data-ciq2-refresh]').click();
   await page.waitForFunction(() => document.querySelector('[data-ciq2-root]')?.dataset.ciq2State === 'stale');
