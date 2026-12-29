@@ -1,3 +1,5 @@
+import { isValidUpstreamGfErrorRecord } from './upstream-gf-known-error.mjs';
+
 export const PRINT_HOST_SEAM_GATE_SPECS = Object.freeze([
   Object.freeze({
     id: 'print_page_source_observed',
@@ -340,6 +342,14 @@ export function evaluatePrintQualificationArtifact(qualification, { hostSeam } =
 
   if (!Array.isArray(qualification.page_errors) || qualification.page_errors.length !== 0) {
     problems.push('qualification.page_errors: must be an explicitly empty array of uncaught browser errors');
+  }
+
+  if (Object.hasOwn(qualification, 'upstream_known_errors')) {
+    if (!Array.isArray(qualification.upstream_known_errors) ||
+        !qualification.upstream_known_errors.every(item =>
+          isValidUpstreamGfErrorRecord(item, { requireContentHashes: true }))) {
+      problems.push('qualification.upstream_known_errors: every record must satisfy the closed schema with verified local and browser HTTP SHA-256 parity');
+    }
   }
 
   const computed = computePrintQualificationGatesFromEvidence(qualification, { hostSeam });

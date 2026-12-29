@@ -308,4 +308,79 @@ if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; the
 fi
 cp "$root/.github/workflows/wu18-entry-detail-runtime.yml" "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
 
+# Negative 10 (R-3a): Direct PR qualification job gated behind any non-PR if: condition (e.g. != 'pull_request') must fail.
+awk '
+  /^  entry-detail-runtime:/ { print; print "    if: github.event_name != \047pull_request\047"; next }
+  { print }
+' "$root/.github/workflows/wu18-entry-detail-runtime.yml" > "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Direct PR consumer gated behind non-PR if: condition unexpectedly passed." >&2
+  exit 1
+fi
+cp "$root/.github/workflows/wu18-entry-detail-runtime.yml" "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
+
+# Negative 11 (R-3b): Step-level if: on the installer step (while staging is unconditional) must fail.
+cat > "$mirror/.github/workflows/conditional-install-step.yml" <<'YAML'
+name: Conditional Installer Step
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/conditional-install-step.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - name: Conditionally skip installer
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Conditional step-level installer bypass unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/conditional-install-step.yml"
+
+# Negative 12 (R-3c): Same-job package-ID mismatch (stages gravityforms only, installs gravityforms,gravityflow) must fail.
+cat > "$mirror/.github/workflows/package-id-mismatch.yml" <<'YAML'
+name: Package ID Mismatch
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/package-id-mismatch.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+        with:
+          packages: gravityforms
+      - run: |
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$WU21_PACKAGE_DIR" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          php "$WU21_WP_CLI" --path="$WU21_WP_PATH" eval-file tests/repro-evidence-lab/complete-host-installation.php
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Same-job staged vs installed package-ID mismatch unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/package-id-mismatch.yml"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"

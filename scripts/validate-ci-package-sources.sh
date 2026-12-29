@@ -169,17 +169,22 @@ gpp_audit_workflow_jobs() {
   local scripts_csv="${2:-}"
   awk -v scripts_csv="$scripts_csv" '
     function flush_step() {
-      if (in_step && step_has_stage && step_has_if) conditional_stage_count++
-      in_step = 0; step_has_if = 0; step_has_stage = 0; heredoc_end = ""
+      if (in_step && step_has_if && (step_has_stage || step_has_consumer)) {
+        conditional_consumer_count++
+      }
+      in_step = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
+      heredoc_end = ""
     }
     function flush_job() {
       flush_step()
       if (job != "") {
-        printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n",
-          job, dispatch_only, stage_count, first_stage, conditional_stage_count,
+        printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n",
+          job, pr_reachable, stage_count, first_stage, conditional_consumer_count,
           install_count, first_install, baseline_install_count,
           wizard_count, first_wizard, indirect_count, first_indirect,
-          (indirect_list == "" ? "-" : indirect_list)
+          (indirect_list == "" ? "-" : indirect_list),
+          (staged_pkgs == "" ? "-" : staged_pkgs),
+          (installed_pkgs == "" ? "-" : installed_pkgs)
       }
       job = ""
     }
@@ -203,12 +208,13 @@ gpp_audit_workflow_jobs() {
       job = $0
       sub(/^  /, "", job)
       sub(/:[[:space:]]*$/, "", job)
-      dispatch_only = 0
-      in_steps = 0; in_step = 0; step_has_if = 0; step_has_stage = 0
-      stage_count = 0; first_stage = 0; conditional_stage_count = 0
+      pr_reachable = 1
+      in_steps = 0; in_step = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
+      stage_count = 0; first_stage = 0; conditional_consumer_count = 0
       install_count = 0; first_install = 0; baseline_install_count = 0
       wizard_count = 0; first_wizard = 0
       indirect_count = 0; first_indirect = 0; indirect_list = ""
+      staged_pkgs = ""; installed_pkgs = ""
       delete seen_indirect
       heredoc_end = ""
       next
@@ -217,14 +223,15 @@ gpp_audit_workflow_jobs() {
     !in_steps && /^    if:/ {
       expr = $0
       sub(/^    if:[[:space:]]*/, "", expr)
-      if (expr ~ /github\.event_name[[:space:]]*==[[:space:]]*[\047"]workflow_dispatch[\047"]/ &&
-          expr !~ /\|\|/ && expr !~ /pull_request/) {
-        dispatch_only = 1
+      if (expr ~ /^(\$\{\{[[:space:]]*)?github\.event_name[[:space:]]*==[[:space:]]*[\047"]pull_request[\047"]([[:space:]]*\}\})?([[:space:]]*\|\|[[:space:]].*)?[[:space:]]*$/) {
+        pr_reachable = 1
+      } else {
+        pr_reachable = 0
       }
       next
     }
     /^    steps:[[:space:]]*$/ {
-      in_steps = 1; in_step = 0; step_has_if = 0; step_has_stage = 0
+      in_steps = 1; in_step = 0; step_has_if = 0; step_has_stage = 0; step_has_consumer = 0; in_stage_with = 0
       next
     }
     in_steps && /^    [A-Za-z0-9_-]+:/ {
@@ -239,21 +246,47 @@ gpp_audit_workflow_jobs() {
     in_step && /^      (- |[[:space:]]{2})if:/ {
       step_has_if = 1
     }
+    in_step && /^        [^ ]/ && !/^        with:[[:space:]]*$/ {
+      in_stage_with = 0
+    }
     in_step && /^      (- |[[:space:]]{2})uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages([[:space:]]|$)/ {
       step_has_stage = 1
       stage_count++
       if (first_stage == 0) first_stage = NR
+      if (staged_pkgs == "") staged_pkgs = "gravityforms,gravityflow"
+    }
+    in_step && step_has_stage && /^        with:[[:space:]]*$/ {
+      in_stage_with = 1
+      next
+    }
+    in_step && in_stage_with && /^          packages:[[:space:]]*/ {
+      val = $0
+      sub(/^          packages:[[:space:]]*[\047"]?/, "", val)
+      sub(/[\047"]?[[:space:]]*$/, "", val)
+      staged_pkgs = val
     }
     in_step && /(^|[[:space:]])release_install_selected_host_packages([[:space:]]|$)/ {
+      step_has_consumer = 1
       install_count++
       if (first_install == 0) first_install = NR
+      line_pkgs = $0
+      sub(/.*release_install_selected_host_packages[[:space:]]+/, "", line_pkgs)
+      sub(/[[:space:]]*$/, "", line_pkgs)
+      n_toks = split(line_pkgs, toks, /[[:space:]]+/)
+      if (n_toks >= 4) {
+        pkg_arg = toks[4]
+        gsub(/[\047"]/, "", pkg_arg)
+        installed_pkgs = (installed_pkgs == "" ? pkg_arg : installed_pkgs ";" pkg_arg)
+      }
     }
     in_step && /(^|[[:space:]])release_install_selected_host_baseline([[:space:]]|$)/ {
+      step_has_consumer = 1
       baseline_install_count++
       install_count++
       if (first_install == 0) first_install = NR
     }
     in_step && /eval-file[[:space:]]+[^#]*complete-host-installation\.php/ {
+      step_has_consumer = 1
       wizard_count++
       if (first_wizard == 0) first_wizard = NR
     }
@@ -267,6 +300,7 @@ gpp_audit_workflow_jobs() {
         gsub(/\./, "\\.", esc)
         pat = "^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)*(bash[[:space:]]+|sh[[:space:]]+)?(\\.\\/)?" esc "([[:space:]]|$)"
         if (cmd ~ pat) {
+          step_has_consumer = 1
           indirect_count++
           if (first_indirect == 0) first_indirect = NR
           if (!(s in seen_indirect)) {
@@ -297,22 +331,32 @@ gpp_validate_workflow_job_staging() {
     if [[ -z "$scripts_csv" ]]; then scripts_csv="$s"; else scripts_csv="${scripts_csv},${s}"; fi
   done
 
-  local pr_direct_jobs=0 dispatch_direct_jobs=0 pr_indirect_jobs=0
+  local is_baseline_consumer=0 b
+  for b in "${GPP_BASELINE_INSTALLER_CONSUMERS[@]}"; do
+    if [[ "$b" == "$rel" ]]; then is_baseline_consumer=1; break; fi
+  done
+  local expected_direct_pkgs='gravityforms,gravityflow'
+  if [[ "$rel" == '.github/workflows/srwf-registration-runtime.yml' ]]; then
+    expected_direct_pkgs='gravityforms'
+  fi
+
+  local pr_direct_jobs=0 non_pr_direct_jobs=0 pr_indirect_jobs=0
   local -a pr_indirect_scripts=()
-  local job_id dispatch_only stage_count first_stage conditional_stage_count
+  local job_id pr_reachable stage_count first_stage conditional_consumer_count
   local install_count first_install baseline_install_count wizard_count first_wizard
-  local indirect_count first_indirect indirect_list
+  local indirect_count first_indirect indirect_list staged_pkgs installed_pkgs
   local -a parsed_scripts=()
   local already seen_s
 
   while IFS=$'\t' read -r \
-    job_id dispatch_only stage_count first_stage conditional_stage_count \
+    job_id pr_reachable stage_count first_stage conditional_consumer_count \
     install_count first_install baseline_install_count \
-    wizard_count first_wizard indirect_count first_indirect indirect_list; do
+    wizard_count first_wizard indirect_count first_indirect indirect_list \
+    staged_pkgs installed_pkgs; do
     [[ -z "$job_id" ]] && continue
 
-    if (( conditional_stage_count > 0 )); then
-      echo "$rel job '$job_id' puts a step-level if: condition on ./.github/actions/stage-host-packages." >&2
+    if (( conditional_consumer_count > 0 )); then
+      echo "$rel job '$job_id' puts a step-level if: condition on a host-package staging or consumer step." >&2
       return 1
     fi
     if (( baseline_install_count > 0 )); then
@@ -333,10 +377,25 @@ gpp_validate_workflow_job_staging() {
         echo "$rel job '$job_id' must run stage-host-packages (L$first_stage) before installer (L$first_install) and wizard completion (L$first_wizard)." >&2
         return 1
       fi
-      if (( dispatch_only == 0 )); then
+      if (( is_baseline_consumer == 1 )); then
+        if [[ "$staged_pkgs" != "$expected_direct_pkgs" || "$installed_pkgs" != "$expected_direct_pkgs" ]]; then
+          echo "$rel job '$job_id' package-ID parity mismatch (staged='$staged_pkgs', installed='$installed_pkgs', expected='$expected_direct_pkgs')." >&2
+          return 1
+        fi
+      else
+        if [[ "$installed_pkgs" != 'gravityforms' && "$installed_pkgs" != 'gravityforms,gravityflow' ]]; then
+          echo "$rel job '$job_id' passes invalid package set to installer: '$installed_pkgs'." >&2
+          return 1
+        fi
+        if [[ "$staged_pkgs" != "$installed_pkgs" ]]; then
+          echo "$rel job '$job_id' package-ID parity mismatch (staged='$staged_pkgs', installed='$installed_pkgs')." >&2
+          return 1
+        fi
+      fi
+      if (( pr_reachable == 1 )); then
         (( pr_direct_jobs += 1 ))
       else
-        (( dispatch_direct_jobs += 1 ))
+        (( non_pr_direct_jobs += 1 ))
       fi
     elif (( indirect_count > 0 )); then
       if (( stage_count != 1 )); then
@@ -347,7 +406,11 @@ gpp_validate_workflow_job_staging() {
         echo "$rel job '$job_id' must run stage-host-packages (L$first_stage) before indirect consumer ($indirect_list at L$first_indirect)." >&2
         return 1
       fi
-      if (( dispatch_only == 0 )); then
+      if [[ "$staged_pkgs" != 'gravityforms,gravityflow' ]]; then
+        echo "$rel job '$job_id' indirect consumer requires staging 'gravityforms,gravityflow', found '$staged_pkgs'." >&2
+        return 1
+      fi
+      if (( pr_reachable == 1 )); then
         (( pr_indirect_jobs += 1 ))
         IFS=',' read -r -a parsed_scripts <<< "$indirect_list"
         for s in "${parsed_scripts[@]}"; do
@@ -367,9 +430,9 @@ gpp_validate_workflow_job_staging() {
     fi
   done < <(gpp_audit_workflow_jobs "$file" "$scripts_csv")
 
-  if (( pr_direct_jobs + dispatch_direct_jobs > 0 )); then
+  if (( pr_direct_jobs + non_pr_direct_jobs > 0 )); then
     if (( pr_direct_jobs < 1 )); then
-      echo "$rel gates all direct host-package consumer jobs behind workflow_dispatch; at least one PR-reachable consumer job is required." >&2
+      echo "$rel gates all direct host-package consumer jobs behind non-PR if: conditions; at least one PR-reachable consumer job is required." >&2
       return 1
     fi
     gpp_require_workflow_pr_trigger_coverage "$root" "$rel" "${GPP_SHARED_STAGING_DEPENDENCIES[@]}" || return 1

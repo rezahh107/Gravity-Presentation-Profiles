@@ -258,6 +258,36 @@ test('evaluatePrintQualificationArtifact independently verifies all 14 gates aga
   withPageError.page_errors = ['TypeError: unexpected failure'];
   assert.equal(evaluatePrintQualificationArtifact(withPageError, { hostSeam: host }).valid, false);
 
+  // Valid upstream_known_errors record with matching local/browser SHA-256 passes.
+  const validKnownRecord = {
+    code: 'UPSTREAM_GF_KNOWN_ERROR_OBSERVED',
+    message: "Cannot read properties of null (reading 'getAttribute')",
+    asset: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    local_asset_sha256: sampleSha,
+    browser_response_sha256: sampleSha,
+    line: 1,
+    column: 66285,
+    document: '/wp-admin/admin.php?view=entry&id=1&lid=25',
+  };
+  const withValidUpstream = structuredClone(base);
+  withValidUpstream.upstream_known_errors = [validKnownRecord];
+  assert.equal(evaluatePrintQualificationArtifact(withValidUpstream, { hostSeam: host }).valid, true);
+
+  // Non-array, malformed, hash-missing, or hash-mismatched upstream_known_errors must fail.
+  for (const badUpstream of [
+    'not-an-array',
+    [{ code: 'OTHER' }],
+    [(() => { const r = { ...validKnownRecord }; delete r.browser_response_sha256; return r; })()],
+    [{ ...validKnownRecord, browser_response_sha256: 'f'.repeat(64) }],
+  ]) {
+    const forged = structuredClone(base);
+    forged.upstream_known_errors = badUpstream;
+    const verdict = evaluatePrintQualificationArtifact(forged, { hostSeam: host });
+    assert.equal(verdict.valid, false);
+    assert.ok(verdict.problems.some(p => p.includes('upstream_known_errors')));
+  }
+
   // Per-gate evidence forgery falsifications (hard_gates stays all-true while backing evidence is broken):
   const evidenceMutations = [
     ['exact_repo_head_captured', q => { q.repository.head = 'short-sha'; }],

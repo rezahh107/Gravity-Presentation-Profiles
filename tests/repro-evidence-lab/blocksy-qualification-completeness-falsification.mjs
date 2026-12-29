@@ -199,6 +199,10 @@ if (original.upstream_known_errors.length > 0) {
     validMultiple.runtime_health.complete_runtime_health_proven = false;
   }
   check('J8-valid-multiple-upstream-occurrences', validMultiple, runner, 0);
+
+  const noHttpWitness = clone(original);
+  noHttpWitness.upstream_asset_responses = [];
+  check('J9-upstream-error-without-matching-http-response-witness', noHttpWitness, runner, 1);
 }
 
 fs.writeFileSync(path.join(out, 'blocksy-completeness-falsification-results.json'),

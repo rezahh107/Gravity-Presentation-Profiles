@@ -324,11 +324,39 @@ test('rejects upstream known error if explicit limitation or negative control is
   noNegativeControl.pageerror_negative_control = { status: 'NOT_RUN' };
   assert.equal(inspectCaseCompletion(noNegativeControl).complete, false);
 
-  // Modern live artifacts (carrying upstream_asset_responses) require both local_asset_sha256 and browser_response_sha256 on every record.
-  const modernMissingBrowserHash = makeBoundedUpstreamEvidence({ occurrences: 1, includeHashes: true });
-  modernMissingBrowserHash.upstream_asset_responses = [{ sha256: sampleSha }];
-  assert.equal(inspectUpstreamExceptionBounds(modernMissingBrowserHash).valid, true);
+  // Modern live artifacts (carrying upstream_asset_responses) require both local_asset_sha256 and browser_response_sha256
+  // AND an unambiguous matching HTTP 200/304 witness for the same (pathname, asset_version) inside upstream_asset_responses.
+  const matchingObs = {
+    url: 'http://127.0.0.1:8080/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js?ver=aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    pathname: '/wp-content/plugins/gravityforms/assets/js/dist/scripts-theme.min.js',
+    asset_version: 'aadb4fd5a52ecf204a2cc5cbd58b14b5',
+    status: 200,
+    byte_length: 104006,
+    sha256: sampleSha,
+  };
+  const modernValid = makeBoundedUpstreamEvidence({ occurrences: 1, includeHashes: true });
+  modernValid.upstream_asset_responses = [matchingObs];
+  assert.equal(inspectUpstreamExceptionBounds(modernValid).valid, true);
+  assert.equal(inspectQualificationGate(modernValid, cleanRunner, { identity, stepOutcome: 'success' }).pass, true);
+
+  const modernMissingBrowserHash = structuredClone(modernValid);
   delete modernMissingBrowserHash.upstream_known_errors[0].browser_response_sha256;
   assert.equal(inspectUpstreamExceptionBounds(modernMissingBrowserHash).valid, false);
   assert.equal(inspectQualificationGate(modernMissingBrowserHash, cleanRunner, { identity, stepOutcome: 'success' }).pass, false);
+
+  const modernEmptyResponses = structuredClone(modernValid);
+  modernEmptyResponses.upstream_asset_responses = [];
+  assert.equal(inspectUpstreamExceptionBounds(modernEmptyResponses).valid, false);
+
+  const modernWrongAssetVer = structuredClone(modernValid);
+  modernWrongAssetVer.upstream_asset_responses = [{ ...matchingObs, asset_version: 'new-ver' }];
+  assert.equal(inspectUpstreamExceptionBounds(modernWrongAssetVer).valid, false);
+
+  const modernDivergentHash = structuredClone(modernValid);
+  modernDivergentHash.upstream_asset_responses = [matchingObs, { ...matchingObs, sha256: 'f'.repeat(64) }];
+  assert.equal(inspectUpstreamExceptionBounds(modernDivergentHash).valid, false);
+
+  const modernBadStatus = structuredClone(modernValid);
+  modernBadStatus.upstream_asset_responses = [{ ...matchingObs, status: 500 }];
+  assert.equal(inspectUpstreamExceptionBounds(modernBadStatus).valid, false);
 });
