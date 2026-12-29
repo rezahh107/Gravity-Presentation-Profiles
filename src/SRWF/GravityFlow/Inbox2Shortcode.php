@@ -145,11 +145,12 @@ final class Inbox2Shortcode {
 
     public static function noCachePage() {
         $post = get_queried_object();
-        if ( ! $post instanceof \WP_Post || ! has_shortcode( $post->post_content, self::TAG ) ) { return; }
+        if ( ! $post instanceof \WP_Post ) { return; }
+        $is_shortcode = has_shortcode( $post->post_content, self::TAG );
+        $is_atomic = \GravityPresentationProfiles\Elementor\Inbox2AtomicIntegration::pageMayContainWidget( $post );
+        if ( ! $is_shortcode && ! $is_atomic ) { return; }
         if ( ! defined( 'DONOTCACHEPAGE' ) ) { define( 'DONOTCACHEPAGE', true ); }
-        nocache_headers();
-        header( 'Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0' );
-        header( 'Vary: Cookie', false );
+        self::privateResponse();
     }
 
     public static function enqueueOnPage() {
@@ -475,7 +476,12 @@ private static function rows( $scope ) {
         foreach ( $keys as $semantic => $column ) {
             $display_key = $display_keys[ $semantic ];
             if ( ! array_key_exists( $display_key, $native[ $row['id'] ] ) ) {
-                $row['cell_status'][ $semantic ] = 'MISSING_NATIVE_DISPLAY_KEY'; continue;
+                $row['cell_status'][ $semantic ] = 'MISSING_NATIVE_DISPLAY_KEY';
+                $row['missing_display_meta'][ $semantic ] = array(
+                    'column_id'   => (string) $column,
+                    'display_key' => (string) $display_key,
+                );
+                continue;
             }
             $text = self::plainText( $native[ $row['id'] ][ $display_key ] );
             if ( null === $text ) { $row['cell_status'][ $semantic ] = 'UNQUALIFIED_NATIVE_VALUE_SHAPE'; continue; }
@@ -522,20 +528,141 @@ private static function nativeDetailUrlValid( $url, $form_id, $entry_id, $native
         && 'entry' === $query['view'];
 }
 
+private static function requiredFieldLabels() {
+    return array(
+        'student_name' => 'نام دانش‌آموز',
+        'national_id'  => 'کد ملی',
+        'school_grade' => 'مدرسه/پایه',
+    );
+}
+
+private static function requiredFieldValid( $row, $semantic ) {
+    return ( $row['cell_status'][ $semantic ] ?? null ) === 'NATIVE_PLAIN_CELL'
+        && isset( $row['cells'][ $semantic ]['column_id'], $row['cells'][ $semantic ]['text'] )
+        && is_string( $row['cells'][ $semantic ]['column_id'] )
+        && '' !== $row['cells'][ $semantic ]['column_id']
+        && is_string( $row['cells'][ $semantic ]['text'] )
+        && ! in_array( trim( $row['cells'][ $semantic ]['text'] ), array( '', '-', '—' ), true );
+}
+
+private static function quarantineWarningText( $invalid_fields, $missing_key_fields = array() ) {
+    $labels = self::requiredFieldLabels();
+    $missing_map = array();
+    if ( is_array( $missing_key_fields ) ) {
+        foreach ( $missing_key_fields as $semantic ) {
+            if ( is_string( $semantic ) && isset( $labels[ $semantic ] ) ) {
+                $missing_map[ $semantic ] = true;
+            }
+        }
+    }
+    $invalid_named = array();
+    $missing_named = array();
+    foreach ( $invalid_fields as $semantic ) {
+        if ( ! is_string( $semantic ) || ! isset( $labels[ $semantic ] ) ) {
+            continue;
+        }
+        if ( isset( $missing_map[ $semantic ] ) ) {
+            $missing_named[] = $labels[ $semantic ];
+        } else {
+            $invalid_named[] = $labels[ $semantic ];
+        }
+    }
+    if ( empty( $invalid_named ) && empty( $missing_named ) ) {
+        return '';
+    }
+    if ( empty( $missing_named ) ) {
+        $prefix = count( $invalid_named ) === 1
+            ? 'فیلد ناقص یا نامعتبر: '
+            : 'فیلدهای ناقص یا نامعتبر: ';
+        return $prefix . implode( '، ', $invalid_named ) . '. برای بررسی و اصلاح، پرونده را در نمای اصلی باز کنید.';
+    }
+    if ( empty( $invalid_named ) ) {
+        $prefix = count( $missing_named ) === 1
+            ? 'مقدار این فیلد از سامانه دریافت نشد: '
+            : 'مقدار این فیلدها از سامانه دریافت نشد: ';
+        return $prefix . implode( '، ', $missing_named ) . '. برای مشاهدهٔ اطلاعات کامل، پرونده را در نمای اصلی باز کنید.';
+    }
+    $invalid_prefix = count( $invalid_named ) === 1
+        ? 'فیلد ناقص یا نامعتبر: '
+        : 'فیلدهای ناقص یا نامعتبر: ';
+    $missing_prefix = count( $missing_named ) === 1
+        ? 'مقدار این فیلد از سامانه دریافت نشد: '
+        : 'مقدار این فیلدها از سامانه دریافت نشد: ';
+    return $invalid_prefix . implode( '، ', $invalid_named ) . '. '
+        . $missing_prefix . implode( '، ', $missing_named )
+        . '. برای بررسی و اصلاح، پرونده را در نمای اصلی باز کنید.';
+}
+
+private static function logMissingDisplayKeys( $form_id, $missing_stats, $total_rows ) {
+    if ( empty( $missing_stats ) || ! is_array( $missing_stats ) ) {
+        return;
+    }
+    $sanitize = static function ( $value ) {
+        $clean = preg_replace( '/[\r\n\t]+/', ' ', (string) $value );
+        return is_string( $clean ) ? trim( $clean ) : '';
+    };
+    ksort( $missing_stats );
+    $items = array();
+    $parts = array();
+    $tokens = array();
+    $all_rows_affected = false;
+    foreach ( $missing_stats as $semantic => $stat ) {
+        $field = $sanitize( $semantic );
+        $column_id = $sanitize( $stat['column_id'] ?? '' );
+        $display_key = $sanitize( $stat['display_key'] ?? '' );
+        $affected = (int) ( $stat['affected_rows'] ?? 0 );
+        if ( $affected < 1 ) {
+            continue;
+        }
+        if ( $total_rows > 0 && $affected >= $total_rows ) {
+            $all_rows_affected = true;
+        }
+        $items[] = array(
+            'field'         => $field,
+            'column_id'     => $column_id,
+            'display_key'   => $display_key,
+            'affected_rows' => $affected,
+        );
+        $parts[] = sprintf( '%s(column=%s,display_key=%s,affected=%d/%d)', $field, $column_id, $display_key, $affected, (int) $total_rows );
+        $tokens[] = $field . ':' . $column_id . ':' . $display_key;
+    }
+    if ( empty( $items ) ) {
+        return;
+    }
+    if ( class_exists( 'GravityPresentationProfiles\Core\Diagnostics\RuntimeDiagnostics' )
+        && class_exists( 'GravityPresentationProfiles\Core\Diagnostics\RuntimeDecisionTrace' ) ) {
+        \GravityPresentationProfiles\Core\Diagnostics\RuntimeDiagnostics::recordOnce(
+            'gravity_flow.inbox',
+            'INBOX_PRESENTATION_OUTPUT',
+            \GravityPresentationProfiles\Core\Diagnostics\RuntimeDecisionTrace::RESULT_SKIP,
+            'inbox2_missing_native_display_key',
+            'blank_unproven_value'
+        );
+    }
+    $summary = array(
+        'form_id'      => (int) $form_id,
+        'total_rows'   => (int) $total_rows,
+        'missing_keys' => $items,
+    );
+    if ( function_exists( 'do_action' ) ) {
+        do_action( 'gpp_inbox2_missing_display_keys', $summary );
+    }
+    $scope_kind = $all_rows_affected ? 'all' : 'partial';
+    $throttle_key = 'gpp_i2_mk_' . substr( md5( (int) $form_id . '|' . $scope_kind . '|' . implode( ',', $tokens ) ), 0, 20 );
+    $use_transient = function_exists( 'get_transient' ) && function_exists( 'set_transient' );
+    if ( $use_transient && false !== get_transient( $throttle_key ) ) {
+        return;
+    }
+    error_log( sprintf( '[GPP Inbox 2] Missing native display keys: form_id=%d total_rows=%d fields=%s', (int) $form_id, (int) $total_rows, implode( '; ', $parts ) ) );
+    if ( $use_transient ) {
+        set_transient( $throttle_key, 1, 300 );
+    }
+}
+
 private static function admittedCard( $row ) {
     if ( ! is_array( $row ) || 'NATIVE_INBOX_MEMBERSHIP' !== ( $row['task_source'] ?? null )
         || 'CURRENT_HOST_QUALIFIED' !== ( $row['binding_state'] ?? null ) ) {
         return new \WP_Error( 'ciq2_unqualified_required_binding' );
-    }
-    foreach ( array( 'student_name', 'national_id', 'school_grade' ) as $semantic ) {
-        if ( ( $row['cell_status'][ $semantic ] ?? null ) !== 'NATIVE_PLAIN_CELL'
-            || ! isset( $row['cells'][ $semantic ]['column_id'], $row['cells'][ $semantic ]['text'] )
-            || ! is_string( $row['cells'][ $semantic ]['column_id'] )
-            || '' === $row['cells'][ $semantic ]['column_id']
-            || ! is_string( $row['cells'][ $semantic ]['text'] )
-            || in_array( trim( $row['cells'][ $semantic ]['text'] ), array( '', '-', '—' ), true ) ) {
-            return new \WP_Error( 'ciq2_unqualified_required_value' );
-        }
     }
     // FIFO A is meaningful only for a real, canonical Gravity Forms timestamp.
     $created = $row['date_created'] ?? null;
@@ -550,7 +677,21 @@ private static function admittedCard( $row ) {
     ) ) {
         return new \WP_Error( 'ciq2_unqualified_native_detail_url' );
     }
-    return true;
+    $invalid_fields = array();
+    $missing_key_fields = array();
+    foreach ( array_keys( self::requiredFieldLabels() ) as $semantic ) {
+        if ( ( $row['cell_status'][ $semantic ] ?? null ) === 'MISSING_NATIVE_DISPLAY_KEY' ) {
+            $invalid_fields[] = $semantic;
+            $missing_key_fields[] = $semantic;
+        } elseif ( ! self::requiredFieldValid( $row, $semantic ) ) {
+            $invalid_fields[] = $semantic;
+        }
+    }
+    return array(
+        'quarantined'        => ! empty( $invalid_fields ),
+        'invalid_fields'     => $invalid_fields,
+        'missing_key_fields' => $missing_key_fields,
+    );
 }
 
 private static function readOnce( $scope ) {
@@ -559,9 +700,34 @@ private static function readOnce( $scope ) {
     // not when the Native-listed task is rendered as an Inbox 2 card.
     $rows = self::rows( $scope );
     if ( is_wp_error( $rows ) ) { return $rows; }
-    foreach ( $rows as $row ) {
+    $missing_stats = array();
+    foreach ( $rows as &$row ) {
         $admission = self::admittedCard( $row );
         if ( is_wp_error( $admission ) ) { return $admission; }
+        $row['quarantined'] = ! empty( $admission['quarantined'] );
+        $row['invalid_fields'] = $admission['invalid_fields'];
+        $row['missing_key_fields'] = $admission['missing_key_fields'];
+        if ( $row['quarantined'] ) {
+            foreach ( $row['invalid_fields'] as $semantic ) {
+                unset( $row['cells'][ $semantic ] );
+            }
+        }
+        foreach ( $row['missing_key_fields'] as $semantic ) {
+            $meta = $row['missing_display_meta'][ $semantic ] ?? array();
+            if ( ! isset( $missing_stats[ $semantic ] ) ) {
+                $missing_stats[ $semantic ] = array(
+                    'column_id'     => (string) ( $meta['column_id'] ?? '' ),
+                    'display_key'   => (string) ( $meta['display_key'] ?? '' ),
+                    'affected_rows' => 0,
+                );
+            }
+            ++$missing_stats[ $semantic ]['affected_rows'];
+        }
+        unset( $row['missing_display_meta'] );
+    }
+    unset( $row );
+    if ( ! empty( $missing_stats ) ) {
+        self::logMissingDisplayKeys( (int) ( $scope['form_id'] ?? 0 ), $missing_stats, count( $rows ) );
     }
     usort( $rows, static function ( $a, $b ) {
         $date = strcmp( (string) $a['date_created'], (string) $b['date_created'] );
@@ -623,12 +789,40 @@ private static function snapshotRows( $scope ) {
                 data-ciq2-status><?php echo esc_html( $pending ? 'در حال تأیید دسترسی و دریافت فهرست…' : sprintf( '%d پرونده', count( $rows ) ) ); ?></p>
             <p class="ciq2-sr-only" data-ciq2-announcement aria-live="polite" aria-atomic="true"></p>
             <ul class="ciq2-list" data-ciq2-list>
+                <?php $required_labels = self::requiredFieldLabels(); ?>
                 <?php foreach ( $rows as $row ) :
-                    $name = $row['cells']['student_name']['text'] ?? '';
-                    $nid = $row['cells']['national_id']['text'] ?? '';
-                    $school_grade = $row['cells']['school_grade']['text'] ?? '';
+                    $invalid_fields = array();
+                    if ( ! empty( $row['quarantined'] ) && is_array( $row['invalid_fields'] ?? null ) ) {
+                        foreach ( $row['invalid_fields'] as $semantic ) {
+                            if ( is_string( $semantic ) && isset( $required_labels[ $semantic ] ) && ! in_array( $semantic, $invalid_fields, true ) ) {
+                                $invalid_fields[] = $semantic;
+                            }
+                        }
+                    }
+                    $quarantined = ! empty( $invalid_fields );
+                    $invalid_map = array_fill_keys( $invalid_fields, true );
+                    $missing_key_fields = array();
+                    if ( $quarantined && is_array( $row['missing_key_fields'] ?? null ) ) {
+                        foreach ( $row['missing_key_fields'] as $semantic ) {
+                            if ( is_string( $semantic ) && isset( $invalid_map[ $semantic ] ) && ! in_array( $semantic, $missing_key_fields, true ) ) {
+                                $missing_key_fields[] = $semantic;
+                            }
+                        }
+                    }
+                    $name = isset( $invalid_map['student_name'] )
+                        ? 'نام دانش‌آموز نامشخص'
+                        : ( $row['cells']['student_name']['text'] ?? '' );
+                    $nid = isset( $invalid_map['national_id'] )
+                        ? 'نامشخص'
+                        : ( $row['cells']['national_id']['text'] ?? '' );
+                    $school_grade = isset( $invalid_map['school_grade'] )
+                        ? 'نامشخص'
+                        : ( $row['cells']['school_grade']['text'] ?? '' );
+                    $detail_url = is_string( $row['native_url'] ?? null ) && '' !== $row['native_url']
+                        ? self::detailUrlWithReturnOrigin( $row['native_url'], $page_id, $form_id, $native_page_id, (int) $row['id'], $element_id )
+                        : '';
                 ?>
-                <li class="ciq2-case" data-ciq2-entry="<?php echo esc_attr( $row['id'] ); ?>">
+                <li class="ciq2-case<?php echo $quarantined ? ' ciq2-case--quarantined' : ''; ?>" data-ciq2-entry="<?php echo esc_attr( $row['id'] ); ?>"<?php if ( $quarantined ) : ?> data-ciq2-quarantined="true" data-ciq2-invalid-fields="<?php echo esc_attr( implode( ',', $invalid_fields ) ); ?>"<?php endif; ?>>
                     <span class="ciq2-ordinal" data-ciq2-ordinal aria-label="شماره نمایشی در صفحه"></span>
                     <div class="ciq2-primary">
                         <h3 data-ciq2-name><?php echo esc_html( $name ); ?></h3>
@@ -639,8 +833,15 @@ private static function snapshotRows( $scope ) {
                         <div><dt>کد ملی</dt><dd data-ciq2-national-id><?php echo esc_html( $nid ); ?></dd></div>
                         <div><dt>شماره پرونده</dt><dd><?php echo esc_html( $row['id'] ); ?></dd></div>
                     </dl>
-                    <a class="ciq2-detail" data-ciq2-detail
-                        href="<?php echo esc_url( self::detailUrlWithReturnOrigin( $row['native_url'], $page_id, $form_id, $native_page_id, (int) $row['id'], $element_id ) ); ?>">باز کردن پرونده</a>
+                    <?php if ( '' !== $detail_url ) : ?>
+                    <a class="ciq2-detail" data-ciq2-detail href="<?php echo esc_url( $detail_url ); ?>">باز کردن پرونده</a>
+                    <?php endif; ?>
+                    <?php if ( $quarantined ) : ?>
+                    <p class="ciq2-warning" data-ciq2-warning>
+                        <strong class="ciq2-warning-badge">نیاز به بررسی</strong>
+                        <span><?php echo esc_html( self::quarantineWarningText( $invalid_fields, $missing_key_fields ) ); ?></span>
+                    </p>
+                    <?php endif; ?>
                 </li>
                 <?php endforeach; ?>
             </ul>
