@@ -81,10 +81,11 @@ export function validateSelectedHostPackageIdentity({
 
   const verified = {};
   for (const spec of specs) {
-    const manifestEntry = manifestSelected.find(item => item?.id === spec.id);
-    if (!manifestEntry) {
-      throw new Error(`WU11 manifest selected_packages is missing ${spec.id}.`);
+    const matching = manifestSelected.filter(item => item?.id === spec.id);
+    if (matching.length !== 1) {
+      throw new Error(`WU11 manifest selected_packages must contain exactly one entry for ${spec.id}, found ${matching.length}.`);
     }
+    const manifestEntry = matching[0];
     const receiptEntry = selectedPackagesReceipt?.[spec.id];
     if (!receiptEntry || receiptEntry.id !== spec.id) {
       throw new Error(`WU11 selected-packages.json receipt is missing ${spec.id}.`);
@@ -162,6 +163,34 @@ export function validateInstalledFlowAgGridCapabilities(host) {
   return true;
 }
 
+function indexUniquePassingGateResults(results, requiredIds, label) {
+  if (!Array.isArray(results)) {
+    throw new Error(`WU11 required Native-First ${label} results must be an array.`);
+  }
+  const byId = new Map();
+  for (const item of results) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.id !== 'string' || item.id === '') {
+      throw new Error(`WU11 malformed ${label} gate record detected.`);
+    }
+    if (byId.has(item.id)) {
+      throw new Error(`WU11 duplicate ${label} gate ID detected: ${item.id}`);
+    }
+    byId.set(item.id, item);
+  }
+  for (const id of requiredIds) {
+    const record = byId.get(id);
+    if (!record || record.status !== 'PASS') {
+      throw new Error(`WU11 required Native-First ${label} gate is not PASS: ${id}`);
+    }
+  }
+  for (const [id, record] of byId.entries()) {
+    if (record.status !== 'PASS') {
+      throw new Error(`WU11 non-PASS ${label} gate detected: ${id} (${record.status})`);
+    }
+  }
+  return byId;
+}
+
 export function validateReusedNativeFirstArtifacts({
   browserResults,
   nativeAccessibility,
@@ -169,21 +198,16 @@ export function validateReusedNativeFirstArtifacts({
   mixedReadiness,
   repositoryHead,
 }) {
-  const browserById = new Map((browserResults?.results || []).map(item => [item.id, item]));
-  for (const id of REQUIRED_WU21_BROWSER_GATE_IDS) {
-    const record = browserById.get(id);
-    if (!record || record.status !== 'PASS') {
-      throw new Error(`WU11 required Native-First WU21 browser gate is not PASS: ${id}`);
-    }
-  }
-
-  const a11yById = new Map((nativeAccessibility?.results || []).map(item => [item.id, item]));
-  for (const id of REQUIRED_WU21_A11Y_GATE_IDS) {
-    const record = a11yById.get(id);
-    if (!record || record.status !== 'PASS') {
-      throw new Error(`WU11 required Native-First accessibility gate is not PASS: ${id}`);
-    }
-  }
+  const browserById = indexUniquePassingGateResults(
+    browserResults?.results,
+    REQUIRED_WU21_BROWSER_GATE_IDS,
+    'WU21 browser'
+  );
+  const a11yById = indexUniquePassingGateResults(
+    nativeAccessibility?.results,
+    REQUIRED_WU21_A11Y_GATE_IDS,
+    'WU21 accessibility'
+  );
 
   if (geometryReport?.status !== 'PASS' ||
       geometryReport?.architecture !== 'NATIVE_FIRST' ||

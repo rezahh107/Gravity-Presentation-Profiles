@@ -89,6 +89,7 @@ test('validateSelectedHostPackageIdentity binds env, receipt, manifest, staged Z
     c => { c.hostRuntime.loaded_versions.gravity_flow = '3.1.0'; },
     c => { c.hostRuntime.loaded_versions.gravity_flow_constant = '3.1.0'; },
     c => { c.stagedZipStats.gravityflow.sha256 = 'b'.repeat(64); },
+    c => { c.packageManifest.selected_packages.push(structuredClone(c.packageManifest.selected_packages[1])); },
   ]) {
     const mutated = structuredClone(ctx);
     mutate(mutated);
@@ -225,6 +226,25 @@ test('validateReusedNativeFirstArtifacts enforces all active Native-First WU21 a
     a => { a.geometryReport.repository_sha = '0'.repeat(40); },
     a => { a.geometryReport.measurements[0].card_node_count = 1; },
     a => { a.mixedReadiness.raw_native_fallback['form-scoped-unproven'].equivalent = false; },
+    // D07-F2: duplicate gate IDs (especially [FAIL, PASS]) and extra failing gates must fail closed.
+    a => {
+      const id = REQUIRED_WU21_BROWSER_GATE_IDS[0];
+      a.browserResults.results = [{ id, status: 'FAIL' }, ...a.browserResults.results];
+    },
+    a => {
+      const id = REQUIRED_WU21_A11Y_GATE_IDS[0];
+      a.nativeAccessibility.results = [{ id, status: 'FAIL' }, ...a.nativeAccessibility.results];
+    },
+    a => {
+      const id = REQUIRED_WU21_A11Y_GATE_IDS[0];
+      a.nativeAccessibility.results.push({ id, status: 'PASS' });
+    },
+    a => {
+      a.nativeAccessibility.results.push({ id: 'WU21-NATIVE-A11Y-EXTRA', status: 'FAIL' });
+    },
+    a => {
+      a.browserResults.results.push({ status: 'PASS' });
+    },
   ]) {
     const copy = structuredClone(validArtifacts);
     mutate(copy);

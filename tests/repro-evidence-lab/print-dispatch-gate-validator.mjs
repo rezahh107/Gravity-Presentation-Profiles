@@ -273,8 +273,7 @@ export function computePrintQualificationGatesFromEvidence(qualification, { host
       nativeReq.action === 'gravityflow_print_entries' &&
       nativeReq.presentation === 'dossier' &&
       /^[1-9]\d*$/.test(String(nativeReq.lid || '')) &&
-      (!Object.hasOwn(nativeResult.details, 'native_response_status') ||
-        nativeResult.details.native_response_status === 200),
+      nativeResult.details?.native_response_status === 200,
     matching_iframe_creation_and_load_observed:
       nativeResult?.status === 'PASS' &&
       Number.isInteger(nativeResult.details?.matching_iframes_created) &&

@@ -411,11 +411,50 @@ function next_shell_token(s, pos,    n, start, c, in_sq, in_ansic, in_dq, tok) {
   tok_raw = substr(s, start, pos - start)
   return pos
 }
-function normalize_script_token(tok) {
-  if (index(tok, "./") == 1) return substr(tok, 3)
-  if (index(tok, "$GITHUB_WORKSPACE/") == 1) return substr(tok, length("$GITHUB_WORKSPACE/") + 1)
-  if (index(tok, "${GITHUB_WORKSPACE}/") == 1) return substr(tok, length("${GITHUB_WORKSPACE}/") + 1)
-  return tok
+function escape_ere(s,    i, n, ch, out) {
+  n = length(s); out = ""
+  for (i = 1; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (index(".+^$()[]{}|*?", ch) > 0 || ch == "\\") {
+      out = out "\\" ch
+    } else {
+      out = out ch
+    }
+  }
+  return out
+}
+function path_basename(p,    idx) {
+  idx = length(p)
+  while (idx > 0 && substr(p, idx, 1) != "/") idx--
+  return substr(p, idx + 1)
+}
+function normalize_script_token(tok,    is_abs, n_parts, parts, i, p, depth, out_parts, res) {
+  if (index(tok, "$GITHUB_WORKSPACE/") == 1) tok = substr(tok, length("$GITHUB_WORKSPACE/") + 1)
+  else if (index(tok, "${GITHUB_WORKSPACE}/") == 1) tok = substr(tok, length("${GITHUB_WORKSPACE}/") + 1)
+  else if (index(tok, "$PWD/") == 1) tok = substr(tok, length("$PWD/") + 1)
+  else if (index(tok, "${PWD}/") == 1) tok = substr(tok, length("${PWD}/") + 1)
+  is_abs = (substr(tok, 1, 1) == "/" ? 1 : 0)
+  gsub(/\/+/, "/", tok)
+  n_parts = split(tok, parts, "/")
+  depth = 0
+  for (i = 1; i <= n_parts; i++) {
+    p = parts[i]
+    if (p == "" || p == ".") continue
+    if (p == "..") {
+      if (depth > 0 && out_parts[depth] != "..") {
+        depth--
+      } else if (!is_abs) {
+        depth++; out_parts[depth] = ".."
+      }
+      continue
+    }
+    depth++; out_parts[depth] = p
+  }
+  res = (is_abs ? "/" : "")
+  for (i = 1; i <= depth; i++) {
+    res = res (i == 1 ? "" : "/") out_parts[i]
+  }
+  return (res == "" ? (is_abs ? "/" : ".") : res)
 }
 AWK
 
@@ -597,7 +636,9 @@ gpp_audit_workflow_jobs() {
       has_ref = 0
       for (i = 1; i <= n_scripts; i++) {
         s = scripts_arr[i]
-        if (s != "" && index(seg, s) > 0) { has_ref = 1; break }
+        if (s != "" && (index(seg, s) > 0 || (script_bn_regex[i] != "" && seg ~ script_bn_regex[i]))) {
+          has_ref = 1; break
+        }
       }
       if (!has_ref) return
 
@@ -804,6 +845,10 @@ gpp_audit_workflow_jobs() {
     }
     BEGIN {
       n_scripts = split(scripts_csv, scripts_arr, ",")
+      for (i = 1; i <= n_scripts; i++) {
+        bn = path_basename(scripts_arr[i])
+        script_bn_regex[i] = (bn != "" ? "(^|[^A-Za-z0-9_.-])" escape_ere(bn) "([^A-Za-z0-9_.-]|$)" : "")
+      }
       heredoc_reset()
       heredoc_err = 0
       pending_line = ""
@@ -843,7 +888,9 @@ gpp_audit_workflow_jobs() {
           }
           if (hq_is_shell[hq_head]) {
             for (i = 1; i <= n_scripts; i++) {
-              if (scripts_arr[i] != "" && index(shell_line, scripts_arr[i]) > 0) {
+              if (scripts_arr[i] != "" &&
+                  (index(shell_line, scripts_arr[i]) > 0 ||
+                   (script_bn_regex[i] != "" && shell_line ~ script_bn_regex[i]))) {
                 spoof_count++
               }
             }

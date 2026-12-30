@@ -1040,4 +1040,99 @@ YAML
 done
 rm "$mirror/.github/workflows/staged-opaque-spoof.yml"
 
+# Control 22a (D04-F1 equivalent path bypasses): dot-segment, double-slash, parent-segment,
+# repeated ././, and $PWD-prefixed invocations must all be detected and fail closed when unstaged.
+for variant in dot-segment double-slash parent-segment double-dot-slash pwd-prefix; do
+  case "$variant" in
+    dot-segment)
+      cmd_line='          bash scripts/release/./smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    double-slash)
+      cmd_line='          bash scripts/release//smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    parent-segment)
+      cmd_line='          bash scripts/release/../release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    double-dot-slash)
+      cmd_line='          bash ././scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    pwd-prefix)
+      cmd_line='          bash "$PWD/scripts/release/smoke-zip.sh" . /tmp/pkg.zip /tmp/wp'
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/equivalent-path-bypass.yml" <<YAML
+name: Equivalent Path Bypass ($variant)
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+$cmd_line
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 22a equivalent path bypass ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/equivalent-path-bypass.yml"
+
+# Control 22b (D04-F1 basename-only cd and env -S with non-canonical path):
+for variant in cd-basename env-s-noncanonical; do
+  case "$variant" in
+    cd-basename)
+      cmd_line='          cd scripts/release && bash smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    env-s-noncanonical)
+      cmd_line='          env -S "bash scripts/release/./smoke-zip.sh . /tmp/pkg.zip /tmp/wp"'
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/basename-path-bypass.yml" <<YAML
+name: Basename Path Bypass ($variant)
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+$cmd_line
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 22b basename/non-canonical bypass ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/basename-path-bypass.yml"
+
+# Control 22c (Positive control: staged workflow using canonicalizable equivalent path passes):
+cat > "$mirror/.github/workflows/equivalent-path-staged.yml" <<'YAML'
+name: Equivalent Path Staged Positive
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/equivalent-path-staged.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+      - 'scripts/release/smoke-zip.sh'
+jobs:
+  staged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+          bash scripts/release/./smoke-zip.sh . "$ZIP" /tmp/wp
+YAML
+gpp_validate_ci_package_consumers_and_triggers "$mirror"
+rm "$mirror/.github/workflows/equivalent-path-staged.yml"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"
