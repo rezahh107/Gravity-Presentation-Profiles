@@ -704,6 +704,12 @@ ANSI_C_MARKER="$ansi_c_marker" bash "$tmp/ansi-c-heredoc-runtime.sh" >/dev/null
   exit 1
 }
 
+gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null
+[[ "$GPP_DISCOVERED_CONSUMER_COUNT" == "11" ]] || {
+  echo "Baseline mirror changed before ANSI-C heredoc probe." >&2
+  exit 1
+}
+
 cat > "$mirror/.github/workflows/ansi-c-heredoc-indirect-bypass.yml" <<'YAML'
 name: ANSI-C Heredoc Indirect Consumer Bypass
 on:
