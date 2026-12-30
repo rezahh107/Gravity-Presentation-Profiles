@@ -588,4 +588,101 @@ gpp_validate_ci_package_consumers_and_triggers "$mirror"
 }
 rm "$mirror/scripts/release/large-pipefail-consumer.sh"
 
+# Controls 19a-19e (011/012 exact Bash heredoc delimiter whitespace & multi-heredoc FIFO bypasses):
+tab_char="$(printf '\t')"
+trail_sp=' '
+for variant in leading-space trailing-space space-before-tab multi-heredoc multi-heredoc-adjacent; do
+  case "$variant" in
+    leading-space)
+      heredoc_body="          tee /tmp/notes <<'EOF'
+           EOF
+          release_install_selected_host_packages \"\$GITHUB_WORKSPACE\" \"\$WU21_PACKAGE_DIR\" \"\$WU21_WP_PATH/wp-content/plugins\" gravityforms,gravityflow
+          php \"\$WU21_WP_CLI\" --path=\"\$WU21_WP_PATH\" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          EOF"
+      ;;
+    trailing-space)
+      heredoc_body="          tee /tmp/notes <<'EOF'
+          EOF${trail_sp}
+          release_install_selected_host_packages \"\$GITHUB_WORKSPACE\" \"\$WU21_PACKAGE_DIR\" \"\$WU21_WP_PATH/wp-content/plugins\" gravityforms,gravityflow
+          php \"\$WU21_WP_CLI\" --path=\"\$WU21_WP_PATH\" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          EOF"
+      ;;
+    space-before-tab)
+      heredoc_body="          tee /tmp/notes <<-'EOF'
+           ${tab_char}EOF
+          release_install_selected_host_packages \"\$GITHUB_WORKSPACE\" \"\$WU21_PACKAGE_DIR\" \"\$WU21_WP_PATH/wp-content/plugins\" gravityforms,gravityflow
+          php \"\$WU21_WP_CLI\" --path=\"\$WU21_WP_PATH\" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          EOF"
+      ;;
+    multi-heredoc)
+      heredoc_body="          tee /tmp/notes <<'A' <<'B'
+          A
+          release_install_selected_host_packages \"\$GITHUB_WORKSPACE\" \"\$WU21_PACKAGE_DIR\" \"\$WU21_WP_PATH/wp-content/plugins\" gravityforms,gravityflow
+          php \"\$WU21_WP_CLI\" --path=\"\$WU21_WP_PATH\" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          B"
+      ;;
+    multi-heredoc-adjacent)
+      heredoc_body="          tee /tmp/notes <<'A'<<'B'
+          A
+          release_install_selected_host_packages \"\$GITHUB_WORKSPACE\" \"\$WU21_PACKAGE_DIR\" \"\$WU21_WP_PATH/wp-content/plugins\" gravityforms,gravityflow
+          php \"\$WU21_WP_CLI\" --path=\"\$WU21_WP_PATH\" eval-file tests/repro-evidence-lab/complete-host-installation.php
+          B"
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/wu18-entry-detail-runtime.yml" <<YAML
+name: Heredoc Boundary Bypass ($variant)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/wu18-entry-detail-runtime.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+jobs:
+  entry-detail-runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+$heredoc_body
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 19 workflow heredoc bypass ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+cp "$root/.github/workflows/wu18-entry-detail-runtime.yml" "$mirror/.github/workflows/wu18-entry-detail-runtime.yml"
+
+# Control 19e: Plain shell script consumer (smoke-zip.sh) hollowed with leading-space delimiter or multi-heredoc.
+cat > "$mirror/scripts/release/smoke-zip.sh" <<'SH'
+#!/usr/bin/env bash
+tee /tmp/notes <<'EOF'
+ EOF
+release_install_selected_host_packages "$ROOT" "$WORK" "$WP_PATH/wp-content/plugins" gravityforms,gravityflow
+php "$WPCLI" --path="$WP_PATH" eval-file "$ROOT/tests/repro-evidence-lab/complete-host-installation.php"
+EOF
+SH
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Control 19e shell leading-space heredoc bypass unexpectedly passed." >&2
+  exit 1
+fi
+cat > "$mirror/scripts/release/smoke-zip.sh" <<'SH'
+#!/usr/bin/env bash
+tee /tmp/notes <<'A' <<'B'
+A
+release_install_selected_host_packages "$ROOT" "$WORK" "$WP_PATH/wp-content/plugins" gravityforms,gravityflow
+php "$WPCLI" --path="$WP_PATH" eval-file "$ROOT/tests/repro-evidence-lab/complete-host-installation.php"
+B
+SH
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Control 19e shell multi-heredoc bypass unexpectedly passed." >&2
+  exit 1
+fi
+cp "$root/scripts/release/smoke-zip.sh" "$mirror/scripts/release/smoke-zip.sh"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"
