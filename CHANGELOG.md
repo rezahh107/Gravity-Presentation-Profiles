@@ -6,6 +6,10 @@ The project follows Semantic Versioning for production releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Development tooling only: run supplementary and qualification CI suites against the selected host packages, enforce fail-closed Blocksy and Print qualification evidence contracts with HTTP script SHA-256 provenance, repair and wire the Native-First WU11 AG Grid host probe, and derive shared host-staging workflow invalidation from repository consumers. No change to runtime plugin behavior.
+
 ### Fixed
 
 - Isolate Inbox 2 entries with incomplete/unqualified required field values (`''`, `'-'`, `'—'`, `null`, or raw HTML) or missing native display keys (`MISSING_NATIVE_DISPLAY_KEY`) into per-card warning cards across both Shortcode and Native Atomic views while keeping healthy cards visible; distinguish producer-missing-key Persian warning text from invalid-value text, emit privacy-safe throttled aggregate diagnostic logs for missing display keys (schema identifiers and affected/total counts only, with no entry IDs or values), and retain whole-queue fail-closed handling for structural, contract, and security errors.

@@ -22,6 +22,36 @@ if ( ! is_readable( $flow_file ) || ! is_readable( $gf_file ) || ! is_dir( $flow
 
 $flow_data = get_plugin_data( $flow_file, false, false );
 $gf_data   = get_plugin_data( $gf_file, false, false );
+$expected_flow = getenv( 'WU21_FLOW_VERSION' );
+$expected_gf   = getenv( 'WU21_GF_VERSION' );
+if ( ! is_string( $expected_flow ) || '' === $expected_flow || ! is_string( $expected_gf ) || '' === $expected_gf ) {
+    throw new RuntimeException( 'Expected selected Gravity package version environment is incomplete.' );
+}
+if ( (string) ( $flow_data['Version'] ?? '' ) !== $expected_flow
+    || (string) ( $gf_data['Version'] ?? '' ) !== $expected_gf ) {
+    throw new RuntimeException(
+        sprintf(
+            'Installed Gravity package header metadata differs from the admitted package selection (expected GF=%s Flow=%s, header GF=%s Flow=%s).',
+            $expected_gf,
+            $expected_flow,
+            (string) ( $gf_data['Version'] ?? '' ),
+            (string) ( $flow_data['Version'] ?? '' )
+        )
+    );
+}
+$loaded_gf   = class_exists( 'GFForms' ) && isset( GFForms::$version ) ? (string) GFForms::$version : null;
+$loaded_flow = defined( 'GRAVITY_FLOW_VERSION' ) ? (string) GRAVITY_FLOW_VERSION : null;
+if ( $loaded_gf !== $expected_gf || $loaded_flow !== $expected_flow ) {
+    throw new RuntimeException(
+        sprintf(
+            'Loaded CLI PHP Gravity runtime differs from the admitted package selection (expected GF=%s Flow=%s, loaded GF=%s Flow=%s).',
+            $expected_gf,
+            $expected_flow,
+            (string) ( $loaded_gf ?? 'unavailable' ),
+            (string) ( $loaded_flow ?? 'unavailable' )
+        )
+    );
+}
 
 $source_files = array();
 $iterator = new RecursiveIteratorIterator(
@@ -78,7 +108,7 @@ foreach ( $iterator as $file_info ) {
         if ( false !== stripos( $line, 'iframe' ) ) {
             $record['iframe_lines'][] = $line_number;
         }
-        if ( preg_match( '/\.(?:on|one)\s*\(\s*[\'\"]load[\'\"]|addEventListener\s*\(\s*[\'\"]load[\'\"]|\.load\s*\(/i', $line ) ) {
+        if ( preg_match( '/\.onload\b|\.(?:on|one)\s*\(\s*[\'\"]load[\'\"]|addEventListener\s*\(\s*[\'\"]load[\'\"]|\.load\s*\(/i', $line ) ) {
             $record['load_lines'][] = $line_number;
         }
         if ( preg_match( '/\.print\s*\(/', $line ) ) {
@@ -98,8 +128,10 @@ $definition_files = array_values( array_filter( $print_page_files, static functi
 $action_files = array_values( array_filter( $source_files, static function ( $file ) {
     return ! empty( $file['native_action_lines'] );
 } ) );
-$iframe_in_print_page_files = array_values( array_filter( $print_page_files, static function ( $file ) {
-    return ! empty( $file['iframe_lines'] );
+$iframe_in_print_page_files = array_values( array_filter( $definition_files, static function ( $file ) {
+    return ! empty( $file['iframe_lines'] )
+        && ! empty( $file['load_lines'] )
+        && ! empty( $file['browser_print_lines'] );
 } ) );
 
 $hard_gates = array(
@@ -120,9 +152,14 @@ $evidence = array(
     'objective' => 'Identify the exact source/runtime seam that provides native Gravity Flow Print dispatch in the pinned evidence lab.',
     'runtime' => array(
         'wordpress' => (string) $wp_version,
-        'gravity_forms' => (string) ( $gf_data['Version'] ?? '' ),
-        'gravity_flow' => (string) ( $flow_data['Version'] ?? '' ),
+        'gravity_forms' => $loaded_gf,
+        'gravity_flow' => $loaded_flow,
         'php' => PHP_VERSION,
+        'runtime_observation_context' => 'WP_CLI_PHP_PROCESS_NOT_BROWSER_HTTP',
+        'package_header_versions' => array(
+            'gravity_forms' => (string) ( $gf_data['Version'] ?? '' ),
+            'gravity_flow' => (string) ( $flow_data['Version'] ?? '' ),
+        ),
         'gravity_forms_package_sha256' => (string) getenv( 'WU21_GF_SHA256' ),
         'gravity_flow_package_sha256' => (string) getenv( 'WU21_FLOW_SHA256' ),
     ),

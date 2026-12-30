@@ -660,6 +660,7 @@ if (blocksyMode) {
   });
 }
 
+if (blocksyMode) await observer.flush();
 await browser.close();
 wpEval("delete_option('gpp_srwf_mr4_expand_editable_fields'); echo '1';");
 fs.mkdirSync(artifactDir, { recursive: true });

@@ -5,6 +5,13 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/blocksy-free-inbox-smoke.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
       # A change to either native Inbox consumer or generic operational paint
       # requires the original, unweakened pinned Blocksy browser gate.
       - 'src/Core/Presentation/OperationalVisualPreferences.php'
@@ -24,7 +31,13 @@ on:
       - 'src/Core/Lifecycle/WordPressOptionStateStore.php'
       - 'tests/repro-evidence-lab/blocksy-free-inbox-qualification.mjs'
       - 'tests/repro-evidence-lab/blocksy-qualification-completeness.mjs'
+      - 'tests/repro-evidence-lab/blocksy-qualification-completeness.test.mjs'
       - 'tests/repro-evidence-lab/blocksy-qualification-completeness-falsification.mjs'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error.mjs'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error.test.mjs'
+      - 'tests/repro-evidence-lab/gf-entry-detail-causal-experiment.mjs'
+      - 'tests/repro-evidence-lab/inbox-mixed-readiness-fixture.php'
+      - 'tests/repro-evidence-lab/inbox-mixed-readiness-browser.mjs'
       # Cross-surface qualification must re-exercise the original 26-case Inbox
       # and its fail-closed controls on the same exact PR Head.
       - '.github/workflows/srwf-journey-host-qualification.yml'
@@ -143,11 +156,12 @@ jobs:
         with:
           drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
 
-      - name: Install pinned Gravity Forms and Gravity Flow with GPP source
+      - name: Install admitted Gravity Forms and Gravity Flow with GPP source
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_emit_wu21_host_identity "$RUNNER_TEMP/gpp-selected-host/selected-packages.json" >> "$GITHUB_ENV"
           ln -s "$GITHUB_WORKSPACE" "$WU21_WP_PATH/wp-content/plugins/gravity-presentation-profiles"
           mkdir -p "$WU21_WP_PATH/wp-content/mu-plugins"
           cp tests/repro-evidence-lab/wu21-lab-plugin.php "$WU21_WP_PATH/wp-content/mu-plugins/wu21-lab-plugin.php"
@@ -175,6 +189,8 @@ jobs:
       - name: Prepare browser
         run: |
           set -euo pipefail
+          node --test tests/repro-evidence-lab/upstream-gf-known-error.test.mjs
+          node --test tests/repro-evidence-lab/blocksy-qualification-completeness.test.mjs
           npm install --no-save --package-lock=false playwright@1.55.0
           npx playwright install --with-deps chromium
 
@@ -365,10 +381,18 @@ jobs:
           node tests/repro-evidence-lab/inbox-mixed-readiness-browser.mjs
           test -s "$WU21_ARTIFACT_DIR/inbox-mixed-readiness-browser.json"
 
+      - name: Execute controlled three-state Entry Detail script causal comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/repro-evidence-lab/gf-entry-detail-causal-experiment.mjs
+          test -s "$WU21_ARTIFACT_DIR/gf-entry-detail-causal-experiment.json"
+
       - name: Upload authentic smoke evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: blocksy-free-inbox-smoke
+          name: blocksy-free-inbox-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/blocksy-authentic-smoke/
           if-no-files-found: warn
+          retention-days: 30

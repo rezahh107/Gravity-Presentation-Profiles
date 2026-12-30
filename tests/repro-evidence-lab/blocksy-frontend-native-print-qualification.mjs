@@ -248,13 +248,33 @@ const negativeControl = state.detailUrl
       .catch(error => ({ status: 'FAIL', error: String(error?.stack || error).slice(0, 4000) }))
   : { status: 'NOT_RUN' };
 
+await observer.flush();
 await context.close();
 await browser.close();
+const hasUpstreamLimitation = observer.known.length > 0;
 const data = {
   schema: 'BLOCKSY_FRONTEND_NATIVE_PRINT_V1', repository_head: head,
   runtime: manifest.runtime, theme: 'blocksy', theme_version: '2.1.59',
   selected_entry_id: entryId, expected_case_ids: expectedIds,
   results, page_errors: errors, upstream_known_errors: observer.known,
+  upstream_asset_responses: observer.observations(),
+  qualification_limitations: hasUpstreamLimitation ? [{
+    code: 'UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_DEFECT_ISOLATED',
+    upstream_error_code: 'UPSTREAM_GF_KNOWN_ERROR_OBSERVED',
+    occurrences: observer.known.length,
+    clean_entry_detail_client_js_proven: false,
+  }] : [],
+  client_script_health: {
+    unclassified_page_error_count: errors.length,
+    upstream_known_error_count: observer.known.length,
+    entry_detail_client_script_clean: errors.length === 0 && !hasUpstreamLimitation,
+    complete_runtime_health_proven: errors.length === 0 && !hasUpstreamLimitation,
+    qualification_claim_scope: errors.length > 0
+      ? 'QUALIFICATION_FAILED'
+      : hasUpstreamLimitation
+        ? 'PRINT_SCENARIOS_PASSED_WITH_ISOLATED_UPSTREAM_GF_ENTRY_DETAIL_LIMITATION'
+        : 'PRINT_SCENARIOS_AND_CLEAN_CLIENT_RUNTIME',
+  },
   pageerror_negative_control: negativeControl,
 };
 fs.mkdirSync(artifactDir, { recursive: true });

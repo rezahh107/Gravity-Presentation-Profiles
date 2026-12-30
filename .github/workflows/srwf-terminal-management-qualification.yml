@@ -5,11 +5,18 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/srwf-terminal-management-qualification.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
       - 'src/SRWF/GravityFlow/EntryDetailRequestReachability.php'
       - 'src/SRWF/GravityFlow/EntryDetailJourneyPresentationAdapter.php'
       - 'assets/css/srwf-gravity-flow-entry-detail-journey.css'
       - 'tests/cases/entry-detail-journey-presentation.php'
       - 'tests/repro-evidence-lab/srwf-terminal-management-*'
+      - 'tests/repro-evidence-lab/upstream-gf-known-error*.mjs'
       - 'tests/repro-evidence-lab/srwf-journey-host-runtime.php'
       - 'tests/repro-evidence-lab/srwf-journey-production-setup.php'
       - 'tests/fixtures/wu21-packages/**'
@@ -96,12 +103,12 @@ jobs:
         with:
           drive-key: ${{ secrets.GPP_HOST_PACKAGES_DRIVE_KEY }}
 
-      - name: Verify and install selected minimum-version Gravity packages
+      - name: Verify and install admitted Gravity packages
         shell: bash
         run: |
           set -euo pipefail
           source scripts/release/release-lib.sh
-          release_install_selected_host_baseline "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
+          release_install_selected_host_packages "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gpp-selected-host" "$WU21_WP_PATH/wp-content/plugins" gravityforms,gravityflow
           release_emit_wu21_host_identity "$RUNNER_TEMP/gpp-selected-host/selected-packages.json" >> "$GITHUB_ENV"
 
       - name: Install exact GTB Registration qualification dependency

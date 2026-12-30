@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createPageErrorObserver } from './upstream-gf-known-error.mjs';
 
 const baseUrl = process.env.WU21_BASE_URL || 'http://127.0.0.1:8080';
 const artifactDir = process.env.WU21_ARTIFACT_DIR;
@@ -17,6 +18,11 @@ function wpEval(code) {
 }
 
 const manifest = JSON.parse(wpEval('echo wp_json_encode(get_option("gpp_srwf_journey_host_manifest"), JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);'));
+if (!process.env.WU21_GF_VERSION || !process.env.WU21_FLOW_VERSION
+    || manifest.runtime?.gravity_forms !== process.env.WU21_GF_VERSION
+    || manifest.runtime?.gravity_flow !== process.env.WU21_FLOW_VERSION) {
+  throw new Error(`Recorded fixture Gravity package metadata differs from the admitted package selection: ${JSON.stringify(manifest.runtime)}`);
+}
 const formId = Number(manifest.form_id);
 const entries = {
   approved: Number(manifest.entries.approve),
@@ -188,16 +194,23 @@ async function restartApprovedThroughNativeAdmin(page, entryId) {
 
 const browser = await chromium.launch({ headless:true });
 const context = await browser.newContext({ viewport:{ width:1280, height:900 } });
-const page = await context.newPage();
+const pageErrors = createPageErrorObserver(
+  'SRWF_TERMINAL_MANAGEMENT',
+  error => String(error?.stack || error).slice(0, 1600)
+);
+const page = pageErrors.attach(await context.newPage());
 const result = {
   schema_version: '2.1.0',
   scope: 'QUALIFICATION_AND_PRODUCTION_REGRESSION',
   data_class: 'SYNTHETIC_NON_PII',
-  runtime: { gravity_forms:'3.1.1.1', gravity_flow:'3.1.0' },
+  runtime: { gravity_forms:manifest.runtime.gravity_forms, gravity_flow:manifest.runtime.gravity_flow },
   entries: {},
   negative_control: null,
   frontend_terminal: null,
   native_mutation: null,
+  page_errors: pageErrors.fatal,
+  upstream_known_errors: pageErrors.known,
+  client_script_health: null,
 };
 
 try {
@@ -232,7 +245,16 @@ try {
   result.frontend_terminal = { entry_id:entries.rejected, first:firstFrontend, reloaded:reloadFrontend };
 
   result.native_mutation = await restartApprovedThroughNativeAdmin(page, entries.approved);
+  await pageErrors.flush();
+  pageErrors.assertClean('Uncaught browser page error during terminal management qualification.');
 } finally {
+  await pageErrors.flush().catch(() => {});
+  result.client_script_health = {
+    unclassified_page_error_count: pageErrors.fatal.length,
+    upstream_known_error_count: pageErrors.known.length,
+    entry_detail_client_script_clean: pageErrors.fatal.length === 0 && pageErrors.known.length === 0,
+    complete_client_runtime_clean: pageErrors.fatal.length === 0 && pageErrors.known.length === 0,
+  };
   await browser.close();
   fs.writeFileSync(
     `${artifactDir}/srwf-terminal-management-discovery-browser.json`,

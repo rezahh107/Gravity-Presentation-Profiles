@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/srwf-journey-host-qualification.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
       - 'src/Bootstrap.php'
       - 'src/SRWF/GravityFlow/EntryDetailJourneyPresentationAdapter.php'
       - 'assets/js/srwf-gravity-flow-entry-detail.js'

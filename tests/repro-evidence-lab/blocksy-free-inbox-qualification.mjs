@@ -3,7 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
-import { executionIdentity, inspectCaseCompletion } from './blocksy-qualification-completeness.mjs';
+import {
+  ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
+  executionIdentity,
+  inspectCaseCompletion,
+} from './blocksy-qualification-completeness.mjs';
+import {
+  UPSTREAM_GF_KNOWN_ERROR,
+  attachUpstreamAssetResponseTracker,
+  classifyUpstreamGfError,
+  provePageErrorGateStaysFatal,
+} from './upstream-gf-known-error.mjs';
 
 // A test-only extension of the PR #156 pinned, real Blocksy/WU21/P06 fixture.
 // No GPP/Gravity Flow behavior or production site state is modified.
@@ -29,7 +39,8 @@ const surface = '[data-gpp-inbox-surface="gravity_flow.inbox"]';
 const refresh = '[data-gpp-inbox-manual-refresh]';
 const pollEndpoint = '/wp-json/gravityflow/internal/inbox/changes';
 const results = { schema_version: '1.0.0', source: 'BLOCKSY_FREE_2_1_59_WU21_AUTHENTIC', cases: [],
-  errors: [], page_errors: [], host_title: {}, interactions: [],
+  errors: [], page_errors: [], upstream_known_errors: [], qualification_limitations: [],
+  pageerror_negative_control: null, host_title: {}, interactions: [],
   execution_identity: executionIdentity(), run_finished: false,
   runtime: JSON.parse(fs.readFileSync(path.join(out, 'blocksy-runtime.json'), 'utf8')) };
 assert.equal(results.runtime.version, '2.1.59');
@@ -61,8 +72,39 @@ const browser = await chromium.launch({ headless: true });
 const ctx = await browser.newContext({ locale: 'fa-IR' });
 await ctx.addCookies(auth('operator'));
 const page = await ctx.newPage();
+const upstreamAssetTracker = attachUpstreamAssetResponseTracker(page);
 let active = null;
+async function reconcileBlocksyUpstreamKnownErrors() {
+  const assetFlush = await upstreamAssetTracker.flush(results.upstream_known_errors);
+  if (assetFlush.rejectedRecords.length > 0) {
+    const rejectedSet = new Set(assetFlush.rejectedRecords.map(item => item.record));
+    const surviving = results.upstream_known_errors.filter(record => !rejectedSet.has(record));
+    surviving.forEach((record, index) => {
+      record.occurrence = index + 1;
+    });
+    results.upstream_known_errors.splice(0, results.upstream_known_errors.length, ...surviving);
+    for (const { record, verdict } of assetFlush.rejectedRecords) {
+      results.page_errors.push({
+        scenario: record.scenario || ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
+        message: 'Upstream GF script HTTP response attribution failed: ' + JSON.stringify(verdict),
+      });
+    }
+  }
+  return assetFlush;
+}
 page.on('pageerror', e => {
+  if (active === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO) {
+    const known = classifyUpstreamGfError(e, page.url(), wpPath, {
+      tracker: upstreamAssetTracker,
+      scenario: active,
+      occurrence: results.upstream_known_errors.length + 1,
+    });
+    if (known) {
+      results.upstream_known_errors.push(known);
+      console.log(`${UPSTREAM_GF_KNOWN_ERROR} ${JSON.stringify({ gate: 'BLOCKSY_EXTENDED_QUALIFICATION', ...known })}`);
+      return;
+    }
+  }
   const message = clip(e?.stack || e, 1600);
   results.page_errors.push({ scenario: active, message });
 });
@@ -363,14 +405,48 @@ try {
     assert.ok(page.url().includes('view=entry'));
     const operatorText = await page.locator('body').innerText();
     assertProtectedWitnessVisible(operatorText, witness);
+    await page.waitForTimeout(100);
+    await reconcileBlocksyUpstreamKnownErrors();
+    assert.equal(
+      results.page_errors.filter(item => item.scenario === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO).length,
+      0,
+      'Unverified or unexpected page error observed during authorized-entry-navigation'
+    );
+    const entryDetailDomDiagnostics = await page.evaluate(() => ({
+      forms: [...document.querySelectorAll('form')].map(f => ({
+        id: f.id || null,
+        name: f.getAttribute('name'),
+        action: f.getAttribute('action'),
+        matches_gform_prefix: typeof f.id === 'string' && f.id.startsWith('gform_'),
+        has_gform_fields: Boolean(f.querySelector('.gform_fields')),
+        gform_fields_data_column_layout: f.querySelector('.gform_fields')?.getAttribute('data-column-layout') ?? null,
+      })),
+      total_gform_fields_in_document: document.querySelectorAll('.gform_fields').length,
+      gpp_print_utility_present: document.querySelectorAll('[data-gpp-print-utility="dossier"]').length > 0,
+      loaded_scripts: [...document.querySelectorAll('script[src]')].map(s => s.getAttribute('src')),
+    }));
     const negativeA = [
       expectOracleToReject('authorized-content-missing', () => assertProtectedWitnessVisible('', witness)),
       expectOracleToReject('authorized-denial-page', () => assertProtectedWitnessVisible('Access denied', witness)),
     ];
+    const scenarioUpstream = results.upstream_known_errors.filter(
+      item => item.scenario === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO
+    );
     detail = { url: page.url(), witness: { entry_id: selectedId, form_id: witness.form_id,
       national_id: witness.national_id }, protected_text_observed: true };
-    return { destination: detail.url, native_click: true, witness: detail.witness,
-      operator_protected_data_visible: true, falsification: negativeA };
+    return {
+      destination: detail.url,
+      native_click: true,
+      witness: detail.witness,
+      operator_protected_data_visible: true,
+      entry_detail_client_script_clean: scenarioUpstream.length === 0,
+      observed_upstream_known_error_count: scenarioUpstream.length,
+      claim_boundary: scenarioUpstream.length > 0
+        ? 'BOUNDED_URL_AND_PROTECTED_DOM_WITNESS_ONLY_UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_ERROR_PRESENT'
+        : 'CLEAN_NAVIGATION_AND_CLIENT_RUNTIME',
+      entry_detail_dom_diagnostics: entryDetailDomDiagnostics,
+      falsification: negativeA,
+    };
   });
   await check('permission-isolation', async () => {
     assert.ok(detail?.protected_text_observed, 'No authorized native Entry Detail content to test');
@@ -378,6 +454,9 @@ try {
     try {
       await vctx.addCookies(auth('viewer'));
       const vp = await vctx.newPage();
+      vp.on('pageerror', e => {
+        results.page_errors.push({ scenario: 'permission-isolation', message: clip(e?.stack || e, 1600) });
+      });
       const r = await vp.goto(detail.url, { waitUntil: 'networkidle' });
       const viewerText = await vp.locator('body').innerText();
       assertProtectedWitnessAbsent(viewerText, detail.witness);
@@ -410,10 +489,33 @@ try {
     assert.ok(style.visible && style.outline !== 'none' && Number.parseFloat(style.width) > 0);
     return { tab_stops: tabs + 1, focus: style, accessible_name: await button.getAttribute('aria-label') };
   });
+  if (detail?.url) {
+    results.pageerror_negative_control = await provePageErrorGateStaysFatal(
+      ctx,
+      detail.url,
+      'BLOCKSY_EXTENDED_QUALIFICATION'
+    );
+  }
   results.run_finished = true; // Only after the final intended scenario returns.
 } catch (error) {
   results.errors.push({ id: 'execution', error: clip(error?.stack || error, 3000) });
 } finally {
+  const assetFlush = await reconcileBlocksyUpstreamKnownErrors();
+  results.upstream_asset_responses = assetFlush.observations;
+  const unverifiedRemaining = results.upstream_known_errors.filter(
+    item => !Object.hasOwn(item, 'browser_response_sha256') ||
+      item.browser_response_sha256 !== item.local_asset_sha256
+  );
+  if (unverifiedRemaining.length > 0) {
+    results.upstream_known_errors = results.upstream_known_errors.filter(
+      item => !unverifiedRemaining.includes(item)
+    );
+    results.page_errors.push({
+      scenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
+      message: 'Upstream GF script HTTP response SHA-256 missing or mismatched installed disk SHA-256: ' +
+        JSON.stringify({ parityMismatches: assetFlush.parityMismatches }),
+    });
+  }
   try {
     await browser.close();
   } catch (error) {
@@ -424,11 +526,50 @@ try {
     const record = results.cases.find(r => r.id === err.scenario);
     if (record) record.status = 'FAIL';
   }
+  if (results.upstream_known_errors.length > 0) {
+    const navRecord = results.cases.find(r => r.id === ALLOWED_UPSTREAM_EXCEPTION_SCENARIO);
+    if (navRecord?.observations && typeof navRecord.observations === 'object') {
+      navRecord.observations.entry_detail_client_script_clean = false;
+      navRecord.observations.observed_upstream_known_error_count = results.upstream_known_errors.length;
+      navRecord.observations.claim_boundary =
+        'BOUNDED_URL_AND_PROTECTED_DOM_WITNESS_ONLY_UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_ERROR_PRESENT';
+    }
+    results.qualification_limitations.push({
+      code: 'UPSTREAM_GF_ENTRY_DETAIL_SCRIPT_DEFECT_ISOLATED',
+      upstream_error_code: UPSTREAM_GF_KNOWN_ERROR,
+      affected_scenario: ALLOWED_UPSTREAM_EXCEPTION_SCENARIO,
+      occurrences: results.upstream_known_errors.length,
+      clean_entry_detail_client_js_proven: false,
+      upstream_known_error_not_treated_as_navigation_or_authorization_proof: true,
+      navigation_and_authorization_claim_scope:
+        'Observed native link navigation to ?view=entry, rendered protected national-ID witness for authorized operator, and non-disclosure to unassigned viewer. The isolated upstream Gravity Forms scripts-theme.min.js .gform_fields null-dereference is NOT treated as navigation or authorization proof, and error-free Entry Detail client-script execution remains unproven on this host.',
+    });
+  }
   results.polling = hostRequests;
   results.summary = { PASS: results.cases.filter(r => r.status === 'PASS').length,
     FAIL: results.cases.filter(r => r.status === 'FAIL').length,
     NOT_PROVEN: results.cases.filter(r => r.status === 'NOT_PROVEN').length };
+  const hasUpstreamLimitation = results.upstream_known_errors.length > 0;
+  const noUnexpectedErrors = results.errors.length === 0 && results.page_errors.length === 0;
+  results.runtime_health = {
+    application_scenarios_passed: false,
+    unclassified_page_error_count: results.page_errors.length,
+    upstream_known_error_count: results.upstream_known_errors.length,
+    entry_detail_client_script_clean: results.page_errors.length === 0 && !hasUpstreamLimitation,
+    complete_runtime_health_proven: noUnexpectedErrors && !hasUpstreamLimitation,
+    qualification_claim_scope: !noUnexpectedErrors
+      ? 'QUALIFICATION_FAILED'
+      : hasUpstreamLimitation
+        ? 'APPLICATION_SCENARIOS_PASSED_WITH_ISOLATED_UPSTREAM_GF_ENTRY_DETAIL_LIMITATION'
+        : 'APPLICATION_SCENARIOS_AND_CLEAN_CLIENT_RUNTIME',
+  };
   const completion = inspectCaseCompletion(results);
+  results.runtime_health.application_scenarios_passed = noUnexpectedErrors && completion.complete;
+  results.runtime_health.complete_runtime_health_proven =
+    noUnexpectedErrors && completion.complete && !hasUpstreamLimitation;
+  if (!completion.complete) {
+    results.runtime_health.qualification_claim_scope = 'QUALIFICATION_FAILED';
+  }
   results.completeness = completion;
   results.status = results.errors.length || results.page_errors.length ? 'FAIL' :
     completion.complete ? 'PASS' : 'QUALIFICATION_INCOMPLETE';
@@ -436,7 +577,11 @@ try {
   fs.writeFileSync(path.join(out, 'blocksy-extended-qualification' + suffix + '.json'),
     JSON.stringify(results, null, 2) + '\n');
   console.log('BLOCKSY_QUALIFICATION_RESULT ' + JSON.stringify({
-    status: results.status, summary: results.summary, complete: completion.complete,
+    status: results.status,
+    summary: results.summary,
+    complete: completion.complete,
+    runtime_health: results.runtime_health,
+    qualification_limitations_count: results.qualification_limitations.length,
     errors: completion.problems,
   }));
 }
