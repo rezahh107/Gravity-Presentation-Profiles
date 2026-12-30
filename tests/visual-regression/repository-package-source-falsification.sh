@@ -685,4 +685,49 @@ if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; the
 fi
 cp "$root/scripts/release/smoke-zip.sh" "$mirror/scripts/release/smoke-zip.sh"
 
+
+# PRS lab probe: valid Bash ANSI-C heredoc delimiter followed by an indirect
+# installer consumer. The validator must not silently miss this active command.
+ansi_c_marker="$tmp/ansi-c-heredoc-command-ran"
+cat > "$tmp/ansi-c-heredoc-runtime.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+cat <<
+EOF'
+benign heredoc content
+EOF
+printf 'executed\n' > "$ANSI_C_MARKER"
+SH
+bash -n "$tmp/ansi-c-heredoc-runtime.sh"
+ANSI_C_MARKER="$ansi_c_marker" bash "$tmp/ansi-c-heredoc-runtime.sh" >/dev/null
+[[ "$(cat "$ansi_c_marker")" == 'executed' ]] || {
+  echo "Bash ANSI-C heredoc terminator did not execute the following command." >&2
+  exit 1
+}
+
+cat > "$mirror/.github/workflows/ansi-c-heredoc-indirect-bypass.yml" <<'YAML'
+name: ANSI-C Heredoc Indirect Consumer Bypass
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/ansi-c-heredoc-indirect-bypass.yml'
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          cat <<
+EOF'
+          benign heredoc content
+          EOF
+          bash scripts/release/smoke-zip.sh
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "ANSI_C_HEREDOC_INDIRECT_CONSUMER_BYPASS_CONFIRMED" >&2
+  exit 1
+fi
+echo "ANSI_C_HEREDOC_INDIRECT_CONSUMER_REJECTED_PASS"
+rm "$mirror/.github/workflows/ansi-c-heredoc-indirect-bypass.yml"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"
