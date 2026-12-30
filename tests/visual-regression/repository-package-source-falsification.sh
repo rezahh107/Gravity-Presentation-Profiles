@@ -893,4 +893,151 @@ if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; the
 fi
 rm "$mirror/.github/workflows/continuation-bypass.yml"
 
+# Control 21a (env -S and split-string bypasses — exact reported bypass family):
+for variant in env-s-space env-s-attached env-split-eq env-is-combined; do
+  case "$variant" in
+    env-s-space)
+      cmd_line='          env -S "bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp"'
+      ;;
+    env-s-attached)
+      cmd_line='          env -S"bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp"'
+      ;;
+    env-split-eq)
+      cmd_line='          env --split-string="bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp"'
+      ;;
+    env-is-combined)
+      cmd_line='          env -iS "bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp"'
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/env-s-bypass.yml" <<YAML
+name: env -S Bypass ($variant)
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+$cmd_line
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 21a env -S bypass ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/env-s-bypass.yml"
+
+# Control 21b (Sibling opaque/wrapped/piped/cmdsub/var-indirected consumer bypass family):
+for variant in eval-quoted timeout-wrap nohup-wrap stdin-redir dq-cmdsub backtick-cmdsub rcfile var-indirection cat-pipe printf-xargs test-cmdsub-exec; do
+  case "$variant" in
+    eval-quoted)
+      cmd_line='          eval "bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp"'
+      ;;
+    timeout-wrap)
+      cmd_line='          timeout 60 bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    nohup-wrap)
+      cmd_line='          nohup bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    stdin-redir)
+      cmd_line='          bash < scripts/release/smoke-zip.sh'
+      ;;
+    dq-cmdsub)
+      cmd_line='          out="$(bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp)"'
+      ;;
+    backtick-cmdsub)
+      cmd_line='          echo `bash scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp`'
+      ;;
+    rcfile)
+      cmd_line='          bash --rcfile /dev/null scripts/release/smoke-zip.sh . /tmp/pkg.zip /tmp/wp'
+      ;;
+    var-indirection)
+      cmd_line='          s=scripts/release/smoke-zip.sh; bash "$s" . /tmp/pkg.zip /tmp/wp'
+      ;;
+    cat-pipe)
+      cmd_line='          cat scripts/release/smoke-zip.sh | bash'
+      ;;
+    printf-xargs)
+      cmd_line="          printf '%s\\n' scripts/release/smoke-zip.sh | xargs bash"
+      ;;
+    test-cmdsub-exec)
+      cmd_line='          test "$(bash scripts/release/smoke-zip.sh)" = 1'
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/opaque-indirect-bypass.yml" <<YAML
+name: Opaque Indirect Bypass ($variant)
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+$cmd_line
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 21b opaque indirect bypass ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/opaque-indirect-bypass.yml"
+
+# Control 21c (Positive control: provably passive checks pass; Negative: staged opaque spoof fails):
+cat > "$mirror/.github/workflows/passive-contract-check.yml" <<'YAML'
+name: Passive Contract Check
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          bash -n scripts/release/smoke-zip.sh
+          test "$(grep -Fc 'scripts/release/smoke-zip.sh' .github/workflows/release.yml)" = '3'
+YAML
+gpp_validate_ci_package_consumers_and_triggers "$mirror"
+rm "$mirror/.github/workflows/passive-contract-check.yml"
+
+for variant in bash-c-echo env-s-echo; do
+  case "$variant" in
+    bash-c-echo)
+      cmd_line='          bash -c "echo scripts/release/smoke-zip.sh"'
+      ;;
+    env-s-echo)
+      cmd_line='          env -S "echo scripts/release/smoke-zip.sh"'
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/staged-opaque-spoof.yml" <<YAML
+name: Staged Opaque Spoof ($variant)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/staged-opaque-spoof.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+      - 'scripts/release/smoke-zip.sh'
+jobs:
+  spoof:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+$cmd_line
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 21c staged opaque spoof ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/staged-opaque-spoof.yml"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"

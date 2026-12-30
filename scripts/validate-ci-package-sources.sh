@@ -135,9 +135,10 @@ function ends_with_unquoted_backslash(s,    i, n, c, in_sq, in_ansic, in_dq) {
   }
   return 0
 }
-function split_shell_segments(s, out_arr,    k, i, n, c, c2, in_sq, in_ansic, in_dq, start, seg_count, seg) {
+function split_shell_segments(s, out_arr, out_piped,    k, i, n, c, c2, in_sq, in_ansic, in_dq, start, seg_count, seg, prev_was_pipe) {
   for (k in out_arr) delete out_arr[k]
-  n = length(s); in_sq = 0; in_ansic = 0; in_dq = 0; start = 1; seg_count = 0
+  for (k in out_piped) delete out_piped[k]
+  n = length(s); in_sq = 0; in_ansic = 0; in_dq = 0; start = 1; seg_count = 0; prev_was_pipe = 0
   for (i = 1; i <= n; i++) {
     c = substr(s, i, 1)
     if (in_sq) {
@@ -157,21 +158,89 @@ function split_shell_segments(s, out_arr,    k, i, n, c, c2, in_sq, in_ansic, in
       c2 = substr(s, i, 2)
       if (c2 == "&&" || c2 == "||") {
         seg = substr(s, start, i - start)
-        if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg }
-        i++; start = i + 1; continue
+        if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg; out_piped[seg_count] = prev_was_pipe }
+        prev_was_pipe = 0; i++; start = i + 1; continue
       }
-      if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}") {
+      if (c2 == "|&") {
         seg = substr(s, start, i - start)
-        if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg }
-        start = i + 1; continue
+        if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg; out_piped[seg_count] = 1 }
+        prev_was_pipe = 1; i++; start = i + 1; continue
+      }
+      if (c == "|") {
+        seg = substr(s, start, i - start)
+        if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg; out_piped[seg_count] = 1 }
+        prev_was_pipe = 1; start = i + 1; continue
+      }
+      if (c == ";" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}") {
+        seg = substr(s, start, i - start)
+        if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg; out_piped[seg_count] = prev_was_pipe }
+        prev_was_pipe = 0; start = i + 1; continue
       }
     }
   }
   if (start <= n) {
     seg = substr(s, start)
-    if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg }
+    if (seg !~ /^[ \t]*$/) { seg_count++; out_arr[seg_count] = seg; out_piped[seg_count] = prev_was_pipe }
   }
   return seg_count
+}
+function is_passive_test_cmdsubs(seg,    i, n, c, in_sq, in_ansic, in_dq, j, body_start, body, bt, in_sq2, in_ansic2, in_dq2, ch2, depth, closed, head) {
+  n = length(seg); in_sq = 0; in_ansic = 0; in_dq = 0; bt = sprintf("%c", 96)
+  for (i = 1; i <= n; i++) {
+    c = substr(seg, i, 1)
+    if (in_sq) {
+      if (c == "\047") in_sq = 0
+    } else if (in_ansic) {
+      if (c == "\\" && i < n) { i++; continue }
+      if (c == "\047") in_ansic = 0
+    } else {
+      if (c == "\\" && i < n) { i++; continue }
+      if (!in_dq && c == "$" && i < n && substr(seg, i + 1, 1) == "\047") { in_ansic = 1; i++; continue }
+      if (!in_dq && c == "$" && i < n && substr(seg, i + 1, 1) == "\"") { in_dq = 1; i++; continue }
+      if (!in_dq && c == "\047") { in_sq = 1; continue }
+      if (c == "\"") { in_dq = (in_dq ? 0 : 1); continue }
+      if (c == bt) return 0
+      if (c == "$" && i < n && substr(seg, i + 1, 1) == "(") {
+        body_start = i + 2; depth = 1; closed = 0
+        in_sq2 = 0; in_ansic2 = 0; in_dq2 = 0
+        for (j = body_start; j <= n; j++) {
+          ch2 = substr(seg, j, 1)
+          if (in_sq2) {
+            if (ch2 == "\047") in_sq2 = 0
+          } else if (in_ansic2) {
+            if (ch2 == "\\" && j < n) { j++; continue }
+            if (ch2 == "\047") in_ansic2 = 0
+          } else if (in_dq2) {
+            if (ch2 == "\\" && j < n) { j++; continue }
+            if (ch2 == bt) return 0
+            if (ch2 == "$" && j < n && substr(seg, j + 1, 1) == "(") return 0
+            if (ch2 == "\"") in_dq2 = 0
+          } else {
+            if (ch2 == "\\" && j < n) { j++; continue }
+            if (ch2 == "$" && j < n && substr(seg, j + 1, 1) == "\047") { in_ansic2 = 1; j++; continue }
+            if (ch2 == "$" && j < n && substr(seg, j + 1, 1) == "\"") { in_dq2 = 1; j++; continue }
+            if (ch2 == "\047") { in_sq2 = 1; continue }
+            if (ch2 == "\"") { in_dq2 = 1; continue }
+            if (ch2 == bt) return 0
+            if (ch2 == "$" && j < n && substr(seg, j + 1, 1) == "(") return 0
+            if (ch2 == ";" || ch2 == "|" || ch2 == "&" || ch2 == "<" || ch2 == ">") return 0
+            if (ch2 == "(") { depth++; continue }
+            if (ch2 == ")") {
+              depth--
+              if (depth == 0) { closed = 1; break }
+            }
+          }
+        }
+        if (!closed) return 0
+        body = substr(seg, body_start, j - body_start)
+        next_shell_token(body, 1)
+        head = tok_val
+        if (head !~ /^(grep|egrep|fgrep|rg|awk|sed|wc|stat|head|tail)$/) return 0
+        i = j
+      }
+    }
+  }
+  return 1
 }
 function enqueue_unquoted_heredocs(s, is_shell,    i, n, c, in_sq, in_ansic, in_dq, arith, strip_tabs, q, dc, ec, delim, has_delim, bad_delim, added, d1, d2, d3, code, hcount) {
   n = length(s); in_sq = 0; in_ansic = 0; in_dq = 0; arith = 0; added = 0
@@ -524,13 +593,20 @@ gpp_audit_workflow_jobs() {
         indirect_list = (indirect_list == "" ? s : indirect_list "," s)
       }
     }
-    function audit_indirect_segment(seg,    pos, next_pos, t, raw, has_interp, is_syntax, is_c_mode, rest, i, s, norm_t, next_tok) {
-      pos = 1
-      # Skip leading shell keywords and env prefixes/assignments
+    function audit_indirect_segment(seg, seg_is_piped,    has_ref, i, s, pos, next_pos, t, raw, env_opaque, interp_opaque, is_syntax, is_c_mode, norm_t, next_tok, head_pos, head_tok, head_raw, bt) {
+      has_ref = 0
+      for (i = 1; i <= n_scripts; i++) {
+        s = scripts_arr[i]
+        if (s != "" && index(seg, s) > 0) { has_ref = 1; break }
+      }
+      if (!has_ref) return
+
+      # State 2: Recognize direct (and safe non-split env / standard interpreter) invocations
+      pos = 1; env_opaque = 0; interp_opaque = 0; is_syntax = 0; is_c_mode = 0
       while (1) {
         next_pos = next_shell_token(seg, pos)
         t = tok_val; raw = tok_raw
-        if (t == "") return
+        if (t == "") break
         if (t == "if" || t == "then" || t == "elif" || t == "else" || t == "do" || t == "time" || t == "!" || t == "exec" || t == "command") {
           pos = next_pos; continue
         }
@@ -542,78 +618,121 @@ gpp_audit_workflow_jobs() {
           while (1) {
             next_pos = next_shell_token(seg, pos)
             t = tok_val; raw = tok_raw
-            if (t == "") return
+            if (t == "") { env_opaque = 1; break }
             if (t == "--") { pos = next_pos; break }
-            if (t ~ /^-[uCS]$/ || t ~ /^--unset$/ || t ~ /^--chdir$/ || t ~ /^--split-string$/) {
+            if (t == "-u" || t == "-C" || t == "--unset" || t == "--chdir") {
               pos = next_pos
               pos = next_shell_token(seg, pos)
               continue
             }
-            if (t ~ /^-[A-Za-z]/) { pos = next_pos; continue }
+            if (t ~ /^--unset=/ || t ~ /^--chdir=/ || t == "--ignore-environment" || t == "--null" || t == "--debug" || t ~ /^-[i0v]+$/) {
+              pos = next_pos; continue
+            }
+            if (t ~ /^-/) {
+              # Never skip env -S / --split-string / combined / unknown env flags
+              env_opaque = 1; break
+            }
             if (raw ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { pos = next_pos; continue }
             break
           }
+          if (env_opaque) break
           continue
         }
         break
       }
-      has_interp = 0; is_syntax = 0; is_c_mode = 0
-      if (t ~ /^((\/usr)?\/bin\/)?(bash|sh|dash|zsh|ksh)$/ || t == "source" || t == ".") {
-        has_interp = 1
-        pos = next_pos
-        if (t != "source" && t != ".") {
-          while (1) {
+
+      if (!env_opaque && t != "") {
+        if (t ~ /^((\/usr)?\/bin\/)?(bash|sh|dash|zsh|ksh)$/ || t == "source" || t == ".") {
+          pos = next_pos
+          if (t != "source" && t != ".") {
+            while (1) {
+              next_pos = next_shell_token(seg, pos)
+              t = tok_val; raw = tok_raw
+              if (t == "") { interp_opaque = 1; break }
+              if (t == "--") { pos = next_pos; break }
+              if (t == "--noexec") { is_syntax = 1; pos = next_pos; continue }
+              if (t ~ /^--/) { interp_opaque = 1; break }
+              if (t ~ /^[-+][A-Za-z0-9]+$/) {
+                pos = next_pos
+                if (index(t, "-") == 1 && index(t, "n") > 1) is_syntax = 1
+                if (index(t, "-") == 1 && index(t, "c") > 1) is_c_mode = 1
+                if (substr(t, length(t), 1) == "o" || substr(t, length(t), 1) == "O") {
+                  pos = next_shell_token(seg, pos)
+                  next_tok = tok_val
+                  if (substr(t, 1, 1) == "-" && substr(t, length(t), 1) == "o" && next_tok == "noexec") {
+                    is_syntax = 1
+                  }
+                }
+                continue
+              }
+              break
+            }
+          }
+          if (!interp_opaque && !is_c_mode && !is_syntax) {
             next_pos = next_shell_token(seg, pos)
-            t = tok_val; raw = tok_raw
-            if (t == "") return
-            if (t == "--") { pos = next_pos; break }
-            if (t == "--noexec") { is_syntax = 1; pos = next_pos; continue }
-            if (t ~ /^--/) { pos = next_pos; continue }
-            if (t ~ /^[-+][A-Za-z0-9]+$/) {
-              pos = next_pos
-              if (index(t, "-") == 1 && index(t, "n") > 1) is_syntax = 1
-              if (index(t, "-") == 1 && index(t, "c") > 1) is_c_mode = 1
-              if (substr(t, length(t), 1) == "o" || substr(t, length(t), 1) == "O") {
-                pos = next_shell_token(seg, pos)
-                next_tok = tok_val
-                if (substr(t, 1, 1) == "-" && substr(t, length(t), 1) == "o" && next_tok == "noexec") {
-                  is_syntax = 1
+            t = tok_val
+            if (t != "") {
+              norm_t = normalize_script_token(t)
+              for (i = 1; i <= n_scripts; i++) {
+                s = scripts_arr[i]
+                if (s != "" && norm_t == s) {
+                  record_indirect_match(s)
+                  return
                 }
               }
-              continue
             }
-            break
           }
-        }
-        if (is_syntax) return
-        if (is_c_mode) {
-          rest = substr(seg, pos)
+        } else {
+          norm_t = normalize_script_token(t)
           for (i = 1; i <= n_scripts; i++) {
             s = scripts_arr[i]
-            if (s != "" && index(rest, s) > 0) record_indirect_match(s)
+            if (s != "" && norm_t == s) {
+              record_indirect_match(s)
+              return
+            }
           }
+        }
+      }
+
+      # State 1: Exempt only provably passive, unpiped, non-executing inspection references
+      bt = sprintf("%c", 96)
+      if (seg_is_piped == 0 && index(seg, bt) == 0) {
+        if (is_syntax && !is_c_mode && !env_opaque && !interp_opaque && index(seg, "$(") == 0) {
           return
         }
-        next_pos = next_shell_token(seg, pos)
-        t = tok_val
-        if (t == "") return
-      }
-      norm_t = normalize_script_token(t)
-      for (i = 1; i <= n_scripts; i++) {
-        s = scripts_arr[i]
-        if (s != "" && norm_t == s) {
-          record_indirect_match(s)
+        head_pos = 1
+        while (1) {
+          next_pos = next_shell_token(seg, head_pos)
+          head_tok = tok_val; head_raw = tok_raw
+          if (head_tok == "") break
+          if (head_tok == "if" || head_tok == "then" || head_tok == "elif" || head_tok == "else" || head_tok == "do" || head_tok == "!") {
+            head_pos = next_pos; continue
+          }
+          if (head_raw ~ /^[A-Za-z_][A-Za-z0-9_]*=/) {
+            head_pos = next_pos; continue
+          }
+          break
+        }
+        if (index(seg, "$(") == 0 &&
+            head_tok ~ /^(grep|egrep|fgrep|rg|awk|sed|diff|cmp|head|tail|wc|stat|ls|file|sha256sum|echo|printf|chmod|cp|mv|rm|mkdir|touch|git|cat|test|\[|\[\[)$/) {
+          return
+        }
+        if ((head_tok == "test" || head_tok == "[" || head_tok == "[[") && is_passive_test_cmdsubs(seg)) {
+          return
         }
       }
+
+      # State 3: Fail closed on any opaque, piped, wrapped, env -S, eval, cmdsub, or variable-indirected reference
+      opaque_indirect_count++
     }
-    function audit_shell_command_line(raw_shell_line, is_single_line_run,    line_clean, line_pkgs, n_toks, toks, pkg_arg, n_segs, segs, k, seg, is_shell_cmd) {
+    function audit_shell_command_line(raw_shell_line, is_single_line_run,    line_clean, line_pkgs, n_toks, toks, pkg_arg, n_segs, segs, seg_piped, k, seg, is_shell_cmd) {
       if (raw_shell_line ~ /^[ \t]*#/ || raw_shell_line ~ /^[ \t]*$/) return
       line_clean = strip_shell_comment(raw_shell_line)
       if ((in_run_block || is_single_line_run) &&
           line_clean ~ /uses:[[:space:]]*\.\/\.github\/actions\/stage-host-packages/) {
         spoof_count++
       }
-      if (line_clean ~ /(^|[[:space:]])release_install_selected_host_packages([[:space:]]|$)/) {
+      if (line_clean ~ /(^|[[:space:]"\047;|&(])release_install_selected_host_packages([[:space:]"\047;|&)]|$)/) {
         step_has_consumer = 1
         install_count++
         if (first_install == 0) first_install = NR
@@ -627,7 +746,7 @@ gpp_audit_workflow_jobs() {
           installed_pkgs = (installed_pkgs == "" ? pkg_arg : installed_pkgs ";" pkg_arg)
         }
       }
-      if (line_clean ~ /(^|[[:space:]])release_install_selected_host_baseline([[:space:]]|$)/) {
+      if (line_clean ~ /(^|[[:space:]"\047;|&(])release_install_selected_host_baseline([[:space:]"\047;|&)]|$)/) {
         step_has_consumer = 1
         baseline_install_count++
         install_count++
@@ -638,13 +757,13 @@ gpp_audit_workflow_jobs() {
         wizard_count++
         if (first_wizard == 0) first_wizard = NR
       }
-      n_segs = split_shell_segments(line_clean, segs)
+      n_segs = split_shell_segments(line_clean, segs, seg_piped)
       for (k = 1; k <= n_segs; k++) {
         seg = segs[k]
         if (is_single_line_run && k == 1) {
           sub(/^[ \t]*(-[ \t]+)?run:[ \t]*/, "", seg)
         }
-        audit_indirect_segment(seg)
+        audit_indirect_segment(seg, seg_piped[k])
       }
       is_shell_cmd = (line_clean ~ /(^|[ \t;|&(])(((\/usr)?\/bin\/)?env[ \t]+)?((\/usr)?\/bin\/)?(bash|sh|dash|zsh|ksh|eval|exec|source|\.)([ \t]|[<>|;&)]|$)/ ? 1 : 0)
       enqueue_unquoted_heredocs(line_clean, is_shell_cmd)
@@ -672,14 +791,14 @@ gpp_audit_workflow_jobs() {
     function flush_job() {
       flush_step()
       if (job != "") {
-        printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%d\t%d\n",
+        printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%d\n",
           job, pr_reachable, stage_count, first_stage, conditional_consumer_count,
           install_count, first_install, baseline_install_count,
           wizard_count, first_wizard, indirect_count, first_indirect,
           (indirect_list == "" ? "-" : indirect_list),
           (staged_pkgs == "" ? "-" : staged_pkgs),
           (installed_pkgs == "" ? "-" : installed_pkgs),
-          spoof_count, unclosed_heredoc_count
+          spoof_count, unclosed_heredoc_count, opaque_indirect_count
       }
       job = ""
     }
@@ -689,6 +808,7 @@ gpp_audit_workflow_jobs() {
       heredoc_err = 0
       pending_line = ""
       unclosed_heredoc_count = 0
+      opaque_indirect_count = 0
     }
     in_run_block {
       if ($0 ~ /^ *$/) {
@@ -758,7 +878,7 @@ gpp_audit_workflow_jobs() {
       wizard_count = 0; first_wizard = 0
       indirect_count = 0; first_indirect = 0; indirect_list = ""
       staged_pkgs = ""; installed_pkgs = ""; spoof_count = 0
-      unclosed_heredoc_count = 0; heredoc_err = 0; pending_line = ""
+      unclosed_heredoc_count = 0; opaque_indirect_count = 0; heredoc_err = 0; pending_line = ""
       delete seen_indirect
       heredoc_reset()
       next
@@ -851,7 +971,7 @@ gpp_validate_workflow_job_staging() {
   local -a pr_indirect_scripts=()
   local job_id pr_reachable stage_count first_stage conditional_consumer_count
   local install_count first_install baseline_install_count wizard_count first_wizard
-  local indirect_count first_indirect indirect_list staged_pkgs installed_pkgs spoof_count unclosed_heredoc_count
+  local indirect_count first_indirect indirect_list staged_pkgs installed_pkgs spoof_count unclosed_heredoc_count opaque_indirect_count
   local -a parsed_scripts=()
   local already seen_s
 
@@ -859,11 +979,15 @@ gpp_validate_workflow_job_staging() {
     job_id pr_reachable stage_count first_stage conditional_consumer_count \
     install_count first_install baseline_install_count \
     wizard_count first_wizard indirect_count first_indirect indirect_list \
-    staged_pkgs installed_pkgs spoof_count unclosed_heredoc_count; do
+    staged_pkgs installed_pkgs spoof_count unclosed_heredoc_count opaque_indirect_count; do
     [[ -z "$job_id" ]] && continue
 
     if (( unclosed_heredoc_count > 0 )); then
       echo "$rel job '$job_id' contains an unclosed or unrecognized heredoc delimiter." >&2
+      return 1
+    fi
+    if (( opaque_indirect_count > 0 )); then
+      echo "$rel job '$job_id' references a host-package consumer script through an opaque, piped, or wrapped shell invocation." >&2
       return 1
     fi
     if (( spoof_count > 0 )); then
@@ -973,11 +1097,11 @@ gpp_require_fixture_consumer() {
   if [[ "$rel" == .github/workflows/* ]]; then
     gpp_audit_workflow_jobs "$file" | awk -F'\t' -v expected_ids="$ids" '
       {
-        inst += $6; base += $8; wiz += $9; spoof += $16; unclosed += $17
+        inst += $6; base += $8; wiz += $9; spoof += $16; unclosed += $17; opaque += $18
         if ($15 != "-" && $15 != expected_ids) bad_pkg = 1
       }
       END {
-        exit((inst >= 1 && base == 0 && wiz >= 1 && spoof == 0 && unclosed == 0 && bad_pkg == 0) ? 0 : 1)
+        exit((inst >= 1 && base == 0 && wiz >= 1 && spoof == 0 && unclosed == 0 && opaque == 0 && bad_pkg == 0) ? 0 : 1)
       }
     ' || {
       echo "$rel does not structurally consume its explicit shared selected host installer ($ids) and wizard completion." >&2
