@@ -239,6 +239,38 @@ export function evaluatePrintQualificationHardGates(hardGates) {
   );
 }
 
+function isCanonicalNativePrintRequest(nativeReq) {
+  if (!isPlainObject(nativeReq) ||
+      nativeReq.method !== 'GET' ||
+      nativeReq.action !== 'gravityflow_print_entries' ||
+      nativeReq.presentation !== 'dossier' ||
+      typeof nativeReq.lid !== 'string' ||
+      !/^[1-9]\d*$/.test(nativeReq.lid) ||
+      typeof nativeReq.url !== 'string' ||
+      nativeReq.url.length === 0) {
+    return false;
+  }
+  let parsed;
+  try {
+    parsed = new URL(nativeReq.url);
+  } catch {
+    return false;
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.href !== nativeReq.url ||
+      parsed.hash !== '' ||
+      parsed.pathname !== '/wp-admin/admin-ajax.php') {
+    return false;
+  }
+  const actionVals = parsed.searchParams.getAll('action');
+  const lidVals = parsed.searchParams.getAll('lid');
+  const presVals = parsed.searchParams.getAll('gpp_presentation');
+  return [...parsed.searchParams.keys()].length === 3 &&
+    actionVals.length === 1 && actionVals[0] === nativeReq.action &&
+    lidVals.length === 1 && lidVals[0] === nativeReq.lid &&
+    presVals.length === 1 && presVals[0] === nativeReq.presentation;
+}
+
 export function computePrintQualificationGatesFromEvidence(qualification, { hostSeam } = {}) {
   const seamVerdict = hostSeam
     ? evaluatePrintHostSeamGates(hostSeam)
@@ -268,12 +300,10 @@ export function computePrintQualificationGatesFromEvidence(qualification, { host
       nativeResult.details.print_page_runtime_source_length > 0,
     exact_native_request_identity_preserved:
       nativeResult?.status === 'PASS' &&
-      nativeReq !== null &&
-      nativeReq.method === 'GET' &&
-      nativeReq.action === 'gravityflow_print_entries' &&
-      nativeReq.presentation === 'dossier' &&
-      /^[1-9]\d*$/.test(String(nativeReq.lid || '')) &&
-      nativeResult.details?.native_response_status === 200,
+      isCanonicalNativePrintRequest(nativeReq) &&
+      nativeResult.details?.native_response_status === 200 &&
+      (!Object.hasOwn(nativeResult.details, 'print_page_argument') ||
+        nativeResult.details.print_page_argument === nativeReq.url),
     matching_iframe_creation_and_load_observed:
       nativeResult?.status === 'PASS' &&
       Number.isInteger(nativeResult.details?.matching_iframes_created) &&
