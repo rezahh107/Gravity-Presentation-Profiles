@@ -685,4 +685,212 @@ if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; the
 fi
 cp "$root/scripts/release/smoke-zip.sh" "$mirror/scripts/release/smoke-zip.sh"
 
+# Control 20a (ANSI-C $'EOF' heredoc delimiter desync — exact reported bypass):
+cat > "$mirror/.github/workflows/ansic-heredoc-bypass.yml" <<'YAML'
+name: ANSI-C Heredoc Bypass
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          cat <<$'EOF'
+          some content
+          EOF
+          bash scripts/release/smoke-zip.sh . "$ZIP" /tmp/wp
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Control 20a ANSI-C heredoc unstaged indirect consumer unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/ansic-heredoc-bypass.yml"
+
+# Control 20b (ANSI-C / locale / hex / octal / escaped-quote / empty-quoted delimiter variants):
+for variant in locale hex oct escaped-sq escaped-bs empty-quoted; do
+  case "$variant" in
+    locale)
+      open_line="          cat <<\$\"EOF\""
+      close_line="          EOF"
+      ;;
+    hex)
+      open_line="          cat <<\$'E\\x4fF'"
+      close_line="          EOF"
+      ;;
+    oct)
+      open_line="          cat <<\$'E\\117F'"
+      close_line="          EOF"
+      ;;
+    escaped-sq)
+      open_line="          cat <<\$'E\\'F'"
+      close_line="          E'F"
+      ;;
+    escaped-bs)
+      open_line="          cat <<\$'E\\\\F'"
+      close_line="          E\\F"
+      ;;
+    empty-quoted)
+      open_line="          cat <<''"
+      close_line=""
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/delim-variant-bypass.yml" <<YAML
+name: Delimiter Variant Bypass ($variant)
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+$open_line
+          some content
+$close_line
+          bash scripts/release/smoke-zip.sh . "\$ZIP" /tmp/wp
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 20b delimiter variant ($variant) unstaged indirect consumer unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/delim-variant-bypass.yml"
+
+# Control 20c (Fail-closed unclosed & unrecognized heredoc delimiters):
+cat > "$mirror/.github/workflows/unclosed-heredoc.yml" <<'YAML'
+name: Unclosed Heredoc
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          cat <<'NEVER_CLOSED'
+          harmless text
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Control 20c unclosed workflow heredoc unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/unclosed-heredoc.yml"
+
+cat > "$mirror/.github/workflows/unsupported-escape-heredoc.yml" <<'YAML'
+name: Unsupported ANSI-C Escape Heredoc
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          cat <<$'E\u004fF'
+          harmless text
+          EOF
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Control 20c unsupported ANSI-C escape heredoc unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/unsupported-escape-heredoc.yml"
+
+cat > "$mirror/scripts/release/unclosed-heredoc.sh" <<'SH'
+#!/usr/bin/env bash
+cat <<'NEVER_CLOSED'
+harmless text
+SH
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Control 20c unclosed shell-script heredoc unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/scripts/release/unclosed-heredoc.sh"
+
+# Control 20d (Positive control: staged workflow with valid ANSI-C heredoc followed by smoke-zip.sh):
+cat > "$mirror/.github/workflows/ansic-heredoc-staged.yml" <<'YAML'
+name: ANSI-C Heredoc Staged Positive
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/ansic-heredoc-staged.yml'
+      - '.github/actions/stage-host-packages/**'
+      - 'scripts/ci/stage-host-packages.mjs'
+      - 'scripts/release/release-lib.sh'
+      - 'release/compatibility.json'
+      - 'tests/repro-evidence-lab/verify-wu21-package-fixtures.php'
+      - 'tests/repro-evidence-lab/complete-host-installation.php'
+      - 'tests/fixtures/wu21-packages/**'
+      - 'scripts/release/smoke-zip.sh'
+jobs:
+  staged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: ./.github/actions/stage-host-packages
+      - run: |
+          cat <<$'EOF'
+          some content
+          EOF
+          bash scripts/release/smoke-zip.sh . "$ZIP" /tmp/wp
+YAML
+gpp_validate_ci_package_consumers_and_triggers "$mirror"
+rm "$mirror/.github/workflows/ansic-heredoc-staged.yml"
+
+# Control 20e (Chained, subshell, flagged, env/quoted, and bash -c unstaged indirect consumers):
+for variant in chained subshell-flagged env-quoted bash-c; do
+  case "$variant" in
+    chained)
+      cmd_line="          true && bash scripts/release/smoke-zip.sh . \"\$ZIP\" /tmp/wp"
+      ;;
+    subshell-flagged)
+      cmd_line="          (bash -euo pipefail scripts/release/smoke-zip.sh . \"\$ZIP\" /tmp/wp)"
+      ;;
+    env-quoted)
+      cmd_line="          env FOO=1 /usr/bin/bash \"\$GITHUB_WORKSPACE/scripts/release/smoke-zip.sh\" . \"\$ZIP\" /tmp/wp"
+      ;;
+    bash-c)
+      cmd_line="          bash -c \"scripts/release/smoke-zip.sh . \\\"\$ZIP\\\" /tmp/wp\""
+      ;;
+  esac
+  cat > "$mirror/.github/workflows/indirect-invocation-bypass.yml" <<YAML
+name: Indirect Invocation Bypass ($variant)
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+$cmd_line
+YAML
+  if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+    echo "Control 20e indirect invocation bypass ($variant) unexpectedly passed." >&2
+    exit 1
+  fi
+done
+rm "$mirror/.github/workflows/indirect-invocation-bypass.yml"
+
+# Control 20f (Backslash line-continuation unstaged indirect consumer):
+cat > "$mirror/.github/workflows/continuation-bypass.yml" <<'YAML'
+name: Continuation Bypass
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  unstaged-indirect:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          bash \
+            scripts/release/smoke-zip.sh . "$ZIP" /tmp/wp
+YAML
+if gpp_validate_ci_package_consumers_and_triggers "$mirror" >/dev/null 2>&1; then
+  echo "Control 20f backslash-continuation unstaged indirect consumer unexpectedly passed." >&2
+  exit 1
+fi
+rm "$mirror/.github/workflows/continuation-bypass.yml"
+
 echo "REPOSITORY_PACKAGE_SOURCE_FALSIFICATION_PASS known_invalid_source_rejected=true source_brand_not_forbidden=true network_fallback_rejected=true staging_bypass_rejected=true dynamic_consumer_discovery_verified=true indirect_trigger_invalidation_verified=true job_level_staging_colocation_verified=true"
